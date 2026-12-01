@@ -5,6 +5,7 @@ import { useState } from 'react'
 import toast from 'react-hot-toast'
 import Footer from './Footer'
 import { getAppLogo, getAppTitle } from '../branding'
+import AuditorLinkRequest from './AuditorLinkRequest'
 
 export default function GoogleSignIn() {
   const { login } = useAuth()
@@ -76,6 +77,7 @@ export default function GoogleSignIn() {
               </>
             )}
           </button>
+          <AuditorLinkRequest />
           <p className="auth-disclaimer">
             By signing in, you agree to use this application in accordance with your organization's policies.
           </p>

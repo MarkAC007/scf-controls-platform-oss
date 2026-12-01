@@ -7,7 +7,7 @@
 # fastapi>=0.115 is required by the httpx>=0.28 pin below: fastapi 0.109's
 # TestClient called httpx.Client with the removed `app=` kwarg (breaking ~56
 # backend tests); 0.115+ uses ASGITransport, which is compatible with 0.28+.
-fastapi>=0.115,<1.0.0
+fastapi>=0.165.0,<1.0.0
 uvicorn[standard]>=0.27.0,<1.0.0
 python-multipart>=0.0.22
 
@@ -15,14 +15,14 @@ python-multipart>=0.0.22
 sqlalchemy==2.0.25
 asyncpg==0.29.0
 psycopg2-binary>=2.9.9  # Sync PostgreSQL driver for Celery tasks
-alembic==1.13.1
+alembic==1.20.1
 
 # Data validation and serialization
 # Ranges (not exact pins) so dependabot can move pydantic and pydantic-settings
 # with the rest of the ecosystem; the backend suite passes across the range.
 pydantic>=2.13.0,<3.0.0
 pydantic-settings>=2.14.0,<3.0.0
-email-validator==2.1.0  # Required for EmailStr in Pydantic
+email-validator==2.4.0  # Required for EmailStr in Pydantic
 
 # CORS and middleware
 python-dotenv==1.2.4

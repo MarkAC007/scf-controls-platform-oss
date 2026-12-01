@@ -12,6 +12,8 @@ const API_BASE_URL = '/api'
 // Authentication configuration — token resolution lives in ./authToken
 import {
   getAuthToken,
+  getAuditorToken,
+  leaveAuditorMode,
   getGoogleToken,
   clearAuthSession,
   refreshOidcToken,
@@ -134,6 +136,15 @@ export async function apiFetch<T>(
         }
         // Continue to generic handling if parse fails
       }
+    }
+
+    // An external auditor's session has ended (it lasts a fixed time, or an
+    // admin disabled the auditor). Back to the sign-in page, which says so and
+    // offers a new link. Settled here so the install's own sign-in mode, which
+    // this session has nothing to do with, is not consulted.
+    if (response.status === 401 && getAuditorToken()) {
+      leaveAuditorMode('session_ended')
+      throw new Error('Your sign-in has ended. Ask for a new sign-in link.')
     }
 
     // Handle authentication errors.
@@ -4164,9 +4175,41 @@ export interface OrgAuditor {
   disabled_at: string | null
 }
 
+/**
+ * How an invited external auditor signs in:
+ * - `temporary_password`: the bundled identity provider created an account.
+ * - `link_emailed`: a one-time sign-in link was emailed to them.
+ * - `link_shown`: no email could be sent; `sign_in_link` is for the admin to pass on.
+ * - `link_not_sent`: no email could be sent and the link is withheld, because the
+ *   auditor also serves another organisation.
+ * - `existing_account`: they already have a sign-in on this platform and use it.
+ */
+export type OrgAuditorSignIn = 'temporary_password' | 'link_emailed' | 'link_shown' | 'link_not_sent' | 'existing_account'
+
 export interface OrgAuditorInviteResult extends OrgAuditor {
   /** Shown once when the bundled sign-in created the account; never stored. */
   idp_temporary_password: string | null
+  sign_in?: OrgAuditorSignIn | null
+  /** The one-time sign-in link, present only when no email went out. Never stored. */
+  sign_in_link?: string | null
+}
+
+export interface OrgAuditorSignInLinkResult {
+  emailed: boolean
+  /** Present only when no email could be sent. Shown once, never stored. */
+  sign_in_link: string | null
+  expires_at: string
+}
+
+/** Send an external auditor a fresh one-time sign-in link. Admin only. */
+export async function sendOrgAuditorSignInLink(
+  orgId: string,
+  auditorId: string,
+): Promise<OrgAuditorSignInLinkResult> {
+  return apiFetch<OrgAuditorSignInLinkResult>(
+    `/organizations/${orgId}/auditors/${auditorId}/sign-in-link`,
+    { method: 'POST' },
+  )
 }
 
 export async function listOrgAuditors(orgId: string): Promise<OrgAuditor[]> {

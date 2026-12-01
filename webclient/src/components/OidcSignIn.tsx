@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import Footer from './Footer'
 import { getAppLogo, getAppTitle } from '../branding'
+import AuditorLinkRequest from './AuditorLinkRequest'
 
 // Human-readable copy for the auth_error codes the backend can redirect with.
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
@@ -64,6 +65,7 @@ export default function OidcSignIn() {
               'Sign in'
             )}
           </button>
+          <AuditorLinkRequest />
           <p className="auth-disclaimer">
             By signing in, you agree to use this application in accordance with your organization's policies.
           </p>

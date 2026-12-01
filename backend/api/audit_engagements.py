@@ -50,6 +50,7 @@ from schemas import (
     FrameworkPresentation,
 )
 from schemas_catalog_upgrade import CatalogLifecycleBadge
+from services import auditor_link
 from auth import (
     require_org_role,
     OrgMembership,
@@ -134,7 +135,13 @@ async def resolve_engagement_access(
                 )
             )
         )
-        if grant_result.scalar_one_or_none() is not None:
+        granted = grant_result.scalar_one_or_none() is not None
+        # An emailed-link session also needs a live entry on this
+        # organisation's auditor list: the provider is not there to vouch
+        # for the person, so a grant left behind on its own is not enough.
+        if granted and getattr(user, "auth_method", None) == auditor_link.AUTH_METHOD:
+            granted = await auditor_link.has_live_roster_entry(UUID(user.db_id), org_id, db)
+        if granted:
             return EngagementAccess(
                 user=user, organization_id=org_id, engagement_id=engagement_id,
                 is_auditor=True, role="auditor",
@@ -1223,7 +1230,18 @@ async def list_my_auditor_engagements(
         )
         .order_by(AuditEngagement.created_at.desc())
     )
-    return [AuditEngagementVersionedResponse.model_validate(eng) for eng in result.scalars().all()]
+    engagements = result.scalars().all()
+    if getattr(user, "auth_method", None) == auditor_link.AUTH_METHOD:
+        # Same rule as resolve_engagement_access: only organisations where the
+        # roster entry is live.
+        live = {}
+        for eng in engagements:
+            if eng.organization_id not in live:
+                live[eng.organization_id] = await auditor_link.has_live_roster_entry(
+                    UUID(user.db_id), eng.organization_id, db,
+                )
+        engagements = [eng for eng in engagements if live[eng.organization_id]]
+    return [AuditEngagementVersionedResponse.model_validate(eng) for eng in engagements]
 
 
 # =============================================================================

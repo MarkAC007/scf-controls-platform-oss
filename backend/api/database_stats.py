@@ -33,7 +33,7 @@ from catalog_models import (
     SCFCatalogControl, SCFCatalogDomain,
     SCFCatalogEvidence, SCFCatalogAssessmentObjective
 )
-from auth import optional_auth, require_auth, require_admin, require_platform_admin, get_accessible_org_ids, User, _mask_email
+from auth import optional_auth, refuse_auditor_session, require_auth, require_admin, require_platform_admin, get_accessible_org_ids, User, _mask_email
 from redis_client import get_redis_client
 from upgrade_guard import compare_versions
 from schemas import DatabaseBackupResponse, DatabaseRestoreRequest, DatabaseRestoreResponse
@@ -810,7 +810,7 @@ async def restore_table(
 async def get_database_stats(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_auth)
+    current_user: User = Depends(refuse_auditor_session)
 ):
     """
     Get comprehensive database health and statistics.

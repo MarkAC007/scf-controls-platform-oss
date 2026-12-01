@@ -10,7 +10,7 @@ FROM scratch AS scf_secrets
 # Stage 1: Build
 # Node.js 20.20.2. The tag is kept so the line stays readable; the digest is what is
 # pulled. Change the two together.
-FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS builder
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS builder
 
 WORKDIR /app
 
@@ -92,15 +92,20 @@ FROM nginx:alpine-slim@sha256:5bfced78d24d644270bedb0a9968697042e38d5c03fb635460
 # nginx itself must not move. It comes from nginx.org, and Alpine has an older
 # package of the same name. The base image pins the nginx version in
 # /etc/apk/world, which is what holds it; the last command stops the build if
-# the upgrade changed the nginx build anyway.
+# the upgrade changed the nginx build anyway. `nginx -V` also reports the
+# OpenSSL library it finds at run time, "(running with OpenSSL 3.5.10 ...)",
+# once that is newer than the one nginx was built against. That is the upgrade
+# doing its job on the library and not a change to nginx, so that note is left
+# out of the comparison.
 #
 # envsubst renders nginx.conf and is already in the slim image. jq builds
 # /config.js: jq rather than shell escaping because a config value is arbitrary
 # operator input being written into a JavaScript file — a newline breaks it and
 # a `</script>` ends it early. See docker-entrypoint.sh.
-RUN nginx_before="$(nginx -V 2>&1)" && \
+RUN nginx_build() { nginx -V 2>&1 | sed 's/ (running with OpenSSL [^)]*)$//'; } && \
+    nginx_before="$(nginx_build)" && \
     apk upgrade --no-cache && apk add --no-cache jq && \
-    [ "$(nginx -V 2>&1)" = "$nginx_before" ]
+    [ "$(nginx_build)" = "$nginx_before" ]
 
 # Copy built files from builder
 COPY --from=builder /app/dist /usr/share/nginx/html

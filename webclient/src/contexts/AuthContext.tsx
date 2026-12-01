@@ -10,6 +10,9 @@ import {
   isOidcTokenExpiring,
   refreshOidcToken,
   clearAuthSession,
+  AUDITOR_MODE,
+  startAuditorSession,
+  leaveAuditorMode,
 } from '../data/authToken'
 import { clearOrgRoleCache } from '../hooks/orgRoleLookup'
 
@@ -280,7 +283,103 @@ function OidcAuthProvider({ children }: { children: ReactNode }) {
   return <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>
 }
 
+/**
+ * Auth provider for an external auditor signed in by emailed link. Mounted
+ * instead of the install's own provider whenever the page arrived by a
+ * sign-in link or an auditor session is stored (AUDITOR_MODE), so it behaves
+ * the same on OIDC, Google and API-key installs and never loads the
+ * organisation's sign-in provider.
+ *
+ * When there is no usable session it reloads into the ordinary sign-in page,
+ * which explains why and offers a new link.
+ */
+function AuditorLinkAuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null)
+  const [token, setToken] = useState<string | null>(null)
+  const [authReady, setAuthReady] = useState(false)
+
+  const loadProfile = async (sessionToken: string): Promise<'ok' | 'ended' | 'unavailable'> => {
+    try {
+      const response = await fetch('/api/users/me', {
+        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+      })
+      if (response.status === 401) return 'ended'
+      if (!response.ok) return 'unavailable'
+      const data = await response.json()
+      setUser({
+        id: data.id,
+        email: data.email,
+        name: data.display_name || data.email?.split('@')[0] || 'Auditor',
+        db_id: data.id,
+        is_platform_admin: false,
+      })
+      return 'ok'
+    } catch {
+      return 'unavailable'
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    const initialise = async () => {
+      const sessionToken = await startAuditorSession()
+      if (cancelled) return
+      if (!sessionToken) {
+        leaveAuditorMode('link_invalid')
+        return
+      }
+      setToken(sessionToken)
+      setUser({ id: 'loading', email: 'Loading...', name: 'Loading...' })
+      const outcome = await loadProfile(sessionToken)
+      if (cancelled) return
+      if (outcome === 'ended') {
+        leaveAuditorMode('session_ended')
+        return
+      }
+      if (outcome === 'unavailable') {
+        setUser({ id: 'auditor', email: '', name: 'External auditor' })
+      }
+      setAuthReady(true)
+    }
+    initialise()
+    return () => { cancelled = true }
+  }, [])
+
+  const logout = () => {
+    if (token) {
+      // Best-effort server-side sign-out; a failure must not block it here.
+      fetch('/api/auditor-auth/logout', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` },
+        keepalive: true,
+      }).catch(() => {})
+    }
+    clearOrgRoleCache()
+    leaveAuditorMode()
+  }
+
+  const contextValue: AuthContextType = {
+    user,
+    token,
+    isAuthenticated: !!token,
+    authReady,
+    isPlatformAdmin: false,
+    canManageIntegrations: false,
+    // An auditor signs in by opening a link, never through this.
+    login: () => undefined,
+    logout,
+    refreshUserProfile: async () => { if (token) await loadProfile(token) },
+  }
+
+  return <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
+  // An external auditor's session comes before the install's own sign-in mode.
+  if (AUDITOR_MODE) {
+    return <AuditorLinkAuthProvider>{children}</AuditorLinkAuthProvider>
+  }
+
   // OIDC takes precedence over Google and API-key modes.
   if (OIDC_ENABLED) {
     return <OidcAuthProvider>{children}</OidcAuthProvider>

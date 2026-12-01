@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from typing import Optional
 from pydantic import BaseModel
 
-from auth import require_auth
+from auth import refuse_auditor_session, require_auth
 from cache import get_cache_stats, invalidate_prefix, clear_all_cache, CacheNamespace
 from redis_client import redis_health_check
 from tasks import (
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/tasks",
     tags=["tasks"],
-    dependencies=[Depends(require_auth)],
+    dependencies=[Depends(refuse_auditor_session)],
 )
 
 

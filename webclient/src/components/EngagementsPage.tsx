@@ -800,6 +800,12 @@ function AuditorsDrawer({ organizationId, engagement, onClose }: AuditorsDrawerP
   const [inviting, setInviting] = useState(false)
   const [invite, setInvite] = useState({ email: '', display_name: '', firm: '' })
   const [tempPassword, setTempPassword] = useState<{ email: string; password: string } | null>(null)
+  // What the invite did about sign-in, when it was not a temporary password.
+  const [signInNotice, setSignInNotice] = useState<{
+    email: string
+    kind: 'link_emailed' | 'link_shown' | 'link_not_sent' | 'existing_account'
+    link: string | null
+  } | null>(null)
   const [busy, setBusy] = useState(false)
 
   const load = () => {
@@ -847,6 +853,12 @@ function AuditorsDrawer({ organizationId, engagement, onClose }: AuditorsDrawerP
       if (created.idp_temporary_password) {
         setTempPassword({ email: created.email, password: created.idp_temporary_password })
       }
+      setSignInNotice(
+        created.sign_in === 'link_emailed' || created.sign_in === 'link_shown'
+          || created.sign_in === 'link_not_sent' || created.sign_in === 'existing_account'
+          ? { email: created.email, kind: created.sign_in, link: created.sign_in_link ?? null }
+          : null,
+      )
     } catch (err: any) {
       setError(err?.message ?? 'Could not invite the auditor.')
     } finally { setBusy(false) }
@@ -897,8 +909,8 @@ function AuditorsDrawer({ organizationId, engagement, onClose }: AuditorsDrawerP
         <HelpNote>
           An auditor you add here reviews <strong>this engagement only</strong>: they see its controls, evidence and
           queries, move evidence through the review board, and raise queries. An <strong>external</strong> auditor
-          can't see anything else in your organisation and reaches the engagement from their own “My engagements”
-          list after signing in. An <strong>internal</strong> auditor is one of your own members; they cannot accept
+          can't see anything else in your organisation. They sign in from a link emailed to them, not through
+          your sign-in provider, and reach the engagement from their own “My engagements” list. An <strong>internal</strong> auditor is one of your own members; they cannot accept
           evidence they own, evidence their team is accountable for, or a response they submitted themselves.
           No auditor sees your organisation's internal notes.
         </HelpNote>
@@ -972,8 +984,9 @@ function AuditorsDrawer({ organizationId, engagement, onClose }: AuditorsDrawerP
                 value={invite.firm} onChange={e => setInvite({ ...invite, firm: e.target.value })} className={INPUT_CLASS} />
             </div>
             <p style={{ margin: 0, fontSize: 11, color: 'var(--muted)' }}>
-              They get a sign-in email but do not join your organisation and take no seat. They see only the
-              engagements you assign them. Public mail addresses (Gmail, Outlook…) are refused.
+              They are emailed a sign-in link, so they need no account with your sign-in provider. They do not
+              join your organisation and take no seat, and see only the engagements you assign them. Public mail
+              addresses (Gmail, Outlook…) are refused.
             </p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button type="button" onClick={() => setInviting(false)} style={{
@@ -999,6 +1012,47 @@ function AuditorsDrawer({ organizationId, engagement, onClose }: AuditorsDrawerP
                 padding: '3px 10px', borderRadius: 6, border: '1px solid var(--border)',
                 background: 'var(--card)', color: 'var(--text)', fontSize: 12, cursor: 'pointer',
               }}>I've passed it on</button>
+            </div>
+          </div>
+        )}
+
+        {signInNotice && (
+          <div role="status" style={{
+            padding: '10px 14px', borderRadius: 8, fontSize: 13, color: 'var(--text)',
+            border: `1px solid ${signInNotice.kind === 'link_shown' || signInNotice.kind === 'link_not_sent' ? 'var(--warning)' : 'var(--border)'}`,
+          }}>
+            {signInNotice.kind === 'link_emailed' && (
+              <>A sign-in link was emailed to <strong>{signInNotice.email}</strong>. It signs them in directly, with
+              no password, and works once. Assign them to this engagement below so it is there when they arrive.</>
+            )}
+            {signInNotice.kind === 'existing_account' && (
+              <><strong>{signInNotice.email}</strong> already has a sign-in on this platform and uses it for their
+              auditor access. No sign-in link was sent.</>
+            )}
+            {signInNotice.kind === 'link_not_sent' && (
+              <><strong>{signInNotice.email}</strong> is on your auditor list. No email could be sent from this install, and this auditor also works with another organisation, so their sign-in link cannot be shown here. Once email is set up, send them a link from User Management, or they can ask for one from the sign-in page.</>
+            )}
+            {signInNotice.kind === 'link_shown' && (
+              <>
+                No email could be sent from this install, so pass this sign-in link to{' '}
+                <strong>{signInNotice.email}</strong> yourself. It signs them in directly, works once, and is
+                shown only now:
+                <code data-testid="auditor-sign-in-link" style={{ display: 'block', marginTop: 6, wordBreak: 'break-all' }}>
+                  {signInNotice.link}
+                </code>
+              </>
+            )}
+            <div style={{ marginTop: 6, display: 'flex', gap: 8 }}>
+              {signInNotice.kind === 'link_shown' && signInNotice.link && (
+                <button type="button" onClick={() => { void navigator.clipboard.writeText(signInNotice.link!) }} style={{
+                  padding: '3px 10px', borderRadius: 6, border: '1px solid var(--border)',
+                  background: 'var(--card)', color: 'var(--text)', fontSize: 12, cursor: 'pointer',
+                }}>Copy link</button>
+              )}
+              <button type="button" onClick={() => setSignInNotice(null)} style={{
+                padding: '3px 10px', borderRadius: 6, border: '1px solid var(--border)',
+                background: 'var(--card)', color: 'var(--text)', fontSize: 12, cursor: 'pointer',
+              }}>{signInNotice.kind === 'link_shown' ? "I've passed it on" : 'Dismiss'}</button>
             </div>
           </div>
         )}

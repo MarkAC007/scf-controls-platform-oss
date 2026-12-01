@@ -50,7 +50,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
-from auth import require_auth, verify_org_membership, User, _mask_email
+from auth import refuse_auditor_session, require_auth, verify_org_membership, User, _mask_email
 from models import ConsultantClientRelationship, ConsultantClientStatus, ConsultantInviteStatus, Organization
 from schemas import (
     ConsultantProfileResponse,
@@ -833,7 +833,7 @@ async def preview_invite(
 async def accept_invite(
     request: Request,
     token: str,
-    current_user: User = Depends(require_auth),
+    current_user: User = Depends(refuse_auditor_session),
     db: AsyncSession = Depends(get_db),
 ):
     """
