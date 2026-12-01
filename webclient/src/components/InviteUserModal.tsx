@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useState, useEffect } from 'react'
-import { getOrgInvites, cancelOrgInvite, inviteOrgAuditor } from '../data/apiClient'
+import { getOrgInvites, cancelOrgInvite, inviteOrgAuditor, type OrgAuditorSignIn } from '../data/apiClient'
 import type { OrgInviteResponse, OrgInviteIdpStatus } from '../data/apiClient'
 import { apiClient } from '../data/apiClient'
 import { OIDC_ENABLED } from '../data/authToken'
@@ -97,6 +97,10 @@ export default function InviteUserModal({ organizationId, onClose, onInviteSent 
    * all, so it lives exactly as long as this success state does.
    */
   const [tempPassword, setTempPassword] = useState<string | null>(null)
+  // External auditors: what the invite did about sign-in. `link` is set only
+  // when no email went out and the admin must pass the link on (shown once).
+  const [auditorSignIn, setAuditorSignIn] = useState<{ kind: OrgAuditorSignIn; link: string | null } | null>(null)
+  const [linkCopied, setLinkCopied] = useState(false)
   const [idpStatus, setIdpStatus] = useState<OrgInviteIdpStatus | null>(null)
   const [passwordCopied, setPasswordCopied] = useState(false)
 
@@ -150,11 +154,16 @@ export default function InviteUserModal({ organizationId, onClose, onInviteSent 
           message: message.trim() || undefined,
         })
         const issued = auditor.idp_temporary_password ?? null
+        const shownLink = auditor.sign_in === 'link_shown' ? (auditor.sign_in_link ?? null) : null
         setTempPassword(issued)
+        setAuditorSignIn(auditor.sign_in ? { kind: auditor.sign_in, link: shownLink } : null)
+        setLinkCopied(false)
         setIdpStatus(null)
         setPasswordCopied(false)
         setSuccess(true)
-        if (!issued) setTimeout(() => { onInviteSent() }, 2000)
+        // Anything shown exactly once (a password, or a link the admin must
+        // pass on) stays until the admin dismisses it.
+        if (!issued && !shownLink && auditor.sign_in !== 'link_not_sent') setTimeout(() => { onInviteSent() }, 4000)
         return
       }
       const created = await apiClient.post<OrgInviteResponse>(
@@ -225,6 +234,8 @@ export default function InviteUserModal({ organizationId, onClose, onInviteSent 
    */
   const clearIdpResult = () => {
     setTempPassword(null)
+    setAuditorSignIn(null)
+    setLinkCopied(false)
     setIdpStatus(null)
     setPasswordCopied(false)
   }
@@ -323,6 +334,51 @@ export default function InviteUserModal({ organizationId, onClose, onInviteSent 
               </div>
             )}
 
+            {isAuditor && auditorSignIn?.kind === 'link_emailed' && (
+              <p className="idp-status-note">
+                A sign-in link was emailed to them. It signs them in directly, with no password and
+                no account in your sign-in provider, and works once. They can ask for a new one from
+                the sign-in page at any time.
+              </p>
+            )}
+
+            {isAuditor && auditorSignIn?.kind === 'existing_account' && (
+              <p className="idp-status-note">
+                They already have a sign-in on this platform and use it for their auditor access.
+                No sign-in link was sent.
+              </p>
+            )}
+
+            {isAuditor && auditorSignIn?.kind === 'link_not_sent' && (
+              <p className="idp-status-note">
+                No email could be sent from this install, and this auditor also works with another organisation, so their sign-in link cannot be shown here. Once email is set up, send them a link from User Management, or they can ask for one from the sign-in page.
+              </p>
+            )}
+
+            {isAuditor && auditorSignIn?.kind === 'link_shown' && auditorSignIn.link && (
+              <div className="idp-temp-password">
+                <label className="idp-temp-password-label">
+                  Sign-in link (shown once)
+                </label>
+                <div className="idp-temp-password-row">
+                  <code data-testid="auditor-sign-in-link" style={{ wordBreak: 'break-all' }}>{auditorSignIn.link}</code>
+                  <button
+                    type="button"
+                    className="btn-copy-temp-password"
+                    onClick={() => {
+                      navigator.clipboard.writeText(auditorSignIn.link!).then(() => setLinkCopied(true)).catch(() => {})
+                    }}
+                  >
+                    {linkCopied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <p className="idp-temp-password-help">
+                  No email could be sent from this install, so pass this link to them yourself.
+                  It signs them in directly and works once. It will not be shown again.
+                </p>
+              </div>
+            )}
+
             {!tempPassword && idpStatus === 'provisioned' && (
               <p className="idp-status-note">
                 They already have an identity-provider account; no password was
@@ -341,7 +397,7 @@ export default function InviteUserModal({ organizationId, onClose, onInviteSent 
               existing 2s auto-dismiss, so a Google-flow install sees exactly
               the success state it saw before #984.
             */}
-            {tempPassword && (
+            {(tempPassword || auditorSignIn?.link || auditorSignIn?.kind === 'link_not_sent') && (
               <div className="modal-footer">
                 <button
                   type="button"
@@ -368,10 +424,10 @@ export default function InviteUserModal({ organizationId, onClose, onInviteSent 
               */}
               <p className="modal-description">
                 {isAuditor
-                  ? 'Invite an external auditor. They get a sign-in email but do not join your organisation; assign them to engagements from Engagements → Auditors. '
+                  ? 'Invite an external auditor. They are emailed a sign-in link, so they need no account with your sign-in provider, and they do not join your organisation; assign them to engagements from Engagements → Auditors. '
                   : 'Send an invitation email to add a new member to your organisation. '}
                 {isAuditor
-                  ? (OIDC_ENABLED ? 'An account is created for them in the identity provider and a temporary password is shown here once.' : '')
+                  ? (OIDC_ENABLED ? 'Where this install creates accounts in its own bundled identity provider, a temporary password is shown here once instead.' : '')
                   : OIDC_ENABLED
                   ? 'An account is created for them in the identity provider and a temporary password is shown here once. They sign in with it, set their own password, and join this organisation straight away.'
                   : "They'll be able to sign in using their Google account."}

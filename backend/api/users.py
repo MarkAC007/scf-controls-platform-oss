@@ -18,7 +18,7 @@ import logging
 from sqlalchemy.orm import joinedload
 
 from database import get_db
-from auth import require_auth, require_org_role, OrgMembership, User, _mask_email
+from auth import refuse_auditor_session, require_auth, require_org_role, OrgMembership, User, _mask_email
 from services.service_account import get_service_account_id
 from services.single_tenant import is_single_tenant_active
 from models import User as DBUser, OrganizationMember, Organization, OrganizationInvite, ApiKey
@@ -547,7 +547,7 @@ async def preview_org_invite(
 @router.post("/api/org-invites/{token}/accept", response_model=AcceptOrgInviteResponse)
 async def accept_org_invite(
     token: str,
-    current_user: User = Depends(require_auth),
+    current_user: User = Depends(refuse_auditor_session),
     db: AsyncSession = Depends(get_db)
 ):
     """Accept an organisation invitation. Requires: authenticated user."""

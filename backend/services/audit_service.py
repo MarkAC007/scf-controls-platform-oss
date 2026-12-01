@@ -567,7 +567,7 @@ _MCP_UA_PATTERN = re.compile(r'mcp|model.context.protocol', re.IGNORECASE)
 
 #: ``auth.User.auth_method`` values of an interactive browser sign-in: Google
 #: OAuth and a self-hosted OIDC provider such as Keycloak (#1269).
-INTERACTIVE_AUTH_METHODS = frozenset({"google", "oidc"})
+INTERACTIVE_AUTH_METHODS = frozenset({"google", "oidc", "auditor_link"})
 
 
 def detect_action_source(request: Request) -> str:

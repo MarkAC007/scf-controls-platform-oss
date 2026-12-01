@@ -33,6 +33,7 @@ from schemas import (
     BusinessSize,
 )
 from auth import (
+    refuse_auditor_session,
     require_auth,
     require_org_role,
     get_accessible_org_ids,
@@ -122,7 +123,7 @@ async def get_organization(
 async def create_organization(
     request: Request,
     org_data: OrganizationCreate,
-    user: User = Depends(require_auth),
+    user: User = Depends(refuse_auditor_session),
     db: AsyncSession = Depends(get_db)
 ):
     """

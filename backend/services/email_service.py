@@ -669,12 +669,19 @@ async def send_auditor_invitation_email(
     inviter_name: str,
     custom_message: Optional[str] = None,
     temporary_password: Optional[str] = None,
+    sign_in_link: Optional[str] = None,
+    sign_in_link_valid_days: Optional[int] = None,
 ):
     """Tell an external auditor they can sign in to review engagements.
 
     No accept link: an external auditor is not joining the organisation, so
     there is nothing to accept. Signing in is enough -- the access an admin
-    assigned turns on at first sign-in. ``temporary_password`` is never logged.
+    assigned turns on at first sign-in.
+
+    ``sign_in_link`` is the one-time link from ``services.auditor_link``: when
+    given, the button signs the auditor in directly, with no password and no
+    visit to the organisation's sign-in provider. ``temporary_password`` and
+    ``sign_in_link`` are never logged.
     """
     logger.info("📧 AUDITOR INVITATION EMAIL REQUEST to %s", _mask_email(to_email))
     if not resend_enabled():
@@ -699,10 +706,20 @@ async def send_auditor_invitation_email(
             <p style="font-size: 16px; line-height: 1.6;">An account has been created for you. Sign in with this email address and the temporary password below; you will be asked to set your own.</p>
             <p><code style="font-family: ui-monospace, Menlo, monospace; font-size: 16px; padding: 8px 12px; border: 1px solid #e5e7eb; border-radius: 6px;">{html.escape(temporary_password)}</code></p>
             """
+        elif sign_in_link:
+            lifetime = (
+                f"for {sign_in_link_valid_days} days" if sign_in_link_valid_days and sign_in_link_valid_days > 1
+                else "for a limited time"
+            )
+            credentials = f"""
+            <p style="font-size: 16px; line-height: 1.6;">The button below signs you in. You do not need a password or an account. The link works once and {lifetime}.</p>
+            <p style="font-size: 14px; line-height: 1.6; color: #555;">To sign in again later, open <a href="{APP_URL}/">{html.escape(APP_URL)}</a>, choose <strong>External auditor sign-in</strong> and enter this email address. A new link will be sent to you.</p>
+            """
         else:
             credentials = """
             <p style="font-size: 16px; line-height: 1.6;">Sign in with the account you already use for this platform, or your organisation's identity provider.</p>
             """
+        button_href = html.escape(sign_in_link, quote=True) if sign_in_link and not temporary_password else f"{APP_URL}/"
         html_body = f"""
         <html>
         <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; color: #333;">
@@ -714,7 +731,7 @@ async def send_auditor_invitation_email(
             {custom_section}
             {credentials}
             <div style="text-align: center; margin: 32px 0;">
-                <a href="{APP_URL}/" style="display: inline-block; background-color: #1976d2; color: white; padding: 14px 32px; text-decoration: none; border-radius: 8px; font-weight: 500;">Sign in</a>
+                <a href="{button_href}" style="display: inline-block; background-color: #1976d2; color: white; padding: 14px 32px; text-decoration: none; border-radius: 8px; font-weight: 500;">Sign in</a>
             </div>
             <p style="font-size: 13px; color: #888;">If you weren't expecting this email, you can ignore it.</p>
         </body>
@@ -731,6 +748,65 @@ async def send_auditor_invitation_email(
         return email.get("id")
     except Exception as e:
         logger.error("❌ Auditor invitation email to %s failed: %s", _mask_email(to_email), type(e).__name__)
+        return None
+
+
+async def send_auditor_sign_in_link_email(
+    to_email: str,
+    sign_in_link: str,
+    valid_minutes: int,
+    organization_name: Optional[str] = None,
+):
+    """Email an external auditor a fresh one-time sign-in link.
+
+    Sent when the auditor asks for one from the sign-in page, or when an admin
+    sends one from the auditor list (``organization_name`` is then given).
+    Returns the provider's message id, or ``None`` when nothing was sent. The
+    link is never logged.
+    """
+    logger.info("📧 AUDITOR SIGN-IN LINK EMAIL REQUEST to %s", _mask_email(to_email))
+    if not resend_enabled():
+        logger.warning("⚠️  EMAIL SERVICE DISABLED - auditor sign-in link to %s will NOT be sent",
+                       _mask_email(to_email))
+        return None
+
+    try:
+        if valid_minutes >= 2880:
+            lifetime = f"{valid_minutes // 1440} days"
+        elif valid_minutes >= 120:
+            lifetime = f"{valid_minutes // 60} hours"
+        else:
+            lifetime = f"{valid_minutes} minutes"
+        sender = (
+            f"<strong>{html.escape(organization_name)}</strong> has sent you a new sign-in link"
+            if organization_name else "Here is the sign-in link you asked for"
+        )
+        html_body = f"""
+        <html>
+        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; color: #333;">
+            <h1 style="color: #1976d2; font-size: 22px;">Your sign-in link</h1>
+            <p style="font-size: 16px; line-height: 1.6;">
+                {sender} for SCF Controls Platform. The button below signs you in as an external auditor.
+                It works once and for {lifetime}.
+            </p>
+            <div style="text-align: center; margin: 32px 0;">
+                <a href="{html.escape(sign_in_link, quote=True)}" style="display: inline-block; background-color: #1976d2; color: white; padding: 14px 32px; text-decoration: none; border-radius: 8px; font-weight: 500;">Sign in</a>
+            </div>
+            <p style="font-size: 13px; color: #888;">If you did not ask for this, you can ignore it. Nobody can sign in without opening this email.</p>
+        </body>
+        </html>
+        """
+        email = resend.Emails.send({
+            "from": RESEND_FROM_EMAIL,
+            "to": [to_email],
+            "subject": "Your sign-in link for SCF Controls Platform",
+            "html": html_body,
+            "tags": [{"name": "type", "value": "auditor_sign_in_link"}],
+        })
+        logger.info("✅ Auditor sign-in link email sent to %s", _mask_email(to_email))
+        return email.get("id")
+    except Exception as e:
+        logger.error("❌ Auditor sign-in link email to %s failed: %s", _mask_email(to_email), type(e).__name__)
         return None
 
 

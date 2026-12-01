@@ -841,6 +841,52 @@ async def validate_user_api_key(token: str, db: AsyncSession) -> User:
     return user
 
 
+async def validate_auditor_session(token: str, db: AsyncSession) -> User:
+    """Resolve an external auditor's session token (``services.auditor_link``).
+
+    Eligibility is re-checked on every request, not only when the link was
+    exchanged: a session dies the moment the auditor is disabled, or becomes an
+    organisation member, consultant or platform administrator. That is what
+    keeps this path from ever acting as a staff sign-in.
+    """
+    from services import auditor_link
+
+    expired = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Your sign-in has ended. Ask for a new sign-in link.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        user_id = await auditor_link.resolve_session(token)
+    except Exception as exc:
+        # The session store is unreachable. Not a bad token, so not a 401:
+        # the page keeps the session and the auditor can retry.
+        logger.error("Auditor session lookup failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Sign-in is temporarily unavailable. Try again shortly.",
+        )
+    if user_id is None:
+        raise expired
+
+    db_user = await auditor_link.sign_in_eligible(user_id, db)
+    if db_user is None:
+        logger.warning("Auditor session refused: user %s is no longer eligible", user_id)
+        try:
+            await auditor_link.revoke_session(token)
+        except Exception:
+            pass
+        raise expired
+
+    return User(
+        user_id=db_user.google_sub,
+        email=db_user.email,
+        name=db_user.display_name,
+        auth_method=auditor_link.AUTH_METHOD,
+        db_id=str(db_user.id),
+    )
+
+
 async def require_auth(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Security(security),
@@ -896,6 +942,14 @@ async def _authenticate(
 
     token = credentials.credentials
     logger.debug(f"🔐 Auth attempt - Token length: {len(token)}, Google Auth: {GOOGLE_AUTH_ENABLED}")
+
+    # External auditor session (services.auditor_link). The prefix is
+    # unambiguous, so a token that carries it is settled here: it is never
+    # handed to the OIDC provider, to Google or to the API-key lookups, and a
+    # dead one is a 401 with no fall-through.
+    from services import auditor_link
+    if token.startswith(auditor_link.SESSION_PREFIX):
+        return await validate_auditor_session(token, db)
 
     # Try generic OIDC first if a self-hosted IdP is configured. This is
     # independent of GOOGLE_AUTH_ENABLED (oidc.py imports nothing from auth, so a
@@ -1030,6 +1084,21 @@ async def load_user_subscription(user: User, db: AsyncSession) -> User:
         logger.warning(f"Failed to load subscription for user {_mask_email(user.email)}: {e}")
         # Don't fail auth if subscription loading fails
 
+    return user
+
+
+async def refuse_auditor_session(user: User = Depends(require_auth)) -> User:
+    """``require_auth`` for routes an external auditor has no business on.
+
+    Some routes ask only for a signed-in caller. An emailed-link session
+    belongs to someone outside every organisation, so those routes use this
+    instead and stay limited to people a sign-in provider admitted.
+    """
+    if getattr(user, "auth_method", None) == "auditor_link":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="External auditor access covers assigned engagements only.",
+        )
     return user
 
 
@@ -1368,6 +1437,15 @@ async def verify_org_membership(
         HTTPException: 403 if user has no access or lacks required role
         HTTPException: 404 if organization doesn't exist
     """
+    # External auditor session: never an organisation member, whatever rows
+    # exist. Engagement access comes only from a grant, checked by
+    # api.audit_engagements.resolve_engagement_access.
+    if user.auth_method == "auditor_link":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: an external auditor is not a member of this organisation",
+        )
+
     # Static API key: full org access in single-tenant mode only (security: prevents IDOR in multi-tenant/prod)
     if user.auth_method == "api_key":
         if is_single_tenant_active() and (single_tenant_org_id() is None or str(org_id) == single_tenant_org_id()):
@@ -1545,6 +1623,10 @@ async def get_accessible_org_ids(
     Returns:
         List of organization UUIDs the user can access
     """
+    # External auditor session: no organisation, by definition.
+    if user.auth_method == "auditor_link":
+        return []
+
     # Static API key: all orgs in single-tenant mode only (security: prevents IDOR in multi-tenant/prod)
     if user.auth_method == "api_key":
         if is_single_tenant_active():

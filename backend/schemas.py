@@ -5549,6 +5549,28 @@ class OrgAuditorInviteResponse(OrgAuditorResponse):
     #: One-time password for a newly created bundled-Keycloak account. Returned
     #: here once and never stored.
     idp_temporary_password: Optional[str] = None
+    #: How this auditor signs in, so the admin screen can say what happened:
+    #: ``temporary_password`` (bundled Keycloak account created),
+    #: ``link_emailed`` (a sign-in link was emailed to them),
+    #: ``link_shown`` (no email went out; pass ``sign_in_link`` on yourself),
+    #: ``existing_account`` (they already have a sign-in on this platform).
+    #: ``link_not_sent`` (no email went out and the link cannot be shown here,
+    #: because the auditor also serves another organisation).
+    sign_in: Optional[Literal[
+        'temporary_password', 'link_emailed', 'link_shown', 'link_not_sent', 'existing_account',
+    ]] = None
+    #: The one-time sign-in link. Present only when no email could be sent.
+    #: Returned here once and never stored.
+    sign_in_link: Optional[str] = None
+
+
+class OrgAuditorSignInLinkResponse(BaseModel):
+    """Result of an admin sending an auditor a fresh sign-in link."""
+    emailed: bool
+    #: Present only when no email could be sent. Shown once, never stored.
+    sign_in_link: Optional[str] = None
+    #: When the link stops working.
+    expires_at: datetime
 
 
 class OrgAuditorUpdate(BaseModel):

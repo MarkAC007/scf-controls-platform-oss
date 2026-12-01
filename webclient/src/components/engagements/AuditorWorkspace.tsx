@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listMyEngagements, type AuditEngagement } from '../../data/apiClient'
 import { fetchFrameworks, type FrameworkInfo } from '../../data/catalogApi'
 import { useAuth } from '../../contexts/AuthContext'
+import { auditorArrivedByLink } from '../../data/authToken'
 import { getAppTitle } from '../../branding'
 import { NotificationBell, type EngagementReviewTarget } from '../NotificationBell'
 import ThemeMenu from '../ThemeMenu'
@@ -51,6 +52,17 @@ export default function AuditorWorkspace() {
   }, [])
 
   useEffect(() => { load() }, [load])
+
+  // An auditor who has just opened an emailed sign-in link and audits exactly
+  // one engagement goes straight to its review board: the list would be a
+  // one-row page between them and the work. Once only, so "back" still shows
+  // the list; with several engagements the list is the right first screen.
+  const openedFromLink = useRef(false)
+  useEffect(() => {
+    if (openedFromLink.current || !engagements || !auditorArrivedByLink()) return
+    openedFromLink.current = true
+    if (engagements.length === 1) setOpen({ engagement: engagements[0], focus: null })
+  }, [engagements])
 
   // Framework names are a nicety: an id is shown when the catalog cannot be read.
   useEffect(() => { fetchFrameworks(false).then(setFrameworks).catch(() => {}) }, [])

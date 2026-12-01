@@ -53,7 +53,7 @@ services:
   redis:
     # Redis 7.4.12. The tag is kept so the line stays readable; the digest is what
     # is pulled. Change the two together.
-    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
     container_name: cg-scf-redis
     # Container hardening (#947). Same root->gosu drop shape as postgres.
     security_opt:
@@ -338,6 +338,11 @@ services:
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
       APP_URL: ${APP_URL:-http://localhost:5173}
+      # External auditor emailed-link sign-in (docs/AUDIT_ENGAGEMENTS.md)
+      AUDITOR_LINK_INVITE_TTL_HOURS: ${AUDITOR_LINK_INVITE_TTL_HOURS:-168}
+      AUDITOR_LINK_REQUEST_TTL_MINUTES: ${AUDITOR_LINK_REQUEST_TTL_MINUTES:-15}
+      AUDITOR_SESSION_TTL_HOURS: ${AUDITOR_SESSION_TTL_HOURS:-12}
+      AUDITOR_LINK_REQUESTS_PER_WINDOW: ${AUDITOR_LINK_REQUESTS_PER_WINDOW:-3}
       # Evidence storage — defaults to the bundled MinIO (S3-compatible) so the
       # stack is self-contained with no cloud account. Point AWS_* at real S3
       # (and clear AWS_ENDPOINT_URL), or set AZURE_STORAGE_* instead, to use a
@@ -804,7 +809,7 @@ services:
   keycloak:
     # Keycloak 26.3.5. The tag is kept so the line stays readable; the digest is what
     # is pulled. Change the two together.
-    image: quay.io/keycloak/keycloak:26.8@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0
+    image: quay.io/keycloak/keycloak:26.8@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
     container_name: cg-scf-keycloak
     # Container hardening (#947). The KC 26 image is already USER 1000 with
     # group 0 write on /opt/keycloak, so it needs no capabilities at all.
@@ -903,7 +908,7 @@ services:
   # the first admin user with a random temp password printed once to these logs.
   idp-init:
     # Same image as the keycloak service above.
-    image: quay.io/keycloak/keycloak:26.8@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0
+    image: quay.io/keycloak/keycloak:26.8@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
     container_name: cg-scf-idp-init
     # Container hardening (#947). This one-shot only runs kcadm.sh, so unlike
     # the keycloak service it never re-augments and CAN run read-only.

@@ -77,6 +77,7 @@ from api import (
     catalog_upgrade_admin,
     catalog_reconciliation,
     oidc_auth,
+    auditor_auth,
     teams,
     team_assignments,
     integrations,
@@ -477,6 +478,7 @@ app.include_router(security_objectives.router, prefix="/api")  # Security object
 # OIDC login / callback endpoints. The router self-prefixes /api/auth, so it is
 # included WITHOUT an extra prefix here (a "/api" prefix would double to /api/api/auth).
 app.include_router(oidc_auth.router)
+app.include_router(auditor_auth.router)  # Emailed-link sign-in for external auditors
 
 
 if __name__ == "__main__":

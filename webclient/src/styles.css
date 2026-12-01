@@ -12945,6 +12945,22 @@ textarea.form-control{
   width: 60px;
 }
 
+/* External auditors list: two text actions side by side, never wrapped. */
+.users-table td.external-auditor-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.external-auditor-actions .btn-action {
+  display: inline-flex;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.external-auditor-actions .btn-action + .btn-action {
+  margin-left: 8px;
+}
+
 .btn-action {
   padding: 8px;
   background: transparent;
@@ -14139,6 +14155,84 @@ textarea.form-control{
   color: var(--muted);
   border-top: 1px solid var(--border);
   padding-top: 20px;
+}
+
+/* External auditor sign-in on the auth screens (AuditorLinkRequest). */
+.auth-auditor {
+  margin-top: 24px;
+  text-align: left;
+}
+
+.auth-auditor .auth-link-btn {
+  margin-top: 0;
+}
+
+.auth-auditor-panel {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.auth-auditor-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.auth-auditor-text {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.auth-auditor-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--warning, #b7791f);
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.auth-auditor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-auditor-form input {
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.auth-auditor-form button {
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.auth-auditor-form button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.auth-auditor-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--danger);
 }
 
 /* ========================================
