@@ -27,7 +27,11 @@ vi.mock('../../data/apiClient', () => ({
 vi.mock('../ModernCommentThread', () => ({ ModernCommentThread: () => <div>Comments</div> }))
 const api = vi.hoisted(() => ({ listMeasurementTasks: vi.fn(), getIsmsMetrics: vi.fn() }))
 vi.mock('../../data/securityObjectivesApi', () => api)
-vi.mock('../../hooks/useHasOrgRole', () => ({ useIsOrgEditor: () => true, useHasOrgRole: () => true }))
+vi.mock('../../hooks/useHasOrgRole', () => ({
+  useOrgRoleState: () => ({ allowed: true, resolved: true }),
+  useIsOrgEditor: () => true,
+  useHasOrgRole: () => true,
+}))
 
 const mockApi = vi.mocked(apiClient)
 const ORG = 'org-1'
@@ -161,8 +165,10 @@ describe('TasksPage — overdue tile and row flags', () => {
     expect(flaggedTitles()).toEqual(['Yesterday task', 'Yesterday measurement'])
     expect(tile()).toBe('2')
     expect(row('Today task')).not.toHaveClass('tasks-row--overdue')
-    expect(row('Today task').querySelector('.tasks-due-countdown')).toHaveTextContent(/^0 days$/)
-    expect(row('Yesterday task').querySelector('.tasks-due-countdown')).toHaveTextContent('1 days overdue')
+    // Words a person would say: not "0 days", and one day is not "1 days".
+    expect(row('Today task').querySelector('.tasks-due-countdown')).toHaveTextContent(/^Due today$/)
+    expect(row('Tomorrow task').querySelector('.tasks-due-countdown')).toHaveTextContent(/^Due tomorrow$/)
+    expect(row('Yesterday task').querySelector('.tasks-due-countdown')).toHaveTextContent(/^1 day overdue$/)
   })
 
   it.each([

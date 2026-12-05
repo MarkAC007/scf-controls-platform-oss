@@ -96,6 +96,7 @@ class TestTheSchemaKeepsOmittedAndNullApart:
 
 def _task(owning_team_id=None):
     task = MagicMock()
+    task.task_number = 142
     task.id = uuid4()
     task.evidence_tracking_id = uuid4()
     task.owning_team_id = owning_team_id

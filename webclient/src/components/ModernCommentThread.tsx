@@ -26,6 +26,29 @@ interface User {
   display_name: string | null;
 }
 
+/** A member of the organisation, as the thread loads them for mentions. */
+export type ThreadPerson = User;
+
+/**
+ * Something that happened to the commented object, shown among its comments
+ * in time order as one quiet line: "Ada Lovelace changed status from Not
+ * started to In progress". Not a comment: it cannot be replied to, edited or
+ * deleted, and it is not counted in the heading.
+ */
+export interface ThreadEvent {
+  id: string;
+  /** The moment it happened (ISO). */
+  at: string;
+  /** Who did it, ready to print. Empty when nobody can be named. */
+  who: string;
+  /** What happened. Reads on from `who`; stands alone when `who` is empty. */
+  what: string;
+  /** The person's user id, so their events carry the avatar their comments do. */
+  actorId?: string | null;
+  /** Where the change came from when it was not the web app, e.g. "MCP". */
+  via?: string;
+}
+
 interface Comment {
   id: string;
   content: string;
@@ -49,6 +72,10 @@ interface ModernCommentThreadProps {
    * Notes & history tab, beside the Implementation notes panel).
    */
   header?: 'plain' | 'strip';
+  /** Events to show among the comments, in time order (a task's history). */
+  events?: ThreadEvent[];
+  /** Called with the organisation's members once they have loaded. */
+  onPeopleLoaded?: (people: ThreadPerson[]) => void;
 }
 
 export const ModernCommentThread: React.FC<ModernCommentThreadProps> = ({
@@ -57,6 +84,8 @@ export const ModernCommentThread: React.FC<ModernCommentThreadProps> = ({
   organizationId,
   readOnly = false,
   header = 'plain',
+  events,
+  onPeopleLoaded,
 }) => {
   const [comments, setComments] = useState<Comment[]>([]);
   const [newComment, setNewComment] = useState('');
@@ -90,7 +119,9 @@ export const ModernCommentThread: React.FC<ModernCommentThreadProps> = ({
   const loadOrganizationMembers = async () => {
     try {
       const data = await apiClient.get(`/organizations/${organizationId}/members`);
-      setMembers(data.map((m: any) => m.user).filter(Boolean));
+      const people = data.map((m: any) => m.user).filter(Boolean);
+      setMembers(people);
+      onPeopleLoaded?.(people);
     } catch (error) {
       console.error('Failed to load members:', error);
     }
@@ -337,8 +368,52 @@ export const ModernCommentThread: React.FC<ModernCommentThreadProps> = ({
     return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   };
 
+  /** Initials for an event's avatar: from the printed name, or a dot when nobody is named. */
+  const eventInitials = (who: string) => {
+    const parts = who.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return '·';
+    return parts.length > 1
+      ? (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+      : parts[0].substring(0, 2).toUpperCase();
+  };
+
+  const renderEvent = (event: ThreadEvent) => (
+    <div key={`event-${event.id}`} className="comment-thread-event">
+      <div
+        className={`comment-thread-avatar comment-thread-avatar--sm comment-thread-avatar--${event.actorId ? getAvatarTone(event.actorId) : 'system'}`}
+        aria-hidden="true"
+      >
+        {eventInitials(event.who)}
+      </div>
+      <p className="comment-thread-event-line">
+        {event.who && <strong className="comment-thread-author">{event.who}</strong>}
+        {event.who ? ' ' : ''}{event.what}
+        {event.via && <span className="comment-thread-event-via">via {event.via}</span>}
+        <time
+          className="comment-thread-meta"
+          dateTime={event.at}
+          title={new Date(event.at).toLocaleString()}
+        >
+          {formatDate(event.at)}
+        </time>
+      </p>
+    </div>
+  );
+
   // Organize comments into threads
   const topLevelComments = comments.filter(c => !c.parent_comment_id);
+
+  // Comments and events as one list, oldest first, the way the comments already
+  // run. An event at the same moment as a comment comes first: the change, then
+  // what was said about it.
+  type FeedItem = { at: number; order: number; comment?: Comment; event?: ThreadEvent };
+  const feed: FeedItem[] = [
+    ...(events ?? []).map(event => ({ at: new Date(event.at).getTime() || 0, order: 0, event })),
+    ...topLevelComments.map(comment => ({ at: new Date(comment.created_at).getTime() || 0, order: 1, comment })),
+  ]
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => a.item.at - b.item.at || a.item.order - b.item.order || a.index - b.index)
+    .map(({ item }) => item);
   const getReplies = (commentId: string) => comments.filter(c => c.parent_comment_id === commentId);
 
   const filteredMembers = members.filter(m => {
@@ -458,12 +533,12 @@ export const ModernCommentThread: React.FC<ModernCommentThreadProps> = ({
 
       <div className="comment-thread-content">
         <div className="comment-thread-list">
-          {comments.length === 0 ? (
+          {feed.length === 0 ? (
             <div className="comment-thread-empty">
               No comments yet. Be the first to comment!
             </div>
           ) : (
-            topLevelComments.map(comment => renderComment(comment))
+            feed.map(item => (item.event ? renderEvent(item.event) : renderComment(item.comment!)))
           )}
         </div>
 

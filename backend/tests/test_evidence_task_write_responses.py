@@ -60,6 +60,7 @@ def caller():
 def task(org_id):
     """A task whose every defaulted field holds something other than the default."""
     task = MagicMock()
+    task.task_number = 142
     task.id = uuid4()
     task.evidence_tracking_id = uuid4()
     task.organization_id = org_id
@@ -87,9 +88,11 @@ def _as_served(result) -> EvidenceCollectionTaskResponse:
 
 def _assert_matches_stored(served, task):
     for field in EvidenceCollectionTaskResponse.model_fields:
-        if field == "assigned_user":
+        if field in ("assigned_user", "display_id"):
             continue
         assert getattr(served, field) == getattr(task, field), field
+    # Not stored: the stored number as people read it.
+    assert served.display_id == f"TSK-{task.task_number:04d}"
 
 
 class TestUpdateResponse:
@@ -142,11 +145,13 @@ class TestCreateResponse:
                 obj.id = uuid4()
                 obj.created_at = datetime(2026, 11, 20, 9, 0, tzinfo=timezone.utc)
 
-        db = _Session([evidence])
+        db = _Session([evidence, 31])  # the evidence item, then the next task number
         with patch("api.evidence_tasks.verify_org_membership", membership_gate(org_id)):
             result = await create_evidence_task(task_data=payload, db=db, current_user=caller)
 
         served = _as_served(result)
+        assert served.task_number == 31
+        assert served.display_id == "TSK-0031"
         assert served.task_type == "review"
         assert served.priority == "critical"
         assert served.title == "Quarterly access review"
@@ -213,4 +218,14 @@ class TestNoFieldCanFallBackToADefault:
             evidence_tasks.update_evidence_task,
             evidence_tasks.complete_evidence_task,
         ):
-            assert "return await _task_response(task, db)" in inspect.getsource(handler), handler.__name__
+            source = inspect.getsource(handler)
+            # Create and update build the response, tell a newly named assignee,
+            # then return it; complete returns it straight away. Either way the
+            # one thing returned is what the builder made.
+            direct = "return await _task_response(task, db)" in source
+            held = (
+                "response = await _task_response(task, db)" in source
+                and source.rstrip().endswith("return response")
+            )
+            assert direct or held, handler.__name__
+            assert source.count("return {") == 0, handler.__name__

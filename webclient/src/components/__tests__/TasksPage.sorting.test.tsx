@@ -3,14 +3,17 @@
  * TasksPage — CREATED column, sortable headers, won't-do status.
  *
  * What these tests defend:
- *   - the list keeps the server's order until a header is clicked;
+ *   - each urgency group keeps the server's order until a header is clicked;
  *   - each sortable header's button exposes aria-pressed and the direction in
- *     its name, a click sorts, a second click flips direction; the CREATED
+ *     its name, a click sorts within each group, a second click flips
+ *     direction, and the groups themselves never change places; the CREATED
  *     column defaults to newest first;
  *   - the created date renders per row (and a dash when absent);
- *   - a won't-do task is closed: not overdue, shown with its own label, and
- *     offered in the expansion's status select;
- *   - descriptions in the expansion render links as links.
+ *   - a won't-do task is closed: not overdue, filed under Closed rather than
+ *     Overdue, shown with its own status, and offered in the row's status select.
+ *
+ * Descriptions render links as links on the task's own page, where the
+ * description now lives (TaskDetailPage.delete.test.tsx).
  */
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -31,6 +34,13 @@ vi.mock('../../data/apiClient', () => ({
   listTeams: vi.fn(),
   getTeam: vi.fn(),
   getOrgMemberSummaries: vi.fn(),
+}))
+
+// The list asks the caller's role once, to decide whether write controls are drawn.
+vi.mock('../../hooks/useHasOrgRole', () => ({
+  useOrgRoleState: () => ({ allowed: true, resolved: true }),
+  useIsOrgEditor: () => true,
+  useHasOrgRole: () => true,
 }))
 
 vi.mock('../ModernCommentThread', () => ({
@@ -82,9 +92,22 @@ const TASK_C = {
   status: 'wont_do',
 }
 
+// Open, due later than this week, like A and B: the three share the Later group.
+const TASK_D = {
+  ...base,
+  id: 'd',
+  evidence_id: 'EV-400',
+  title: 'Delta task',
+  description: null,
+  priority: 'medium',
+  due_date: '2030-03-01',
+  created_at: '2026-09-15T10:00:00Z',
+  status: 'not_started',
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
-  mockApi.get.mockResolvedValue([TASK_A, TASK_B, TASK_C])
+  mockApi.get.mockResolvedValue([TASK_A, TASK_B, TASK_C, TASK_D])
   vi.mocked(listTeams).mockResolvedValue([])
   vi.mocked(listTeamAssignments).mockResolvedValue({})
   vi.mocked(getTeam).mockResolvedValue({} as never)
@@ -95,8 +118,21 @@ function renderPage() {
   return render(<TasksPage organizationId={ORG} onNavigateToEvidence={vi.fn()} />)
 }
 
-function rowTitles(): string[] {
-  return screen.getAllByRole('listitem').map(row => within(row).getByText(/task$/).textContent ?? '')
+/** The group section a heading names ("Later", "Closed"). */
+function group(name: string): HTMLElement {
+  return screen.getByRole('region', { name }) as HTMLElement
+}
+
+function rowTitles(name = 'Later'): string[] {
+  return within(group(name)).getAllByRole('listitem').map(row => within(row).getByText(/task$/).textContent ?? '')
+}
+
+function groupOrder(): string[] {
+  return [...document.querySelectorAll('[data-group]')].map(el => el.getAttribute('data-group') ?? '')
+}
+
+async function openClosed() {
+  await userEvent.click(screen.getByRole('button', { name: 'Closed' }))
 }
 
 /** The sortable header cell for a column, found via its sort button. */
@@ -137,10 +173,11 @@ describe('sortTasks', () => {
 })
 
 describe('TasksPage — created column and sorting', () => {
-  it('keeps server order until a header is clicked, then sorts and flips', async () => {
+  it('keeps server order until a header is clicked, then sorts and flips within each group', async () => {
     renderPage()
     await screen.findByText('Alpha task')
-    expect(rowTitles()).toEqual(['Alpha task', 'Bravo task', 'Charlie task'])
+    expect(groupOrder()).toEqual(['later', 'closed'])
+    expect(rowTitles()).toEqual(['Alpha task', 'Bravo task', 'Delta task'])
 
     const dueHeader = header('due')
     expect(dueHeader).toHaveAttribute('data-sort', 'none')
@@ -148,11 +185,15 @@ describe('TasksPage — created column and sorting', () => {
     await userEvent.click(within(dueHeader).getByRole('button'))
     expect(dueHeader).toHaveAttribute('data-sort', 'ascending')
     expect(within(dueHeader).getByRole('button', { name: 'Sort by due, ascending' })).toHaveAttribute('aria-pressed', 'true')
-    expect(rowTitles()).toEqual(['Charlie task', 'Bravo task', 'Alpha task'])
+    expect(rowTitles()).toEqual(['Bravo task', 'Delta task', 'Alpha task'])
 
     await userEvent.click(within(dueHeader).getByRole('button'))
     expect(dueHeader).toHaveAttribute('data-sort', 'descending')
-    expect(rowTitles()).toEqual(['Alpha task', 'Bravo task', 'Charlie task'])
+    expect(rowTitles()).toEqual(['Alpha task', 'Delta task', 'Bravo task'])
+    // Charlie (due 2020, won't do) sorts first ascending, but a closed task never leaves Closed.
+    expect(groupOrder()).toEqual(['later', 'closed'])
+    await openClosed()
+    expect(rowTitles('Closed')).toEqual(['Charlie task'])
   })
 
   it('CREATED sorts newest first on the first click and shows the date per row', async () => {
@@ -162,12 +203,15 @@ describe('TasksPage — created column and sorting', () => {
     const created = header('created')
     await userEvent.click(within(created).getByRole('button'))
     expect(created).toHaveAttribute('data-sort', 'descending')
-    expect(rowTitles()).toEqual(['Bravo task', 'Alpha task', 'Charlie task'])
+    expect(rowTitles()).toEqual(['Bravo task', 'Delta task', 'Alpha task'])
 
-    const rows = screen.getAllByRole('listitem')
+    const rows = within(group('Later')).getAllByRole('listitem')
     expect(within(rows[0]).getByText('Sep 20, 2026')).toBeInTheDocument()
-    expect(within(rows[1]).getByText('Sep 10, 2026')).toBeInTheDocument()
-    expect(within(rows[2]).getByText('—')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Sep 15, 2026')).toBeInTheDocument()
+    expect(within(rows[2]).getByText('Sep 10, 2026')).toBeInTheDocument()
+    await openClosed()
+    const [charlie] = within(group('Closed')).getAllByRole('listitem')
+    expect(within(charlie).getByText('—')).toBeInTheDocument()
   })
 
   it('exposes a sort button on the TEAM header too', async () => {
@@ -184,40 +228,32 @@ describe('TasksPage — created column and sorting', () => {
     await screen.findByText('Alpha task')
     const task = header('task')
     await userEvent.click(within(task).getByRole('button'))
+    expect(rowTitles()).toEqual(['Alpha task', 'Bravo task', 'Delta task'])
     await userEvent.click(within(task).getByRole('button'))
-    expect(rowTitles()).toEqual(['Charlie task', 'Bravo task', 'Alpha task'])
+    expect(rowTitles()).toEqual(['Delta task', 'Bravo task', 'Alpha task'])
   })
 })
 
 describe("TasksPage — won't do", () => {
-  it('is not counted as overdue and carries its own label and tick colour', async () => {
+  it('is not counted as overdue, is filed under Closed, and shows its own status', async () => {
     renderPage()
-    await screen.findByText('Charlie task')
+    await screen.findByText('Alpha task')
 
     expect(screen.getByTestId('task-stat-overdue')).toHaveTextContent('0')
-    const row = screen.getAllByRole('listitem')[2]
-    expect(within(row).getByText("Won't do")).toBeInTheDocument()
+    // Due in 2020, so it would be overdue if it were open: there is no Overdue group at all.
+    expect(screen.queryByRole('region', { name: 'Overdue' })).toBeNull()
+    await openClosed()
+    const [row] = within(group('Closed')).getAllByRole('listitem')
+    expect(within(row).getByText('Charlie task')).toBeInTheDocument()
+    expect(within(row).getByRole('combobox', { name: 'Status of Charlie task' })).toHaveValue('wont_do')
     expect(within(row).queryByText(/overdue/i)).toBeNull()
-    expect(row.querySelector('.task-row-tick--wont-do')).not.toBeNull()
+    expect(row).not.toHaveClass('tasks-row--overdue')
   })
 
-  it("offers Won't Do in the expansion's status select", async () => {
+  it("offers Won't do in the row's status select", async () => {
     renderPage()
     await screen.findByText('Alpha task')
-    const row = screen.getAllByRole('listitem')[0]
-    await userEvent.click(within(row).getByRole('button', { name: /expand/i }))
-    const select = within(row).getByRole('combobox')
+    const select = screen.getByRole('combobox', { name: 'Status of Alpha task' })
     expect(within(select).getByRole('option', { name: /won.t do/i })).toBeInTheDocument()
-  })
-})
-
-describe('TasksPage — rich description in expansion', () => {
-  it('renders a URL in the description as a link', async () => {
-    renderPage()
-    await screen.findByText('Alpha task')
-    const row = screen.getAllByRole('listitem')[0]
-    await userEvent.click(within(row).getByRole('button', { name: /expand/i }))
-    const link = within(row).getByRole('link', { name: 'https://docs.example.com/alpha' })
-    expect(link).toHaveAttribute('href', 'https://docs.example.com/alpha')
   })
 })

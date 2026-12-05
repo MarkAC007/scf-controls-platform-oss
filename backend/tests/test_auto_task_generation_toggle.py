@@ -51,6 +51,9 @@ class FakeResult:
     def scalar_one_or_none(self):
         return self._value
 
+    def scalar_one(self):
+        return self._value
+
     def all(self):
         return list(self._value or [])
 
@@ -142,8 +145,9 @@ class TestGenerateTaskForTracking:
     @pytest.mark.asyncio
     async def test_write_path_looks_the_switch_up_for_the_rows_org(self):
         org_id = uuid4()
-        # settings, then the scope lookup finds a requiring control, then no duplicate
-        db = FakeSession([{AUTO_TASK_GENERATION_SETTING_KEY: True}, "IAC-01", None])
+        # settings, then the scope lookup finds a requiring control, then no duplicate,
+        # then the organisation's next task number
+        db = FakeSession([{AUTO_TASK_GENERATION_SETTING_KEY: True}, "IAC-01", None, 1])
         outcome = await generate_task_for_tracking(db, tracking_row(organization_id=org_id))
 
         assert outcome.reason == CREATED
@@ -152,13 +156,14 @@ class TestGenerateTaskForTracking:
 
     @pytest.mark.asyncio
     async def test_explicit_true_skips_the_lookup(self):
-        db = FakeSession([None])
+        db = FakeSession([None, 1])
         outcome = await generate_task_for_tracking(
             db, tracking_row(), auto_generation_enabled=True, required_by_scope=True
         )
         assert outcome.reason == CREATED
-        assert len(db.statements) == 1, "only the duplicate check"
+        assert len(db.statements) == 2, "the duplicate check, then the task number"
         assert "organizations" not in sql_text(db.statements[0])
+        assert "evidence_task_counters" in sql_text(db.statements[1])
 
     @pytest.mark.asyncio
     async def test_explicit_false_never_touches_the_database(self):

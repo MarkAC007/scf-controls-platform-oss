@@ -50,6 +50,7 @@ def caller():
 @pytest.fixture
 def task(org_id):
     task = MagicMock()
+    task.task_number = 142
     task.id = uuid4()
     task.evidence_tracking_id = uuid4()
     task.organization_id = org_id

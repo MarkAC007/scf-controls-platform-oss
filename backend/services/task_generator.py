@@ -23,6 +23,7 @@ import logging
 from models import EvidenceTracking, EvidenceCollectionTask, Organization, ScopedControl, User
 from catalog_models import SCFCatalogControl
 from database import AsyncSessionLocal
+from services.task_numbers import next_task_number
 from services.frequency_vocabulary import (
     TASK_INTERVAL_DAYS,
     is_time_based,
@@ -282,6 +283,9 @@ async def generate_task_for_tracking(
 
     task = EvidenceCollectionTask(
         evidence_tracking_id=evidence.id,
+        # The next number in the organisation (TSK-0142), taken in this
+        # transaction like a task made by hand.
+        task_number=await next_task_number(db, evidence.organization_id),
         # Denormalised from the parent evidence item (#822 §6) — the column the
         # composite foreign keys join through to keep a task's team inside its
         # own tenant.

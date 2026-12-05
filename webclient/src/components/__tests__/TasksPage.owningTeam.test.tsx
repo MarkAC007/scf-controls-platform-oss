@@ -39,6 +39,13 @@ vi.mock('../../data/apiClient', () => ({
 }))
 
 // The comment thread is not under test and pulls in its own API surface.
+// The list asks the caller's role once, to decide whether write controls are drawn.
+vi.mock('../../hooks/useHasOrgRole', () => ({
+  useOrgRoleState: () => ({ allowed: true, resolved: true }),
+  useIsOrgEditor: () => true,
+  useHasOrgRole: () => true,
+}))
+
 vi.mock('../ModernCommentThread', () => ({
   ModernCommentThread: () => null,
 }))

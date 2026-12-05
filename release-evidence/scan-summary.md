@@ -1,14 +1,14 @@
 # Source scans
 
-The scans that ran on commit `307a795d94bc7f49ffde046983d898be9fac8979` of the private source repository, the commit this release was built from. Run ids refer to that repository's Actions runs: a reference for the maintainers, not a public link.
+The scans that ran on commit `0fa4455e74a3b52539b0e0099fd9cef7532eb42e` of the private source repository, the commit this release was built from. Run ids refer to that repository's Actions runs: a reference for the maintainers, not a public link.
 
 | Scan | Version | Outcome | Counts | Totals | Run |
 | --- | --- | --- | --- | --- | --- |
-| gitleaks | 8.24.3 | pass | leaks 0 | rules 208 | Gitleaks Secret Scan / Detect Secrets, run 46746125779 attempt 1 (push) |
-| OSV-Scanner | 2.7.0 | pass | critical 0, high 0, medium 1, low 0, unrated 0 | packages 1313, blocking 0, waived 0, expired waivers 0 | CI / OSV Scan, run 46746125945 attempt 1 (push) |
-| Semgrep | 1.184.0 | reported | error 0, warning 19, note 0 | rules 1074, suppressed in source 35 | Semgrep SAST / Static Analysis, run 46746125843 attempt 1 (push) |
-| ZAP baseline | 2.17.0 | pass | high 0, medium 2, low 4, informational 4 | instances 34 | CI / Docker Build, run 46746125945 attempt 1 (push) |
-| zizmor | 1.33.1 | pass | high 0, medium 0, low 0, informational 0, unknown 0 | — | CI / Workflow Lint, run 46746125945 attempt 1 (push) |
+| gitleaks | 8.24.3 | pass | leaks 0 | rules 208 | Gitleaks Secret Scan / Detect Secrets, run 47435939349 attempt 1 (push) |
+| OSV-Scanner | 2.7.0 | pass | critical 0, high 0, medium 0, low 0, unrated 0 | packages 1313, blocking 0, waived 0, expired waivers 0 | CI / OSV Scan, run 47435940311 attempt 1 (push) |
+| Semgrep | 1.184.0 | reported | error 0, warning 19, note 0 | rules 1074, suppressed in source 35 | Semgrep SAST / Static Analysis, run 47435939320 attempt 1 (push) |
+| ZAP baseline | 2.17.0 | pass | high 0, medium 2, low 4, informational 4 | instances 34 | CI / Docker Build, run 47435940311 attempt 1 (push) |
+| zizmor | 1.33.1 | pass | high 0, medium 0, low 0, informational 0, unknown 0 | — | CI / Workflow Lint, run 47435940311 attempt 1 (push) |
 
 ## What each scan covers
 

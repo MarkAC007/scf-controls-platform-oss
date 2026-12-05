@@ -43,6 +43,9 @@ class FakeResult:
     def scalar_one_or_none(self):
         return self._value
 
+    def scalar_one(self):
+        return self._value
+
     def fetchall(self):
         return list(self._value or [])
 
@@ -153,6 +156,7 @@ def caller():
 def victim_task():
     """A task owned by org A."""
     task = MagicMock()
+    task.task_number = 142
     task.id = uuid4()
     task.evidence_tracking_id = uuid4()
     task.task_type = "collection"
@@ -368,7 +372,8 @@ class TestCreateEvidenceTask:
         evidence = MagicMock()
         evidence.id = uuid4()
         evidence.organization_id = org_a
-        db = FakeSession([evidence])
+        # The evidence item, then the organisation's next task number.
+        db = FakeSession([evidence, 7])
 
         payload = EvidenceCollectionTaskCreate(
             evidence_tracking_id=evidence.id, due_date=date(2026, 1, 1)
@@ -377,7 +382,14 @@ class TestCreateEvidenceTask:
         with patch("api.evidence_tasks.verify_org_membership", membership_gate(org_a)):
             await create_evidence_task(task_data=payload, db=db, current_user=caller)
 
-        assert len(db.added) == 1
+        # One task, and the audit row that records its creation.
+        assert [type(obj).__name__ for obj in db.added] == ["EvidenceCollectionTask", "AuditLog"]
+        assert db.added[0].task_number == 7
+        # The number is taken from the evidence item's organisation, not the caller's word.
+        assert str(org_a) in bind_values(db.statements[-1])
+        assert "evidence_task_counters" in sql_text(db.statements[-1])
+        assert db.added[1].entity_id == db.added[0].id
+        assert db.added[1].organization_id == org_a
         assert db.committed is True
 
 

@@ -265,10 +265,12 @@ class TestGenerateTaskForTracking:
 
     @pytest.mark.asyncio
     async def test_explicit_required_skips_the_scope_lookup(self):
-        db = FakeSession([None])  # settings on; then straight to the duplicate check
+        # settings on; then straight to the duplicate check; then the task number
+        db = FakeSession([None, None, 1])
         outcome = await generate_task_for_tracking(db, tracking_row(), required_by_scope=True)
         assert outcome.reason == CREATED
-        assert len(db.statements) == 2
+        assert len(db.statements) == 3
+        assert "evidence_task_counters" in str(db.statements[2])
 
     @pytest.mark.asyncio
     async def test_explicit_not_required_never_asks_scope(self):

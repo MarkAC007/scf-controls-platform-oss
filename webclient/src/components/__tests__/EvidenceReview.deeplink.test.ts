@@ -141,6 +141,9 @@ describe('no other screen was quietly made URL-aware', () => {
   // ISMS objectives and metrics, phase 1, added AnalyticsPage (owns `view` on
   // the Analytics tab) and IsmsProfilePage (owns `section` and `objective` on
   // the ISMS tab), each on the same terms; cross-links still go through AppLink.
+  // Task Management, stage 1, added TasksPage: it owns the list's own params on the
+  // tasks tab (scope, status, type, team, sort, dir, q) and replaces them in place, so a
+  // reload or a shared link returns the same list; App still owns `tab` and `task`.
   it('only the intended components import the URL module', () => {
     const importers = PRODUCTION.filter(([, source]) => /from '.*data\/appUrl'/.test(source))
       .map(([key]) => underSrc(key))
@@ -151,6 +154,7 @@ describe('no other screen was quietly made URL-aware', () => {
       'components/EvidenceReview.tsx',
       'components/EvidenceWorkspace.tsx',
       'components/Header.tsx',
+      'components/TasksPage.tsx',
       'components/analytics/AnalyticsPage.tsx',
       'components/deficiencies/DeficienciesPage.tsx',
       'components/isms/IsmsProfilePage.tsx',

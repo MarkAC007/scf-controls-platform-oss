@@ -277,12 +277,35 @@ EVIDENCE_TEAM_ASSIGNMENT_TRACKED_FIELDS: frozenset = frozenset({
 
 #: #822 phase 4. A task's team is an *inherited* ownership override, not a
 #: join-table row, so its audit trail lives on the task rather than on an
-#: assignment entity. Only the ownership columns are tracked here: the rest of
-#: a task's PATCH (title, due date, notes) has never been audited and this
-#: change is not the place to start doing it.
+#: assignment entity. These are the ownership columns on their own; what a
+#: task's PATCH audits is the wider set below.
 EVIDENCE_TASK_OWNERSHIP_TRACKED_FIELDS: frozenset = frozenset({
     'owning_team_id',
     'assigned_user_id',
+})
+
+#: The entity type every audit row about a task is filed under, so the task
+#: page can read a task's whole history with one filter.
+EVIDENCE_TASK_AUDIT_ENTITY_TYPE = 'evidence_collection_task'
+
+#: The entity type a task's checklist steps are filed under. Deliberately not
+#: the task's own type: the task page's Activity feed reads that type, and a
+#: tick is not a change to the task. Each row's entity id is the step's id; the
+#: create and delete rows carry the task id in their values.
+EVIDENCE_TASK_CHECKLIST_AUDIT_ENTITY_TYPE = 'evidence_task_checklist_item'
+
+#: What a step's update rows record: its wording and whether it is ticked.
+EVIDENCE_TASK_CHECKLIST_TRACKED_FIELDS: frozenset = frozenset({'text', 'done'})
+
+#: What a task's history records: the ownership columns above plus the four
+#: fields the task page shows changes to. The description and the completion
+#: notes are deliberately left out; they are long free text, and the history
+#: is a record of what happened to the task, not of every edit to its wording.
+EVIDENCE_TASK_HISTORY_TRACKED_FIELDS: frozenset = EVIDENCE_TASK_OWNERSHIP_TRACKED_FIELDS | frozenset({
+    'status',
+    'due_date',
+    'priority',
+    'title',
 })
 
 

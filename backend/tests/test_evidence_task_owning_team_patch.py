@@ -42,6 +42,7 @@ from fastapi import HTTPException  # noqa: E402
 
 import catalog_models  # noqa: E402,F401 — registers mappers referenced by models.System
 from models import AuditLog  # noqa: E402
+from services.audit_service import EVIDENCE_TASK_OWNERSHIP_TRACKED_FIELDS  # noqa: E402
 from schemas import EvidenceCollectionTaskUpdate  # noqa: E402
 from tests.test_evidence_tasks_tenancy import (  # noqa: E402
     FakeSession,
@@ -72,6 +73,7 @@ def caller():
 def task(org_id, team_id):
     """A task that already has an owning team, so clearing it is observable."""
     task = MagicMock()
+    task.task_number = 142
     task.id = uuid4()
     task.evidence_tracking_id = uuid4()
     task.organization_id = org_id
@@ -117,11 +119,17 @@ async def _patch(task, update, caller, org_id, *, results):
 
 
 def _ownership_audit(db) -> dict:
-    """``{field_name: (old, new)}`` for the ownership audit rows written."""
+    """``{field_name: (old, new)}`` for the ownership audit rows written.
+
+    Ownership rows only. The same PATCH also records the task's history
+    (status, due date, priority, title), covered in
+    ``tests/test_evidence_task_history_audit.py``.
+    """
     return {
         row.field_name: (row.old_value, row.new_value)
         for row in db.added
         if isinstance(row, AuditLog)
+        and row.field_name in EVIDENCE_TASK_OWNERSHIP_TRACKED_FIELDS
     }
 
 
@@ -315,14 +323,17 @@ class TestEveryOwnershipChangeIsAudited:
     ):
         """Editing a title is not an ownership event.
 
-        ``log_entity_changes`` emits nothing when nothing changed, so this is
-        free — but it is the property that keeps the audit trail readable.
+        ``log_entity_changes`` emits nothing for a field that did not change,
+        so this is free — but it is the property that keeps the audit trail
+        readable. The rename itself is recorded, as history, and is the only
+        row the PATCH writes.
         """
         update = EvidenceCollectionTaskUpdate(title="Renamed")
 
         db, _ = await _patch(task, update, caller, org_id, results=[None])
 
         assert _ownership_audit(db) == {}
+        assert [row.field_name for row in db.added if isinstance(row, AuditLog)] == ["title"]
 
     @pytest.mark.asyncio
     async def test_the_audit_row_is_written_before_the_commit(

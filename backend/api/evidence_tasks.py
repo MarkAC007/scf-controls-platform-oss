@@ -8,29 +8,41 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, text, delete
+from sqlalchemy import select, and_, or_, text, delete, func
 from sqlalchemy.orm import selectinload
 from typing import List, Optional
-from uuid import UUID
-from datetime import date, datetime
+from uuid import UUID, uuid4
+from datetime import date, datetime, timezone
 
 from database import get_db
 from user_display import user_label as _user_label
-from auth import require_auth, get_accessible_org_ids, verify_org_membership, User, _mask_email
-from models import CLOSED_TASK_STATUSES, Comment, EvidenceCollectionTask, EvidenceTracking, Notification, Team, User as DBUser
+from auth import ROLE_HIERARCHY, require_auth, get_accessible_org_ids, verify_org_membership, User, _mask_email
+from models import (
+    CLOSED_TASK_STATUSES, TASK_CHECKLIST_LIMIT, Comment, EvidenceCollectionTask,
+    EvidenceTaskChecklistItem, EvidenceTracking, Notification,
+    OrganizationMember, Team, User as DBUser,
+)
 from services.audit_service import (
-    EVIDENCE_TASK_OWNERSHIP_TRACKED_FIELDS,
+    EVIDENCE_TASK_AUDIT_ENTITY_TYPE,
+    EVIDENCE_TASK_CHECKLIST_AUDIT_ENTITY_TYPE,
+    EVIDENCE_TASK_CHECKLIST_TRACKED_FIELDS,
+    EVIDENCE_TASK_HISTORY_TRACKED_FIELDS,
     create_audit_entry,
     detect_action_source,
     get_request_id,
     log_entity_changes,
 )
 from services.collection_date import advance_last_collection_date
+from services.notifications import create_assignment_notification
 from services.responsibility import my_task_filter
+from services.task_numbers import next_task_number, task_display_id
 from schemas import (
     EvidenceCollectionTaskCreate,
     EvidenceCollectionTaskUpdate,
     EvidenceCollectionTaskResponse,
+    EvidenceTaskChecklistItemCreate,
+    EvidenceTaskChecklistItemResponse,
+    EvidenceTaskChecklistItemUpdate,
     SuccessResponse
 )
 
@@ -147,6 +159,9 @@ async def _serialize_task_with_evidence(
 
     return {
         "id": task.id,
+        # The number people quote, and the same number ready to print.
+        "task_number": task.task_number,
+        "display_id": task_display_id(task.task_number),
         "evidence_tracking_id": task.evidence_tracking_id,
         # Lets a caller reading the multi-org union (no organization_id
         # param) tell which org each row belongs to.
@@ -205,6 +220,8 @@ async def _task_response(
 
     return {
         "id": task.id,
+        "task_number": task.task_number,
+        "display_id": task_display_id(task.task_number),
         "evidence_tracking_id": task.evidence_tracking_id,
         "task_type": task.task_type,
         "title": task.title,
@@ -226,6 +243,45 @@ async def _task_response(
             "display_name": user.display_name
         } if user else None
     }
+
+
+#: Task ids per counting query. An IN list binds one parameter per id, and the
+#: driver allows 32,767; a large organisation's whole list stays well inside
+#: that and is still counted in one query, rarely two.
+_CHECKLIST_COUNT_BATCH = 5000
+
+
+async def _attach_checklist_counts(db: AsyncSession, rows: List[dict]) -> List[dict]:
+    """Add ``checklist_total`` and ``checklist_done`` to serialised task rows.
+
+    One grouped query for all the rows, not one per task. A task with no steps
+    reads 0 and 0. Nothing is asked when there are no rows.
+    """
+    for row in rows:
+        row["checklist_total"] = 0
+        row["checklist_done"] = 0
+    if not rows:
+        return rows
+
+    by_id = {row["id"]: row for row in rows}
+    ids = list(by_id)
+    for start in range(0, len(ids), _CHECKLIST_COUNT_BATCH):
+        batch = ids[start:start + _CHECKLIST_COUNT_BATCH]
+        result = await db.execute(
+            select(
+                EvidenceTaskChecklistItem.task_id,
+                func.count(EvidenceTaskChecklistItem.id),
+                func.count(EvidenceTaskChecklistItem.id).filter(EvidenceTaskChecklistItem.done.is_(True)),
+            )
+            .where(EvidenceTaskChecklistItem.task_id.in_(batch))
+            .group_by(EvidenceTaskChecklistItem.task_id)
+        )
+        for task_id, total, done in result.fetchall():
+            row = by_id.get(task_id)
+            if row is not None:
+                row["checklist_total"] = int(total or 0)
+                row["checklist_done"] = int(done or 0)
+    return rows
 
 
 @router.get("/api/evidence-tasks", response_model=List[dict])
@@ -375,27 +431,87 @@ async def list_evidence_tasks(
     # Eagerly load user data and evidence details
     task_list = [await _serialize_task_with_evidence(task, db) for task in tasks]
 
-    return task_list
+    # How many steps each task has and how many are ticked, for the row's
+    # "2/5": one query for the page, after the rows are built.
+    return await _attach_checklist_counts(db, task_list)
 
+
+
+#: What the API answers when the named assignee cannot take the task. One
+#: sentence for every reason, so the answer does not tell a caller whether an
+#: id belongs to somebody in another organisation or to nobody at all.
+ASSIGNEE_REFUSED = (
+    "The assignee must be a member of this organisation who can change tasks "
+    "(an editor or an administrator)."
+)
+
+
+async def _require_assignable_member(db: AsyncSession, organization_id: UUID, user_id: UUID) -> None:
+    """Refuse an assignee who could not do the task.
+
+    A task may name the person doing it (the team stays its owner). That
+    person has to be a member of the task's organisation, and an editor or an
+    administrator there: a viewer would find the task in "My Tasks" with
+    nothing they are allowed to do to it.
+
+    The refusal is the same 422 and the same words whether the id is a viewer
+    here, a member of another organisation, or nobody, so it cannot be used to
+    learn who exists elsewhere.
+    """
+    role = (await db.execute(
+        select(OrganizationMember.role).where(
+            and_(
+                OrganizationMember.organization_id == organization_id,
+                OrganizationMember.user_id == user_id,
+            )
+        )
+    )).scalar_one_or_none()
+    if role is None or ROLE_HIERARCHY.get(role, 0) < ROLE_HIERARCHY["editor"]:
+        raise HTTPException(status_code=422, detail=ASSIGNEE_REFUSED)
+
+
+async def _notify_new_assignee(
+    db: AsyncSession, task: EvidenceCollectionTask, actor_id: Optional[UUID]
+) -> None:
+    """Tell the person a task has just been given to.
+
+    Called after the commit, so a notification that cannot be written never
+    undoes the assignment. Nobody is told they assigned a task to themselves.
+    """
+    if task.assigned_user_id is None or task.assigned_user_id == actor_id:
+        return
+    await create_assignment_notification(
+        db, task.assigned_user_id, 'task', task.id, actor_id
+    )
 
 @router.post("/api/evidence-tasks", response_model=EvidenceCollectionTaskResponse, status_code=status.HTTP_201_CREATED)
 async def create_evidence_task(
     task_data: EvidenceCollectionTaskCreate,
+    # Defaulted for the reason given on the PATCH route below: served requests
+    # always carry it, and direct callers are not broken by a new argument.
+    request: Request = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_auth)
 ):
-    """Create a manual evidence collection task."""
+    """Create a manual evidence collection task.
+
+    Writes one ``create`` row to the audit log in the same transaction. The
+    task has no created-by column, so that row is the only record of who made
+    it, and it is where the task page's history starts.
+    """
     # Verify evidence tracking exists and the caller may write to its organisation
     evidence = await _resolve_evidence_access(
         task_data.evidence_tracking_id, current_user, db, "editor"
     )
 
-    # No assignee is resolved on create, because a new task cannot name one: a
-    # task is work on an evidence item and evidence is owned by a team. The
-    # create schema no longer carries the field at all, so there is nothing to
-    # validate here and no user to look up. The task's owner comes from the
-    # owning team below, or is inherited from the parent evidence item's
-    # accountable team when that is left to default.
+    # A new task may name the person doing it. The team is still the owner:
+    # it comes from `owning_team_id` below, or is inherited from the parent
+    # evidence item's accountable team, and it is who the task falls back to
+    # when the person is cleared.
+    if task_data.assigned_user_id is not None:
+        await _require_assignable_member(
+            db, evidence.organization_id, task_data.assigned_user_id
+        )
 
     # Create task with enhanced fields
     # #822 phase 4. The create schema accepts an owning team, so the create
@@ -425,6 +541,10 @@ async def create_evidence_task(
                 detail="Owning team is archived and cannot take new work",
             )
 
+    # The next number in this organisation, taken last, once nothing can still
+    # refuse the request: the counter row stays locked until the commit below.
+    task_number = await next_task_number(db, evidence.organization_id)
+
     task = EvidenceCollectionTask(
         evidence_tracking_id=task_data.evidence_tracking_id,
         # Denormalised from the parent, never from the caller (#822 §6). The
@@ -437,6 +557,8 @@ async def create_evidence_task(
         status=task_data.status,
         # `None` means inherit the parent evidence item's accountable team.
         owning_team_id=task_data.owning_team_id,
+        # The person doing it, when one is named. `None` leaves it to the team.
+        assigned_user_id=task_data.assigned_user_id,
         task_type=task_data.task_type,
         title=task_data.title,
         description=task_data.description,
@@ -444,13 +566,49 @@ async def create_evidence_task(
         completion_notes=task_data.completion_notes,
         dependencies=task_data.dependencies or [],
         attachments=task_data.attachments or [],
-        auto_generated=False
+        auto_generated=False,
+        # Minted here rather than left to the column default, which is only
+        # applied when the row is flushed: the creation row below has to name
+        # the task, and both are added before the one commit.
+        id=uuid4(),
+        task_number=task_number,
     )
     db.add(task)
+
+    # One row for the creation, not one per field: the history wants "created
+    # by", and what the task started as travels in the row's new value. A
+    # caller with no user record (the platform key) still gets the row, with
+    # nobody named.
+    await create_audit_entry(
+        db=db,
+        organization_id=task.organization_id,
+        entity_type=EVIDENCE_TASK_AUDIT_ENTITY_TYPE,
+        entity_id=task.id,
+        action='create',
+        changed_by_user_id=UUID(current_user.db_id) if current_user.db_id else None,
+        new_value=json.dumps({
+            "title": task.title,
+            "status": task.status,
+            "due_date": task.due_date.isoformat() if task.due_date else None,
+            "priority": task.priority,
+            "task_type": task.task_type,
+            "evidence_tracking_id": str(task.evidence_tracking_id),
+            # Who it was made for, when a person was named: the history says
+            # so on the creation line rather than as a separate change.
+            "assigned_user_id": str(task.assigned_user_id) if task.assigned_user_id else None,
+        }),
+        action_source=detect_action_source(request) if request else None,
+        request_id=get_request_id(request) if request else None,
+    )
+
     await db.commit()
     await db.refresh(task)
 
-    return await _task_response(task, db)
+    response = await _task_response(task, db)
+    await _notify_new_assignee(
+        db, task, UUID(current_user.db_id) if current_user.db_id else None
+    )
+    return response
 
 
 @router.get("/api/evidence-tasks/{task_id}", response_model=dict)
@@ -472,7 +630,10 @@ async def get_evidence_task(
     """
     task = await _resolve_task_access(task_id, current_user, db, "viewer")
 
-    return await _serialize_task_with_evidence(task, db)
+    row = await _serialize_task_with_evidence(task, db)
+    # The same step counts the list rows carry, so the page reads one shape.
+    await _attach_checklist_counts(db, [row])
+    return row
 
 
 @router.patch("/api/evidence-tasks/{task_id}", response_model=EvidenceCollectionTaskResponse)
@@ -516,61 +677,35 @@ async def update_evidence_task(
     """
     task = await _resolve_task_access(task_id, current_user, db, "editor")
     actor_id = UUID(current_user.db_id) if current_user.db_id else None
-    old_ownership = {
-        f: getattr(task, f) for f in EVIDENCE_TASK_OWNERSHIP_TRACKED_FIELDS
+    old_tracked = {
+        f: getattr(task, f) for f in EVIDENCE_TASK_HISTORY_TRACKED_FIELDS
     }
 
-    # The assignee is CLEAR-ONLY. Naming a person is refused outright; blanking
-    # one is not only allowed but is the reason the field still exists.
+    # The assignee is the person doing the task; the team stays its owner.
+    # Three things can arrive, and `model_fields_set` is what tells them apart,
+    # because the `is not None` idiom used by every other field below reads an
+    # explicit `null` and an absent key identically:
     #
-    # The refusal is a 422 rather than a silent drop for the same reason the
-    # polymorphic create is a 410: an accepted-and-ignored assignment reads as a
-    # successful one, and the operator walks away believing the work has an
-    # owner. The clear must stay, because a stored assignee is tier 1 of the
-    # owner-resolution chain — without a way to blank it, a task held by someone
-    # who has left notifies that account for good.
-    #
-    # `model_fields_set` is what makes the two distinguishable: the `is not None`
-    # idiom used by every other field below reads an explicit `null` and an
-    # absent key identically, and here those two mean "clear it" and "leave it
-    # alone".
+    #   - the key is absent: the assignee is left as it is;
+    #   - `null`: the assignee is cleared and the task falls back to its team.
+    #     This must always work, whoever the stored person is: a stored
+    #     assignee is tier 1 of the owner-resolution chain, so a task held by
+    #     someone who has left would notify that account for good otherwise;
+    #   - an id: the task is given to that person, who must be able to do it.
     assignee_supplied = 'assigned_user_id' in task_update.model_fields_set
-    # Refused on an attempt to SET an individual, not on the continued presence
-    # of one. Those are not the same event and conflating them is a migration
-    # trap: an org holding assignees from before this rule would be unable to
-    # edit a task's status, notes or due date at all until it had first cleared
-    # the assignee, because any client that echoes the field back -- which is
-    # what a PATCH built from a fetched object does -- would be refused on a
-    # value it never chose.
-    #
-    # Echoing the stored value is idempotent and protects nothing to refuse: the
-    # assignment already exists, nothing expires it, and re-sending it creates no
-    # assignment that was not already there. What the guard has to stop is a
-    # value that DIFFERS from the stored one, which is a caller naming a person
-    # -- whether the field was previously null or held somebody else.
+    # Echoing the stored value back is not an assignment. A client that PATCHes
+    # an object it fetched re-sends the fields it read, and the stored person
+    # may since have become a viewer or left the organisation; refusing the
+    # echo would make such a task uneditable until its assignee was cleared.
+    # Only a value that DIFFERS from the stored one is checked.
     assignee_unchanged = (
         assignee_supplied
         and task.assigned_user_id is not None
         and str(task_update.assigned_user_id) == str(task.assigned_user_id)
     )
     if assignee_supplied and task_update.assigned_user_id is not None and not assignee_unchanged:
-        # Deliberately raised BEFORE any lookup of the named user. The refusal is
-        # then identical for an id that is a member of this org, an id that
-        # belongs to another tenant, and an id that exists nowhere -- so the
-        # status code carries no information about which. Validating membership
-        # first would restore the old 404-for-a-stranger, and with it an oracle:
-        # 404 would mean "not in this org" and 422 would mean "in this org", told
-        # to any authenticated editor willing to enumerate. That lookup also
-        # could not change the outcome, since no non-null value is accepted on
-        # any path, so its only remaining effect would be the leak.
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "A task cannot be assigned to an individual. Evidence work is owned by "
-                "a team -- set owning_team_id, or leave it null to inherit the evidence "
-                "item's accountable team. Sending assigned_user_id: null clears an "
-                "assignee inherited from before this rule."
-            )
+        await _require_assignable_member(
+            db, task.organization_id, task_update.assigned_user_id
         )
 
     # `model_fields_set` distinguishes an omitted field from an explicit null;
@@ -638,14 +773,11 @@ async def update_evidence_task(
             task.completed_date = date.today()
         elif previous_status == 'completed':
             task.completed_date = None
-    if assignee_supplied and task_update.assigned_user_id is None:
-        # The clear, which is the only write this field still takes. A non-null
-        # value that differed was rejected above; one that matched is a no-op and
-        # is deliberately not written, so it produces no audit row for a change
-        # that did not happen. Deliberately NOT the `is not None` guard used by
-        # its neighbours: that guard cannot express the single thing this field
-        # is still for.
-        task.assigned_user_id = None
+    if assignee_supplied and not assignee_unchanged:
+        # A clear (`null`) or a new person, checked above. An echo of the
+        # stored value is not written, so it leaves no audit row for a change
+        # that did not happen.
+        task.assigned_user_id = task_update.assigned_user_id
     if task_update.dependencies is not None:
         task.dependencies = task_update.dependencies
     if task_update.attachments is not None:
@@ -654,20 +786,23 @@ async def update_evidence_task(
     # Every assignment mutation is auditable (#822). Team membership is
     # mutable and unversioned, so without this the question "who owned this
     # task in March?" has no answer -- today's membership silently overwrites
-    # March's. `log_entity_changes` emits nothing when nothing changed, so a
-    # PATCH that only edits the title writes no ownership audit rows.
+    # March's. The same call records the task's history: a change of status,
+    # due date, priority or title, which the task page reads back.
+    # `log_entity_changes` emits nothing for a field whose value did not
+    # change, so a PATCH that only edits the description writes no rows, and
+    # a client that sends a whole fetched object back writes none either.
     await log_entity_changes(
         db=db,
         organization_id=task.organization_id,
-        entity_type='evidence_collection_task',
+        entity_type=EVIDENCE_TASK_AUDIT_ENTITY_TYPE,
         entity_id=task.id,
         action='update',
         changed_by_user_id=actor_id,
-        old_values=old_ownership,
+        old_values=old_tracked,
         new_values={
-            f: getattr(task, f) for f in EVIDENCE_TASK_OWNERSHIP_TRACKED_FIELDS
+            f: getattr(task, f) for f in EVIDENCE_TASK_HISTORY_TRACKED_FIELDS
         },
-        tracked_fields=EVIDENCE_TASK_OWNERSHIP_TRACKED_FIELDS,
+        tracked_fields=EVIDENCE_TASK_HISTORY_TRACKED_FIELDS,
         action_source=detect_action_source(request) if request else None,
         request_id=get_request_id(request) if request else None,
     )
@@ -675,7 +810,10 @@ async def update_evidence_task(
     await db.commit()
     await db.refresh(task)
 
-    return await _task_response(task, db)
+    response = await _task_response(task, db)
+    if task.assigned_user_id != old_tracked['assigned_user_id']:
+        await _notify_new_assignee(db, task, actor_id)
+    return response
 
 
 @router.delete("/api/evidence-tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -738,7 +876,10 @@ async def delete_evidence_task(
     await create_audit_entry(
         db=db,
         organization_id=task.organization_id,
-        entity_type='evidence_task',
+        # Filed with the rest of the task's history. It used to be written
+        # as 'evidence_task', which a filter on the task's own entity type
+        # did not find.
+        entity_type=EVIDENCE_TASK_AUDIT_ENTITY_TYPE,
         entity_id=task.id,
         action='delete',
         changed_by_user_id=UUID(current_user.db_id),
@@ -764,11 +905,14 @@ async def delete_evidence_task(
 async def complete_evidence_task(
     task_id: UUID,
     completion_notes: Optional[str] = None,
+    # Defaulted for the reason given on the PATCH route above.
+    request: Request = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_auth)
 ):
     """Mark an evidence collection task as completed."""
     task = await _resolve_task_access(task_id, current_user, db, "editor")
+    previous_status = task.status
 
     # Update task
     task.status = 'completed'
@@ -791,10 +935,293 @@ async def complete_evidence_task(
         # more recent collection (#57).
         advance_last_collection_date(evidence, date.today())
 
+    # The same history row a PATCH to completed writes, so a task closed
+    # through this route is not a gap in its own history. Nothing is written
+    # when the task was already completed.
+    await log_entity_changes(
+        db=db,
+        organization_id=task.organization_id,
+        entity_type=EVIDENCE_TASK_AUDIT_ENTITY_TYPE,
+        entity_id=task.id,
+        action='update',
+        changed_by_user_id=UUID(current_user.db_id) if current_user.db_id else None,
+        old_values={'status': previous_status},
+        new_values={'status': task.status},
+        tracked_fields=EVIDENCE_TASK_HISTORY_TRACKED_FIELDS,
+        action_source=detect_action_source(request) if request else None,
+        request_id=get_request_id(request) if request else None,
+    )
+
     await db.commit()
     await db.refresh(task)
 
     return await _task_response(task, db)
+
+
+# ---------------------------------------------------------------------------
+# Checklist steps
+#
+# A task's steps, each ticked or not. Who may do what is the task's own rule:
+# a viewer of the task's organisation reads them, an editor or an
+# administrator changes them, and a task in an organisation the caller cannot
+# reach answers 404 exactly as the task does. A task can be completed with
+# steps unticked (decided 2026-12-04); nothing here or on the task's own
+# routes refuses that.
+#
+# Every write is audited under the step's own entity type, never the task's,
+# so a tick does not appear in the task's Activity feed.
+# ---------------------------------------------------------------------------
+
+#: What the API answers when a task already has the most steps it may have.
+CHECKLIST_LIMIT_REACHED = (
+    f"A task can have at most {TASK_CHECKLIST_LIMIT} steps. "
+    "Remove one before adding another."
+)
+
+#: A step that is not on this task, or no step at all: one answer for both.
+CHECKLIST_ITEM_NOT_FOUND = "Step not found"
+
+
+def _actor_id(current_user: User) -> Optional[UUID]:
+    """The caller's user id, or None for the platform key (no user record)."""
+    return UUID(current_user.db_id) if current_user.db_id else None
+
+
+def _checklist_item_body(item: EvidenceTaskChecklistItem, done_by: Optional[DBUser]) -> dict:
+    """One step as the API returns it, with the name of whoever ticked it."""
+    return {
+        "id": item.id,
+        "task_id": item.task_id,
+        "position": item.position,
+        "text": item.text,
+        "done": bool(item.done),
+        "done_by_user_id": item.done_by_user_id,
+        "done_by_name": _user_label(done_by) if item.done_by_user_id else None,
+        "done_at": item.done_at,
+        "created_at": item.created_at,
+        "updated_at": item.updated_at,
+    }
+
+
+async def _checklist_item_response(db: AsyncSession, item: EvidenceTaskChecklistItem) -> dict:
+    """The body for one step, looking up the name of whoever ticked it."""
+    done_by = None
+    if item.done_by_user_id:
+        done_by = (await db.execute(
+            select(DBUser).where(DBUser.id == item.done_by_user_id)
+        )).scalar_one_or_none()
+    return _checklist_item_body(item, done_by)
+
+
+async def _checklist_item_on_task(
+    db: AsyncSession, task: EvidenceCollectionTask, item_id: UUID
+) -> EvidenceTaskChecklistItem:
+    """The step, only if it belongs to this task; else 404.
+
+    Scoped by the task as well as the id, so a step id from another task (or
+    another organisation) cannot be reached through a task the caller may edit.
+    """
+    item = (await db.execute(
+        select(EvidenceTaskChecklistItem).where(
+            and_(
+                EvidenceTaskChecklistItem.id == item_id,
+                EvidenceTaskChecklistItem.task_id == task.id,
+            )
+        )
+    )).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail=CHECKLIST_ITEM_NOT_FOUND)
+    return item
+
+
+@router.get(
+    "/api/evidence-tasks/{task_id}/checklist",
+    response_model=List[EvidenceTaskChecklistItemResponse],
+)
+async def list_task_checklist(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_auth),
+):
+    """A task's steps in order, each with who ticked it and when."""
+    task = await _resolve_task_access(task_id, current_user, db, "viewer")
+
+    result = await db.execute(
+        select(EvidenceTaskChecklistItem, DBUser)
+        .outerjoin(DBUser, DBUser.id == EvidenceTaskChecklistItem.done_by_user_id)
+        .where(EvidenceTaskChecklistItem.task_id == task.id)
+        .order_by(EvidenceTaskChecklistItem.position.asc())
+    )
+    return [_checklist_item_body(item, done_by) for item, done_by in result.fetchall()]
+
+
+@router.post(
+    "/api/evidence-tasks/{task_id}/checklist",
+    response_model=EvidenceTaskChecklistItemResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_task_checklist_item(
+    task_id: UUID,
+    payload: EvidenceTaskChecklistItemCreate,
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_auth),
+):
+    """Add a step at the end of a task's checklist.
+
+    The task row is locked before the steps are counted, so two adds at the
+    same moment are taken one after the other: both land, at different
+    positions, and the limit cannot be passed by racing it. The unique
+    constraint on (task, position) is the database's own guarantee of the same.
+    """
+    task = await _resolve_task_access(task_id, current_user, db, "editor")
+
+    await db.execute(
+        select(EvidenceCollectionTask.id)
+        .where(EvidenceCollectionTask.id == task.id)
+        .with_for_update()
+    )
+    counted = (await db.execute(
+        select(
+            func.count(EvidenceTaskChecklistItem.id),
+            func.max(EvidenceTaskChecklistItem.position),
+        ).where(EvidenceTaskChecklistItem.task_id == task.id)
+    )).first()
+    count, last_position = counted if counted else (0, None)
+    if (count or 0) >= TASK_CHECKLIST_LIMIT:
+        raise HTTPException(status_code=422, detail=CHECKLIST_LIMIT_REACHED)
+
+    actor_id = _actor_id(current_user)
+    item = EvidenceTaskChecklistItem(
+        # Minted here so the audit row below can name it before the flush.
+        id=uuid4(),
+        task_id=task.id,
+        # From the task, never from the caller.
+        organization_id=task.organization_id,
+        position=(last_position or 0) + 1,
+        text=payload.text,
+        done=False,
+        created_by_user_id=actor_id,
+    )
+    db.add(item)
+
+    await create_audit_entry(
+        db=db,
+        organization_id=task.organization_id,
+        entity_type=EVIDENCE_TASK_CHECKLIST_AUDIT_ENTITY_TYPE,
+        entity_id=item.id,
+        action='create',
+        changed_by_user_id=actor_id,
+        new_value=json.dumps({
+            "task_id": str(task.id),
+            "text": item.text,
+            "position": item.position,
+        }),
+        action_source=detect_action_source(request) if request else None,
+        request_id=get_request_id(request) if request else None,
+    )
+
+    await db.commit()
+    await db.refresh(item)
+    return _checklist_item_body(item, None)
+
+
+@router.patch(
+    "/api/evidence-tasks/{task_id}/checklist/{item_id}",
+    response_model=EvidenceTaskChecklistItemResponse,
+)
+async def update_task_checklist_item(
+    task_id: UUID,
+    item_id: UUID,
+    payload: EvidenceTaskChecklistItemUpdate,
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_auth),
+):
+    """Change a step's wording, or tick or untick it.
+
+    Ticking records who and when; unticking clears both. A request that
+    changes nothing (the same wording, a tick on a ticked step) writes
+    nothing: no update, no audit row, and the step is returned as it is.
+    """
+    task = await _resolve_task_access(task_id, current_user, db, "editor")
+    item = await _checklist_item_on_task(db, task, item_id)
+
+    sent = payload.model_fields_set
+    old_values = {"text": item.text, "done": bool(item.done)}
+    changed = False
+
+    if "text" in sent and payload.text is not None and payload.text != item.text:
+        item.text = payload.text
+        changed = True
+    if "done" in sent and payload.done is not None and payload.done != bool(item.done):
+        item.done = payload.done
+        if payload.done:
+            item.done_by_user_id = _actor_id(current_user)
+            # Naive UTC, as the column stores every time; the response schema
+            # marks it as UTC on the way out.
+            item.done_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        else:
+            item.done_by_user_id = None
+            item.done_at = None
+        changed = True
+
+    if not changed:
+        return await _checklist_item_response(db, item)
+
+    await log_entity_changes(
+        db=db,
+        organization_id=task.organization_id,
+        entity_type=EVIDENCE_TASK_CHECKLIST_AUDIT_ENTITY_TYPE,
+        entity_id=item.id,
+        action='update',
+        changed_by_user_id=_actor_id(current_user),
+        old_values=old_values,
+        new_values={"text": item.text, "done": bool(item.done)},
+        tracked_fields=EVIDENCE_TASK_CHECKLIST_TRACKED_FIELDS,
+        action_source=detect_action_source(request) if request else None,
+        request_id=get_request_id(request) if request else None,
+    )
+
+    await db.commit()
+    await db.refresh(item)
+    return await _checklist_item_response(db, item)
+
+
+@router.delete(
+    "/api/evidence-tasks/{task_id}/checklist/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_task_checklist_item(
+    task_id: UUID,
+    item_id: UUID,
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_auth),
+):
+    """Remove a step. The others keep their positions."""
+    task = await _resolve_task_access(task_id, current_user, db, "editor")
+    item = await _checklist_item_on_task(db, task, item_id)
+
+    await create_audit_entry(
+        db=db,
+        organization_id=task.organization_id,
+        entity_type=EVIDENCE_TASK_CHECKLIST_AUDIT_ENTITY_TYPE,
+        entity_id=item.id,
+        action='delete',
+        changed_by_user_id=_actor_id(current_user),
+        old_value=json.dumps({
+            "task_id": str(task.id),
+            "text": item.text,
+            "position": item.position,
+            "done": bool(item.done),
+        }),
+        action_source=detect_action_source(request) if request else None,
+        request_id=get_request_id(request) if request else None,
+    )
+    await db.delete(item)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/api/users/me/dashboard", response_model=dict)
