@@ -38,6 +38,7 @@ from schemas import (
 )
 from services.audit_service import log_entity_changes, detect_action_source, get_request_id, ORG_MEMBER_TRACKED_FIELDS
 from services.email_service import send_invitation_email
+from services.task_assignee import release_open_tasks
 from services.subscription import get_user_subscription, can_invite_member
 from services import org_invite as org_invite_service
 from services.org_utils import MEMBER_TYPES, invalid_member_type_detail
@@ -285,6 +286,16 @@ async def remove_organization_member(
     )
     for key in api_key_result.scalars().all():
         key.is_active = False
+
+    # Open tasks that name the member go back to their teams. A task left on
+    # somebody who has gone is in nobody's queue and notifies an account that
+    # can no longer open it. Same transaction as the removal.
+    await release_open_tasks(
+        db, org_id, user_id,
+        changed_by_user_id=UUID(membership.user.db_id) if membership.user and membership.user.db_id else None,
+        action_source=detect_action_source(request),
+        request_id=get_request_id(request),
+    )
 
     # Log deletion before removing
     await log_entity_changes(

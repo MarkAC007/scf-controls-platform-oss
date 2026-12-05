@@ -13984,12 +13984,22 @@ textarea.form-control{
 }
 
 .task-modal-type-card {
+  display: block;
+  width: 100%;
   padding: 0.75rem;
   border: 1px solid var(--border);
   border-radius: 4px;
   cursor: pointer;
   background-color: var(--card);
+  color: inherit;
+  font: inherit;
+  text-align: left;
   transition: all 0.2s;
+}
+
+.task-modal-type-card:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .task-modal-type-card:hover {
@@ -14002,12 +14012,14 @@ textarea.form-control{
 }
 
 .task-modal-type-card-label {
+  display: block;
   font-weight: 600;
   margin-bottom: 0.25rem;
   color: var(--text);
 }
 
 .task-modal-type-card-desc {
+  display: block;
   font-size: 0.75rem;
   color: var(--muted);
 }
@@ -14049,6 +14061,323 @@ textarea.form-control{
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
   margin-bottom: 1.5rem;
+}
+
+/* ========================================
+   Task forms, stage 1 — the create and edit modals' inline validation,
+   title counter, save error, and the evidence item picker.
+
+   Theme tokens only; every colour follows light and dark.
+   ======================================== */
+
+/* ---- Header: title plus the "Evidence: E-…" line (was inline styles) ---- */
+.task-modal-header {
+  margin-bottom: 1.5rem;
+}
+
+.task-modal-header .task-modal-title {
+  margin-bottom: 0.5rem;
+}
+
+.task-modal-header .task-modal-title:last-child {
+  margin-bottom: 0;
+}
+
+/* The grid rows own the spacing below them; their cells add none (was inline styles). */
+.task-modal-grid > .task-modal-form-group,
+.task-modal-grid-2 > .task-modal-form-group {
+  margin-bottom: 0;
+}
+
+/* ---- Field messages ---- */
+.task-modal-field-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-top: 0.375rem;
+}
+
+.task-modal-field-error,
+.task-modal-field-hint {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.task-modal-field-error {
+  color: var(--danger);
+}
+
+.task-modal-field-hint {
+  color: var(--text-secondary);
+}
+
+/* A message straight under a field, not in the meta row with the counter. */
+.task-modal-form-group > .task-modal-field-error {
+  margin-top: 0.375rem;
+}
+
+.task-modal-counter {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-modal-counter.is-at-limit {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.task-modal-input[aria-invalid="true"],
+.task-evidence-picker-search[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.task-modal-input[aria-invalid="true"]:focus,
+.task-evidence-picker-search[aria-invalid="true"]:focus {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 20%, transparent);
+}
+
+/* ---- The save failed: shown above the buttons, the form stays open ---- */
+.task-modal-error {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--danger);
+  border-radius: 4px;
+  background-color: var(--danger-bg);
+  color: var(--danger);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* Owning team, before an evidence item is picked */
+.task-modal-pick-hint {
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* ========================================
+   Evidence item picker
+   ======================================== */
+
+.task-evidence-picker {
+  min-width: 0;
+}
+
+/* Matches .task-modal-input: same border, radius, padding and focus ring. */
+.task-evidence-picker-search {
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 1rem;
+  font-family: inherit;
+  background-color: var(--card);
+  color: var(--text);
+}
+
+.task-evidence-picker-search::placeholder {
+  color: var(--muted);
+}
+
+.task-evidence-picker-search:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent);
+}
+
+.task-evidence-picker-search:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* In the flow, under the search, so a short viewport scrolls the modal instead of clipping a popover. */
+.task-evidence-picker-panel {
+  display: block;
+  margin-top: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: var(--card);
+  box-shadow: var(--shadow-md);
+}
+
+/* The panel's display above would otherwise beat the browser's own [hidden] rule. */
+.task-evidence-picker-panel[hidden] {
+  display: none;
+}
+
+.task-evidence-picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0;
+  max-height: 16rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* No matches: the listbox stays (the combobox's aria-controls points at it) but takes no room. */
+.task-evidence-picker-list:empty {
+  padding: 0;
+}
+
+.task-evidence-picker-option {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.task-evidence-picker-option:hover,
+.task-evidence-picker-option.is-active {
+  background-color: var(--surface-hover);
+}
+
+.task-evidence-picker-option.is-active {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.task-evidence-picker-id {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.task-evidence-picker-title {
+  min-width: 0;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.task-evidence-picker-note {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.task-evidence-picker-list:empty + .task-evidence-picker-note {
+  border-top: none;
+}
+
+/* The chosen item, in place of the search */
+.task-evidence-picker-picked {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: var(--muted-bg);
+}
+
+.task-evidence-picker-picked .task-evidence-picker-title {
+  flex: 1;
+}
+
+.task-evidence-picker-change,
+.task-evidence-picker-retry {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: var(--card);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.task-evidence-picker-change:hover:not(:disabled),
+.task-evidence-picker-retry:hover:not(:disabled) {
+  background-color: var(--surface-hover);
+}
+
+.task-evidence-picker-change:focus-visible,
+.task-evidence-picker-retry:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent);
+}
+
+.task-evidence-picker-change:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.task-evidence-picker-status {
+  margin: 0.375rem 0 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.task-evidence-picker-error {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.375rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--danger);
+  border-radius: 4px;
+  background-color: var(--danger-bg);
+  color: var(--danger);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Phone widths (390px and up): stack id over title, keep buttons reachable ---- */
+@media (max-width: 480px) {
+  /* Pre-existing: below about 478px "Setup/Configuration" cannot fit a half-width
+     card, so the right column ran 43px past the padding and the modal scrolled
+     sideways (measured at 390px). One column at phone widths. */
+  .task-modal-type-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .task-evidence-picker-option,
+  .task-evidence-picker-picked {
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+  }
+
+  .task-evidence-picker-option .task-evidence-picker-title {
+    flex-basis: 100%;
+  }
+
+  .task-evidence-picker-picked .task-evidence-picker-title {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  .task-evidence-picker-list {
+    max-height: 12rem;
+  }
+
+  .task-evidence-picker-error {
+    flex-wrap: wrap;
+  }
+
+  .task-evidence-picker-retry {
+    margin-left: 0;
+  }
+
+  .task-modal-field-meta {
+    flex-wrap: wrap;
+  }
 }
 
 /* ========================================
@@ -27992,6 +28321,8 @@ textarea.org-meta-input { resize: vertical; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* An inline-flex box drops the space written before its dash. */
+  margin-left: 0.3em;
 }
 
 .task-owning-team-pill {
@@ -30463,11 +30794,14 @@ button.risk-list-header-cell:hover {
   margin-top: 4px;
 }
 
-/* ── Stats strip ─────────────────────────────────────────── */
+/* ── Stats strip ───────────────────────────────────────────
+   Total, then the four statuses that add up to it. Overdue is a subset of
+   the open ones, so a rule sets it apart from the sum. */
 .tasks-stats-strip {
   display: flex;
-  align-items: center;
-  gap: 36px;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 12px 32px;
   padding: 12px 28px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -30476,7 +30810,7 @@ button.risk-list-header-cell:hover {
 .tasks-stat-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .tasks-stat-value {
@@ -30484,6 +30818,7 @@ button.risk-list-header-cell:hover {
   font-weight: 700;
   color: var(--text);
   line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 .tasks-stat-label {
@@ -30491,6 +30826,12 @@ button.risk-list-header-cell:hover {
   font-size: 10px;
   letter-spacing: 1px;
   color: var(--muted);
+  white-space: nowrap;
+}
+
+.tasks-stat-divider {
+  width: 1px;
+  background: var(--border);
 }
 
 .tasks-stat-total    { color: var(--text); }
@@ -30498,123 +30839,1050 @@ button.risk-list-header-cell:hover {
 .tasks-stat-in-progress { color: var(--priority-high); }
 .tasks-stat-overdue  { color: var(--priority-critical); }
 .tasks-stat-completed { color: var(--priority-low); }
+.tasks-stat-wont-do  { color: var(--muted); }
 
-/* ── Column header row ───────────────────────────────────── */
-.tasks-col-header {
+/* ── Toolbar: sort control and "New task" ────────────────── */
+.tasks-sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tasks-sort-label {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.tasks-sort-field {
+  display: flex;
+}
+
+.tasks-sort-select {
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--field-border, var(--border));
+  border-radius: 8px;
+  background: var(--field-bg, var(--panel));
+  color: var(--text);
+  font: 13px var(--font-sans);
+  cursor: pointer;
+}
+
+.tasks-sort-field:has(.tasks-sort-dir) .tasks-sort-select {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.tasks-sort-dir {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  box-sizing: border-box;
+  margin-left: -1px;
+  border: 1px solid var(--field-border, var(--border));
+  border-radius: 0 8px 8px 0;
+  background: var(--field-bg, var(--panel));
+  color: var(--text);
+  cursor: pointer;
+}
+
+.tasks-sort-select:hover,
+.tasks-sort-dir:hover {
+  border-color: var(--primary);
+  position: relative;
+}
+
+.tasks-sort-select:focus-visible,
+.tasks-sort-dir:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent);
+  position: relative;
+}
+
+.tasks-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font: 600 13px var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.tasks-new-btn:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+.tasks-new-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.tasks-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 12px 28px 0;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+/* ── Task workspace (stage 2): title bar, filter bar, list card ──────────────
+   The page runs edge to edge like the other workspaces: a title bar, a bar of
+   filters, then the list in one card. Everything below is scoped to .tasks-ws so
+   the explorer rules the capability-test and deficiency pages share stay as they
+   are, and so field rules outrank the dark theme's bare input/select rule. */
+.tasks-page.tasks-ws {
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0 0 32px;
+}
+
+.tasks-ws-head {
+  display: flex;
+  flex-direction: column;
+}
+
+.tasks-ws-titlebar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  min-height: 64px;
+  box-sizing: border-box;
+  padding: 10px 28px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.tasks-ws-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.tasks-ws-titlebar-end {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 20px 8px 16px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+/* Said once, beside the page title, to a viewer */
+.tasks-readonly-note {
+  margin: 0;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--muted-bg);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.tasks-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 280px;
+  min-width: 0;
+}
+
+.tasks-search-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.tasks-ws .tasks-search-input {
+  width: 100%;
+  height: 38px;
+  box-sizing: border-box;
+  padding: 0 12px 0 34px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--field-bg);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.tasks-ws .tasks-search-input::placeholder { color: var(--muted); }
+.tasks-ws .tasks-search-input:hover { border-color: var(--field-border-hover); }
+
+.tasks-ws .tasks-search-input:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: var(--field-ring);
+}
+
+.tasks-ws-titlebar .tasks-new-btn {
+  height: 38px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+/* The filter bar: whose tasks, then each filter as "Label: value", then the count and sort */
+.tasks-ws-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 28px 10px;
+}
+
+.tasks-ws .task-view-toggle {
+  flex: none;
+  border-color: var(--field-border);
+  border-radius: 8px;
+  background: var(--field-bg);
+}
+
+.tasks-ws .task-view-btn {
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  color: var(--text-secondary);
+}
+
+.tasks-ws .task-view-btn + .task-view-btn { border-left-color: var(--field-border); }
+
+.tasks-ws .task-view-btn--active {
+  background: var(--primary-bg);
+  color: var(--primary-ink);
+}
+
+.tasks-ws .task-view-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.tasks-filter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  box-sizing: border-box;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--field-bg);
+  font-size: 13px;
+  transition: border-color 0.1s, background-color 0.1s;
+}
+
+.tasks-filter:hover { border-color: var(--field-border-hover); }
+
+.tasks-filter:focus-within {
+  border-color: var(--primary);
+  box-shadow: var(--field-ring);
+}
+
+.tasks-filter-label {
+  padding-left: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tasks-filter-label::after { content: ":"; }
+
+.tasks-ws .tasks-filter-select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 100%;
+  max-width: 180px;
+  box-sizing: border-box;
+  padding: 0 30px 0 5px;
+  border: 0;
+  border-radius: 0 8px 8px 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.tasks-ws .tasks-filter-select:focus-visible { outline: none; }
+
+.tasks-ws .tasks-filter-select option,
+.tasks-ws .tasks-sort-select option {
+  background: var(--card);
+  color: var(--text);
+  font-weight: 400;
+}
+
+.tasks-filter-arrow {
+  position: absolute;
+  right: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* A filter that is narrowing the list says so */
+.tasks-filter--active {
+  border-color: var(--primary);
+  background: var(--primary-bg);
+}
+
+.tasks-filter--active .tasks-filter-label,
+.tasks-filter--active .tasks-filter-arrow,
+.tasks-ws .tasks-filter--active .tasks-filter-select {
+  color: var(--primary-ink);
+}
+
+.tasks-ws .tasks-filter--active .tasks-filter-select { font-weight: 600; }
+
+/* The team hint is only worth its room while a team is chosen; it stays the
+   select's description either way. */
+.tasks-ws .task-team-filter-hint {
+  max-width: 230px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.tasks-filter:not(.tasks-filter--active) + .task-team-filter-hint { display: none; }
+
+.tasks-ws-filters-end {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-left: auto;
+}
+
+.tasks-ws-count {
+  font-size: 13px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks-ws-count-note { color: var(--muted); }
+
+/* The counts sit under the filters they answer to */
+.tasks-ws .tasks-stats-strip {
+  padding: 2px 28px 14px;
+  border-bottom: 0;
+}
+
+.tasks-ws .tasks-stat-in-progress { color: var(--primary-ink); }
+
+/* In progress is blue here, as in the mock-up; done is green, the rest neutral */
+.tasks-ws .task-status-in_progress {
+  background: var(--primary-bg);
+  color: var(--primary-ink);
+}
+
+/* A viewer's status is a pill too, written as the editor's is, so the two lists look alike */
+.tasks-ws .task-status-badge {
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* ── Status, changed in the row ─────────────────────────── */
+.tasks-ws .tasks-status-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 30px;
+  box-sizing: border-box;
+  border-radius: 15px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
+  transition: box-shadow 0.1s;
+}
+
+.tasks-ws .tasks-status-pill:hover { box-shadow: inset 0 0 0 1px currentColor; }
+
+.tasks-ws .tasks-status-select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 28px 0 12px;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.tasks-ws .tasks-status-select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.tasks-ws .tasks-status-select:disabled,
+.tasks-ws .tasks-status-select[aria-disabled="true"] { cursor: progress; opacity: 0.6; }
+
+.tasks-ws .tasks-status-select option {
+  background: var(--card);
+  color: var(--text);
+  font-weight: 400;
+}
+
+.tasks-status-pill-arrow {
+  position: absolute;
+  right: 11px;
+  pointer-events: none;
+}
+
+/* ── Selection: the bar that acts on it, and what it could not do ──
+   Drawn in the text colour, so it is the darkest thing on a light page and the
+   lightest on a dark one. It stays in view while the list scrolls under it. */
+.tasks-bulk-bar {
+  position: sticky;
+  top: 8px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 48px;
+  box-sizing: border-box;
+  margin: 0 28px 10px;
+  padding: 7px 8px 7px 16px;
+  border-radius: 10px;
+  background: var(--text);
+  color: var(--bg);
+  box-shadow: var(--shadow-md);
+}
+
+.tasks-bulk-count {
+  margin-right: auto;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks-bulk-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tasks-bulk-busy {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.tasks-bulk-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.tasks-ws .tasks-bulk-select,
+.tasks-bulk-btn {
+  height: 34px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--bg) 38%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.1s, border-color 0.1s;
+}
+
+.tasks-ws .tasks-bulk-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 30px 0 12px;
+}
+
+.tasks-ws .tasks-bulk-select option {
+  background: var(--card);
+  color: var(--text);
+}
+
+.tasks-bulk-select-arrow {
+  position: absolute;
+  right: 11px;
+  pointer-events: none;
+}
+
+.tasks-bulk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+}
+
+.tasks-bulk-btn--quiet { border-color: transparent; }
+
+.tasks-ws .tasks-bulk-select:hover:not(:disabled),
+.tasks-bulk-btn:hover:not(:disabled) {
+  border-color: var(--bg);
+  background: color-mix(in srgb, var(--bg) 12%, transparent);
+}
+
+.tasks-ws .tasks-bulk-select:focus-visible,
+.tasks-bulk-btn:focus-visible {
+  outline: 2px solid var(--bg);
+  outline-offset: 2px;
+}
+
+.tasks-ws .tasks-bulk-select:disabled,
+.tasks-bulk-btn:disabled { opacity: 0.55; cursor: progress; }
+
+.tasks-bulk-failures {
+  margin: 0 28px 10px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.tasks-bulk-failures-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tasks-bulk-failures-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tasks-bulk-failures-close:hover { background: var(--surface-hover); color: var(--text); }
+.tasks-bulk-failures-close:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.tasks-bulk-failures-list {
+  margin: 6px 0 2px;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.tasks-bulk-failures-title { font-weight: 600; color: var(--text); }
+
+/* ── The list card and its groups ─────────────────────────
+   overflow: clip rounds the corners without making the card a scroll box, so
+   the page scrolls as one and the selection bar can stay in view. */
+.tasks-ws .tasks-list-frame {
+  margin: 0 28px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  overflow: clip;
+}
+
+.tasks-ws .tasks-loading,
+.tasks-ws .tasks-empty-state {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* Groups are sections, so they shed the app's default section margin */
+.tasks-group { margin: 0; }
+
+.tasks-group + .tasks-group {
+  border-top: 1px solid var(--border);
+}
+
+.tasks-group-head {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 16px 0 4px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface-hover);
-  flex-shrink: 0;
-  font-family: 'IBM Plex Mono', monospace;
+  background: var(--muted-bg);
+  color: var(--text-secondary);
+}
+
+/* Same width as the rows' box column, so the group names line up with the titles */
+.tasks-group-check-cell {
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  width: var(--tasks-check-col);
+  margin-right: 12px;
+}
+
+.tasks-group-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: inherit;
+}
+
+.tasks-group-count {
+  margin-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks-group--overdue .tasks-group-head {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.tasks-group--week .tasks-group-head {
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+}
+
+.tasks-group--closed .tasks-group-head { color: var(--muted); }
+
+/* A folded group: the head is all there is, so it loses the rule under it */
+.tasks-group--closed:not(:has(.tasks-row-list)) .tasks-group-head { border-bottom: 0; }
+
+.tasks-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tasks-group-toggle:hover { background: var(--surface-hover); color: var(--text); }
+.tasks-group-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.tasks-group-toggle-icon { transition: transform 0.15s; }
+.tasks-group-toggle[aria-expanded="true"] .tasks-group-toggle-icon { transform: rotate(90deg); }
+
+/* Paging: how many are showing, then one page more or the lot */
+.tasks-group-more {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px 10px calc(var(--tasks-check-col) + 16px);
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  background: var(--muted-bg);
+}
+
+.tasks-group-more-text {
+  margin-right: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks-group-more-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--field-border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tasks-group-more-btn:hover { border-color: var(--primary); color: var(--primary); }
+.tasks-group-more-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.tasks-group-show-all {
+  border-color: transparent;
+  background: transparent;
+  color: var(--primary);
+}
+
+/* Overdue rows carry a thin danger edge wherever they are listed */
+.tasks-row--overdue .tasks-row-main {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--danger) 75%, transparent);
+}
+
+/* Said aloud, not shown */
+.tasks-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The won't-do dialog's reason field */
+.tasks-wont-do-dialog .task-detail-prop-label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+/* A phone, and a laptop with the sidebar open */
+@media (max-width: 900px) {
+  .tasks-ws-titlebar { padding: 10px 16px; }
+  .tasks-ws-titlebar-end { flex: 1 1 100%; margin-left: 0; }
+  .tasks-search { flex: 1; width: auto; }
+  .tasks-ws-filters { padding: 12px 16px 8px; }
+  .tasks-ws .tasks-stats-strip { padding: 2px 16px 12px; }
+  .tasks-ws .tasks-list-frame,
+  .tasks-bulk-bar,
+  .tasks-bulk-failures { margin-inline: 16px; }
+
+  /* Keep the iOS zoom-on-focus guard (max-width: 900px) that the rules above outrank. */
+  .tasks-ws .tasks-search-input,
+  .tasks-ws .tasks-filter-select,
+  .tasks-ws .tasks-status-select,
+  .tasks-ws .tasks-bulk-select,
+  .tasks-ws .tasks-sort-select {
+    font-size: 16px;
+  }
+  .tasks-ws .tasks-status-pill { height: 36px; border-radius: 18px; }
+}
+
+@media (max-width: 620px) {
+  .tasks-ws-filters-end { flex: 1 1 100%; margin-left: 0; justify-content: space-between; }
+  .tasks-ws .task-view-toggle { flex: 1 1 100%; }
+  .tasks-ws .task-view-btn { flex: 1; }
+  .tasks-filter { flex: 1 1 calc(50% - 5px); min-width: 0; }
+  .tasks-ws .tasks-filter-select { flex: 1; min-width: 0; max-width: none; }
+  /* Clear selection keeps its name but shows only its cross, so the bar takes two lines, not three */
+  .tasks-bulk-btn--quiet { width: 34px; padding: 0; justify-content: center; }
+  .tasks-bulk-clear-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+}
+
+/* ── The list: header and rows share one grid ──────────────
+   The title is the only column that flexes, so it is what grows when there is
+   room and never what is squeezed out. The columns answer to the width of the
+   list itself (a container query), not the window. The first column holds the
+   selection box for those who may change tasks and nothing for a viewer, so a
+   viewer's titles start at the edge rather than after an empty column. */
+.tasks-list-frame {
+  container: tasks-list / inline-size;
+}
+
+.tasks-list-frame--selectable { --tasks-check-col: 40px; }
+.tasks-list-frame:not(.tasks-list-frame--selectable) { --tasks-check-col: 8px; }
+
+.tasks-col-header,
+.tasks-row-main {
+  display: grid;
+  grid-template-columns: var(--tasks-check-col) minmax(0, 1fr) 148px 84px 136px 176px 20px;
+  grid-template-areas: "check task status priority due team open";
+  column-gap: 12px;
+  align-items: center;
+  padding: 0 14px 0 4px;
+}
+
+.tasks-col-header {
+  min-height: 38px;
+  border-bottom: 1px solid var(--border);
+  background: var(--muted-bg);
+  font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 1px;
   color: var(--muted);
 }
 
-/* Shared column widths — mirrored in .tasks-row-main */
-.tasks-col-tick    { width: 3px; flex-shrink: 0; }
-.tasks-col-evidence { width: 72px; flex-shrink: 0; }
-.tasks-col-task    { flex: 1; min-width: 0; overflow: hidden; }
-.tasks-col-type    { width: 96px; flex-shrink: 0; }
-.tasks-col-status  { width: 100px; flex-shrink: 0; }
-.tasks-col-priority { width: 64px; flex-shrink: 0; }
-.tasks-col-due     { width: 120px; flex-shrink: 0; }
-.tasks-col-team    { width: 160px; flex-shrink: 0; }
-.tasks-col-expand  { width: 28px; flex-shrink: 0; }
-
-/* ── Row list container ──────────────────────────────────── */
-.tasks-row-list {
-  flex: 1;
-  overflow-y: auto;
-}
-
-/* ── Individual task row ─────────────────────────────────── */
-.tasks-row {
-  border-bottom: 1px solid var(--border);
-}
-
-.tasks-row--overdue .tasks-row-main {
-  background: color-mix(in srgb, var(--priority-critical) 4%, transparent);
-}
-
 .tasks-row-main {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 20px 10px 16px;
+  min-height: 58px;
+  padding-block: 9px;
+  cursor: pointer;
   transition: background-color 0.1s;
+}
+
+.tasks-col-select   { grid-area: check; display: flex; justify-content: center; align-self: stretch; }
+.tasks-col-task     { grid-area: task; min-width: 0; }
+.tasks-col-status   { grid-area: status; min-width: 0; }
+.tasks-col-priority { grid-area: priority; min-width: 0; }
+.tasks-col-due      { grid-area: due; min-width: 0; }
+.tasks-col-created  { grid-area: created; min-width: 0; }
+.tasks-col-team     { grid-area: team; min-width: 0; }
+.tasks-col-open     { grid-area: open; display: flex; justify-content: center; color: var(--muted); opacity: 0.45; transition: opacity 0.1s, color 0.1s; }
+
+/* In a row the title sits over its evidence item and type; in the header it is one sort button */
+.tasks-row-main > .tasks-col-task { display: flex; flex-direction: column; gap: 4px; }
+
+/* Hidden until the list is wide enough. Written against the parent so it outranks
+   the sortable header cell's own display rule further down the sheet. */
+.tasks-col-header > .tasks-col-created,
+.tasks-row-main > .tasks-col-created { display: none; }
+
+/* Room to spare: the created date gets its column back. */
+@container tasks-list (min-width: 1180px) {
+  .tasks-col-header,
+  .tasks-row-main {
+    grid-template-columns: var(--tasks-check-col) minmax(0, 1fr) 148px 84px 136px 104px 176px 20px;
+    grid-template-areas: "check task status priority due created team open";
+  }
+  .tasks-col-header > .tasks-col-created { display: flex; }
+  .tasks-row-main > .tasks-col-created { display: block; }
+}
+
+/* A laptop beside an open sidebar: the team gives up its column and sits under
+   the title it belongs to. */
+@container tasks-list (max-width: 859px) {
+  .tasks-col-header,
+  .tasks-row-main {
+    grid-template-columns: var(--tasks-check-col) minmax(0, 1fr) 140px 72px 128px 20px;
+  }
+  .tasks-col-header {
+    grid-template-areas: "check task status priority due open";
+  }
+  .tasks-col-header > .tasks-col-team { display: none; }
+  .tasks-row-main {
+    grid-template-areas:
+      "check task status priority due open"
+      "check team status priority due open";
+    row-gap: 4px;
+  }
+  .tasks-row-main > .tasks-col-team { align-self: start; }
+}
+
+/* A phone: no header, and each task reads top to bottom. Status and priority
+   share a line; the due date has its own, so "389 days overdue" is never
+   squeezed past the edge. */
+@container tasks-list (max-width: 619px) {
+  .tasks-col-header { display: none; }
+  .tasks-row-main {
+    grid-template-columns: var(--tasks-check-col) auto minmax(0, 1fr) 20px;
+    grid-template-areas:
+      "check task   task     open"
+      ".     status priority priority"
+      ".     due    due      due"
+      ".     team   team     team";
+    row-gap: 8px;
+    padding: 12px 12px 12px 4px;
+  }
+  .tasks-row-main > .tasks-col-select { grid-row: 1; align-self: start; }
+  .tasks-row-main > .tasks-col-open { align-self: start; padding-top: 2px; }
+  .tasks-row-main > .tasks-col-priority:empty { display: none; }
+  .tasks-col-due {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 8px;
+  }
+}
+
+/* Buttons and fields do not inherit the page's typeface unless told to. Written
+   with :where() so it weighs nothing: any rule that names a face still wins. */
+:where(.tasks-page, .task-detail-page, .task-modal-content, .tasks-wont-do-dialog, .tasks-open-steps-dialog) :where(button, select, input, textarea) {
+  font-family: inherit;
+}
+
+/* ── Rows ─────────────────────────────────────────────────── */
+.tasks-row {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.tasks-row:last-child {
+  border-bottom: 0;
 }
 
 .tasks-row:hover .tasks-row-main {
   background: var(--surface-hover);
 }
 
-/* Left-edge status tick bar */
-.tasks-row-tick {
-  width: 3px;
-  height: 32px;
-  border-radius: 2px;
-  flex-shrink: 0;
-}
-
-.task-row-tick--overdue    { background: var(--priority-critical); }
-.task-row-tick--in-progress { background: var(--primary); }
-.task-row-tick--not-started { background: var(--border); }
-.task-row-tick--completed  { background: var(--priority-low); }
-
-/* Evidence ID — monospaced, clickable */
-.tasks-evidence-id {
-  font-family: 'IBM Plex Mono', monospace;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.tasks-evidence-id:hover {
+.tasks-row:hover .tasks-col-open {
+  opacity: 1;
   color: var(--primary);
-  text-decoration: underline;
 }
 
-/* Task title + evidence link */
-.tasks-row-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.tasks-row--selected .tasks-row-main,
+.tasks-row--selected:hover .tasks-row-main {
+  background: color-mix(in srgb, var(--primary) 7%, transparent);
+}
+
+/* The selection box: its whole cell answers the click */
+.tasks-check-hit {
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  width: 100%;
+  min-height: 100%;
+  cursor: pointer;
+}
+
+.tasks-row-check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.tasks-row-check:disabled {
+  cursor: progress;
+}
+
+/* input:focus near the top of this file takes every field's outline off and recolours a
+   bottom border instead, which a checkbox does not draw: without this a focused box shows nothing */
+.tasks-row-check:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* A row's measurement task has no box: its column stays empty */
+.tasks-row--measurement .tasks-row-main {
+  cursor: pointer;
+}
+
+/* The evidence item's id, as it is written everywhere else in the app */
+.tasks-evidence-id {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* The task's short id (TSK-0142): on the list row, the board card and the task page */
+.tasks-task-id,
+.task-detail-breadcrumb-id,
+.task-detail-header-id {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* On the task page: one click selects it, to copy into a message */
+.task-detail-breadcrumb-id,
+.task-detail-header-id {
+  flex: none;
+  font-size: 13px;
+  user-select: all;
+}
+
+/* Beside the way back on a wide screen; leading the chips above the title on a phone */
+.task-detail-header-id { display: none; }
+
+/* The title: up to two lines, then an ellipsis (the full text is the tooltip) */
+.tasks-row-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+/* Under the title: evidence item, type, and whether there are notes */
+.tasks-row-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .tasks-notes-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: 11px;
-  flex-shrink: 0;
-  opacity: 0.7;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
-.tasks-evidence-link {
-  display: block;
+/* "2/5": a task's checklist, under its title and on its card. Nothing when it has no steps. */
+.tasks-checklist-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
   font-size: 11px;
-  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tasks-checklist-mark--complete { color: var(--success); }
+
+.tasks-evidence-link {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  color: var(--muted);
   cursor: pointer;
   background: none;
   border: none;
   padding: 0;
   text-align: left;
+  white-space: nowrap;
   text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent);
+  text-underline-offset: 2px;
 }
 
 .tasks-evidence-link:hover {
-  color: color-mix(in srgb, var(--primary) 70%, black);
+  color: var(--primary);
+  text-decoration-color: currentColor;
+}
+
+.tasks-evidence-link:focus-visible,
+.tasks-row-title-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.tasks-page .tasks-row-sub .task-type-badge {
+  padding: 1px 6px;
+  font-size: 11px;
 }
 
 /* ── Type badge — scoped to TasksPage Explorer only.
@@ -30645,7 +31913,9 @@ button.risk-list-header-cell:hover {
   white-space: nowrap;
 }
 
-.task-status-not_started { background: var(--surface-hover); color: var(--muted); }
+/* The neutral pills are drawn in the colour a hovered row takes, so they carry an
+   edge of their own and stay a pill when the row is under the pointer. */
+.task-status-not_started { background: var(--surface-hover); color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
 .task-status-in_progress { background: var(--priority-high-bg); color: var(--priority-high); }
 .task-status-completed   { background: var(--priority-low-bg); color: var(--priority-low); }
 
@@ -30689,119 +31959,614 @@ button.risk-list-header-cell:hover {
 .task-due-warning { color: var(--priority-high); }
 .task-due-ok      { color: var(--muted); }
 
-/* ── Team column (hosts TaskOwningTeamBadge) ─────────────── */
+/* ── Team cell (hosts TaskOwningTeamBadge) ─────────────────
+   The "Owning team:" label is for the expanded panel; in the row the column
+   says it, and the words would only push the name onto a second line. */
 .tasks-col-team .task-owning-team-badge {
   font-size: 11px;
+  gap: 4px 6px;
+}
+
+.tasks-row-main > .tasks-col-team .task-owning-team-badge > strong {
+  display: none;
 }
 
 .tasks-col-team .task-owning-team-name {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  color: var(--muted);
+  color: var(--text-secondary);
 }
 
-/* ── Expand/collapse chevron button ──────────────────────── */
-.tasks-expand-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: none;
-  cursor: pointer;
-  color: var(--muted);
-  transition: background-color 0.1s, color 0.1s;
-  flex-shrink: 0;
-}
-
-.tasks-expand-btn:hover {
-  background: var(--surface-hover);
+/* A status change that was refused: said in the row, under the task, after the status went back */
+.tasks-row-error {
+  margin: 0 14px 10px calc(var(--tasks-check-col) + 16px);
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 6px;
+  background: var(--danger-bg);
   color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
-.tasks-expand-btn--open {
-  background: color-mix(in srgb, var(--primary) 8%, transparent);
-  color: var(--primary);
-  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+/* ── The board (stage 2) ───────────────────────────────────────────────────────
+   A column per status on a recessed surface, cards raised on it; Won't do is a
+   44px rail until it is opened. The columns answer to the board's own width (a
+   container query), not the window's: three abreast and the rail, two by two when
+   Won't do is open on a narrow board, one above another on a phone. The page
+   scrolls as one, as the list does. Columns are sections, so they shed the app's
+   default section margin. */
+.tasks-board-wrap {
+  margin: 0 28px;
+  container: tasks-board / inline-size;
 }
 
-/* ── Expansion panel ─────────────────────────────────────── */
-.tasks-row-expansion {
-  border-top: 1px solid var(--border);
-  background: var(--surface-hover);
+.tasks-board-frame {
+  margin: 0 28px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  overflow: clip;
 }
 
-.tasks-expansion-inner {
-  display: flex;
-  gap: 24px;
-  padding: 20px 24px;
-  flex-wrap: wrap;
+.tasks-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 44px;
+  gap: 14px;
+  align-items: stretch;
 }
 
-/* Edit panel (left) */
-.tasks-edit-panel {
-  flex: 1;
-  min-width: 280px;
-  max-width: 480px;
+.tasks-board--wont-do-open { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tasks-board--dragging { cursor: grabbing; user-select: none; }
+
+.tasks-board-col,
+.tasks-board-rail {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--surface-lowest);
+  transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 
-.tasks-edit-heading {
+.tasks-board-col { padding: 10px; }
+
+/* Where a dragged card would land */
+.tasks-board-col--drop {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface-lowest));
+}
+
+.tasks-board-col-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 2px 6px 10px;
+}
+
+.tasks-board-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.tasks-board-dot--not_started { background: var(--muted); }
+.tasks-board-dot--in_progress { background: var(--primary); }
+.tasks-board-dot--completed   { background: var(--success); }
+.tasks-board-dot--wont_do     { background: var(--border-visible); }
+
+.tasks-board-col-title {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.3;
   color: var(--text);
 }
 
-/* Context block: system/method/frequency/owner/description */
-.tasks-edit-context {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.tasks-edit-context-row {
-  display: flex;
-  gap: 8px;
+.tasks-board-count {
+  font-family: var(--font-mono);
   font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* The open Won't do column's title folds it back into the rail */
+.tasks-board-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: -2px -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tasks-board-fold:hover { color: var(--primary-ink); }
+
+.tasks-board-fold:focus-visible,
+.tasks-board-more:focus-visible,
+.tasks-card-handle:focus-visible,
+.tasks-card-title:focus-visible,
+.tasks-card-ref--link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.tasks-board-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tasks-board-item { margin: 0; }
+
+.tasks-board-empty {
+  margin: 0;
+  padding: 18px 8px;
+  border: 1px dashed var(--border-visible);
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.tasks-board-more {
+  width: 100%;
+  min-height: 36px;
+  margin-top: 8px;
+  border: 1px dashed var(--border-visible);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tasks-board-more:hover {
+  border-color: var(--text-secondary);
+  background: var(--card);
   color: var(--text);
 }
 
-.tasks-edit-context-label {
-  color: var(--muted);
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.tasks-edit-team-row {
-  padding: 0;
-}
-
-.tasks-edit-field-row {
+/* ── A card ── */
+.tasks-card {
+  position: relative;
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+}
+
+.tasks-card:hover {
+  border-color: var(--border-visible);
+  box-shadow: var(--shadow-md);
+}
+
+.tasks-card--overdue,
+.tasks-card--overdue:hover {
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
+}
+
+/* The card being dragged stays in its place, faded, while its ghost moves */
+.tasks-card--lifted { opacity: 0.4; }
+
+/* An open Move menu sits over the cards below its own */
+.tasks-card--menu-open { z-index: 2; }
+
+.tasks-card[aria-busy="true"] { opacity: 0.7; }
+
+.tasks-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.tasks-ws .tasks-card-top .task-type-badge,
+.tasks-board-ghost .task-type-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.tasks-card-priority {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tasks-card-move {
+  position: relative;
+  display: inline-flex;
+  margin: -2px -6px -2px 0;
+}
+
+.task-type-badge + .tasks-card-move { margin-left: auto; }
+
+.tasks-card-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.tasks-card-handle:hover,
+.tasks-card-handle[aria-expanded="true"] {
+  background: var(--primary-bg);
+  color: var(--primary-ink);
+}
+
+.tasks-card-handle[aria-disabled="true"] { cursor: progress; opacity: 0.5; }
+
+.tasks-card-title {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  text-decoration: none;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.tasks-card-title:hover { color: var(--primary-ink); }
+
+.tasks-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: 12px;
+}
+
+.tasks-card-ref {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--surface-lowest);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.tasks-card-ref--link { cursor: pointer; }
+
+.tasks-card-ref--link:hover {
+  color: var(--primary-ink);
+  text-decoration: underline;
+}
+
+.tasks-card-due { color: var(--text-secondary); white-space: nowrap; }
+.tasks-card-due--closed { color: var(--success); }
+.tasks-card-due.task-due-overdue,
+.tasks-card-due.task-due-warning { font-weight: 600; }
+
+.tasks-card-notes {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.tasks-card-measure {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.tasks-card-measure-name { flex: 1 1 8em; min-width: 0; }
+
+.tasks-card-team {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.tasks-card-team svg { flex: none; color: var(--muted); }
+.tasks-card-team-none { color: var(--muted); }
+
+/* ── The person doing a task ───────────────────────────────
+   A round mark with their initials and their name, in the list row, on the
+   board card and on the task page. The team under it stays the owner. The
+   mark takes the theme's info colour mixed into the surface, so it reads in
+   light and in dark without a colour of its own. */
+.task-assignee {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.task-assignee-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--info) 40%, transparent);
+  background: color-mix(in srgb, var(--info) 14%, transparent);
+  color: var(--text);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+.task-assignee-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tasks-row-assignee { margin-bottom: 4px; }
+
+.task-detail-prop-value .task-assignee { font-size: 14px; font-weight: 400; max-width: 100%; }
+/* The task page is where the whole name is read: it wraps here, and is only shortened in a row or a card. */
+.task-detail-prop-value .task-assignee-name { white-space: normal; overflow-wrap: anywhere; }
+
+.task-assignee-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.task-assignee-note--error { color: var(--danger); }
+/* The stored person can no longer take tasks. Full text colour, not the hint's: it has to be read.
+   The theme's warning colours are too light for a 12px sentence on a light panel. */
+.task-assignee-note--stale { color: var(--text); }
+
+.tasks-card-error {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 6px;
+  background: var(--danger-bg);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+/* ── The Move menu: the columns, the current one ticked ── */
+.tasks-card-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--border-visible);
+  border-radius: 8px;
+  background: var(--surface-highest);
+  box-shadow: var(--shadow-lg);
+  cursor: default;
+}
+
+.tasks-card-menu-label {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.tasks-card-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.tasks-card-menu-item:hover,
+.tasks-card-menu-item:focus { background: var(--primary-bg); outline: none; }
+.tasks-card-menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--primary); }
+.tasks-card-menu-item[aria-checked="true"] { font-weight: 600; }
+.tasks-card-menu-text { flex: 1; }
+.tasks-card-menu-check { flex: none; color: var(--primary-ink); }
+
+/* ── The folded Won't do rail ── */
+.tasks-board-rail { padding: 0; }
+
+.tasks-board-rail-btn {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 120px;
+  padding: 14px 0;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  font: inherit;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.tasks-board-rail-btn:hover { background: var(--primary-bg); color: var(--text); }
+
+.tasks-board-rail-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.tasks-board-rail-count { font-family: var(--font-mono); font-size: 12px; }
+
+/* Sideways, not upright-mixed: every glyph turns with the line, so the apostrophe in
+   "Won’t do" stays an apostrophe instead of a spaced-out comma. */
+.tasks-board-rail-label {
+  writing-mode: vertical-rl;
+  text-orientation: sideways;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ── The card that follows the pointer. It lives on the page's body, outside the
+   task page, so it carries its own type and font. The script sets only where it is. */
+.tasks-board-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  box-sizing: border-box;
+  width: var(--tasks-drag-w);
+  padding: 12px;
+  border: 1px solid var(--primary);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--shadow-xl);
+  font-family: var(--font-sans);
+  color: var(--text);
+  pointer-events: none;
+  transform: translate(var(--tasks-drag-x), var(--tasks-drag-y)) rotate(1.5deg);
+}
+
+.tasks-board-ghost .task-type-badge { display: inline-block; }
+
+.tasks-board-ghost-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+/* ── Board or list, in the title bar ── */
+.tasks-view-switch {
+  display: flex;
   gap: 4px;
 }
 
-.tasks-edit-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
+.tasks-view-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-secondary);
+  cursor: pointer;
 }
 
-/* Comments panel (right) */
-.tasks-comments-panel {
-  flex: 1;
-  min-width: 240px;
+.tasks-view-switch-btn:hover { color: var(--text); }
+
+.tasks-view-switch-btn--active,
+.tasks-view-switch-btn--active:hover {
+  border-bottom-color: var(--primary);
+  font-weight: 600;
+  color: var(--primary-ink);
+}
+
+.tasks-view-switch-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+/* Two by two once four columns would be too narrow to read (under about 200px each) */
+@container tasks-board (max-width: 839px) {
+  .tasks-board--wont-do-open { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* One above another: the rail becomes a bar with its name first */
+@container tasks-board (max-width: 719px) {
+  .tasks-board,
+  .tasks-board--wont-do-open { grid-template-columns: minmax(0, 1fr); }
+  .tasks-board-rail-btn {
+    flex-direction: row;
+    justify-content: space-between;
+    min-height: 44px;
+    padding: 0 16px;
+  }
+  .tasks-board-rail-label { order: -1; writing-mode: horizontal-tb; }
+}
+
+@media (max-width: 900px) {
+  .tasks-board-wrap,
+  .tasks-board-frame { margin-inline: 16px; }
+}
+
+/* A finger needs a bigger handle and menu rows than a pointer does */
+@media (pointer: coarse), (max-width: 620px) {
+  .tasks-card-handle { width: 40px; height: 40px; }
+  .tasks-card-move { margin: -8px -10px -8px 0; }
+  .tasks-card-menu-item { min-height: 44px; font-size: 15px; }
+  .tasks-view-switch-btn { height: 44px; }
+}
+
+@media (max-width: 700px) {
+  .tasks-stats-strip {
+    gap: 12px 22px;
+    padding: 12px 16px;
+  }
+  .tasks-sort-label { display: none; }
+  .tasks-load-error { margin-inline: 16px; }
 }
 
 /* ============================================================
@@ -32048,7 +33813,9 @@ button.risk-list-header-cell:hover {
 }
 
 /* ============================================================
-   Phase 4 Task 6 — TaskDetailPage
+   Task detail page: the approved mock-up's layout, limited to
+   what the API holds. A top bar (back, pager, actions), the task
+   on the left in cards, and a 340px properties panel on the right.
    ============================================================ */
 
 .task-detail-page {
@@ -32068,75 +33835,101 @@ button.risk-list-header-cell:hover {
   font-size: 14px;
 }
 
-/* Breadcrumb strip */
+/* ── Top bar ─────────────────────────────────────────────── */
 .task-detail-breadcrumb-strip {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 32px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 64px;
+  box-sizing: border-box;
+  padding: 10px 28px;
   border-bottom: 1px solid var(--border);
+  background: var(--panel);
 }
 
 .task-detail-breadcrumb-back {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+  height: 36px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
   background: none;
-  border: none;
   color: var(--primary);
-  font-size: 14px;
-  font-weight: 500;
+  font: 500 14px var(--font-sans);
+  white-space: nowrap;
   cursor: pointer;
-  padding: 0;
 }
 
-.task-detail-breadcrumb-back:hover {
-  color: var(--primary-hover);
-}
+.task-detail-breadcrumb-back:hover { background: var(--surface-hover); }
 
 .task-detail-breadcrumb-sep {
   font-size: 14px;
   color: var(--muted);
 }
 
-.task-detail-breadcrumb-id {
-  font-family: var(--font-mono);
+/* The task's own title, cut short: the full one is the page heading below */
+.task-detail-breadcrumb-current {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.task-detail-topbar-end {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .task-detail-pager {
-  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .task-detail-pager-count {
   font-size: 13px;
   color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .task-detail-pager-buttons {
   display: flex;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
+  gap: 4px;
 }
 
-.task-detail-pager-btn {
-  padding: 7px 12px;
-  background: none;
-  border: none;
-  cursor: pointer;
-  display: flex;
+.task-detail-pager-btn,
+.task-detail-more-btn {
+  display: inline-flex;
   align-items: center;
-  color: var(--muted);
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text-secondary);
+  cursor: pointer;
 }
 
-.task-detail-pager-btn:first-child {
-  border-right: 1px solid var(--border);
+.task-detail-pager-btn:not(:disabled):hover,
+.task-detail-more-btn:not(:disabled):hover {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .task-detail-pager-btn:disabled {
@@ -32144,311 +33937,882 @@ button.risk-list-header-cell:hover {
   cursor: not-allowed;
 }
 
-.task-detail-pager-btn:not(:disabled):hover {
-  background: var(--secondary);
+.task-detail-more-btn[aria-expanded="true"] {
+  border-color: var(--border-visible);
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
-/* Page body */
+/* The actions: More (admins), Won't do…, and the primary one */
+.task-detail-page-ctas {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-detail-wont-do-btn,
+.task-detail-reopen-btn,
+.task-detail-complete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border-radius: 8px;
+  font: 600 13px var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.task-detail-wont-do-btn,
+.task-detail-reopen-btn {
+  border: 1px solid var(--border-visible);
+  background: var(--card);
+  color: var(--text);
+}
+
+.task-detail-wont-do-btn:hover:not(:disabled),
+.task-detail-reopen-btn:hover:not(:disabled) { background: var(--surface-hover); }
+
+.task-detail-complete-btn {
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.task-detail-complete-btn:hover:not(:disabled) {
+  border-color: var(--primary-hover);
+  background: var(--primary-hover);
+}
+
+.task-detail-page-ctas button:disabled,
+.task-detail-more-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.task-detail-breadcrumb-back:focus-visible,
+.task-detail-pager-btn:focus-visible,
+.task-detail-page-ctas button:focus-visible,
+.task-detail-view-evidence-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.task-detail-more { position: relative; }
+
+.task-detail-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--border-visible);
+  border-radius: 8px;
+  background: var(--surface-highest);
+  box-shadow: var(--shadow-lg);
+}
+
+.task-detail-more-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: 500 13px var(--font-sans);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.task-detail-more-item--danger { color: var(--danger); }
+.task-detail-more-item:hover,
+.task-detail-more-item:focus { background: var(--danger-bg); outline: none; }
+.task-detail-more-item:focus-visible { box-shadow: inset 0 0 0 2px var(--danger); }
+
+/* ── Page body: header and cards on the left, properties on the right ── */
 .task-detail-page-body {
   flex: 1;
   overflow-y: auto;
-  padding: 28px 64px;
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-areas:
+    "header aside"
+    "main   aside";
+  grid-template-rows: auto 1fr;
+  align-content: start;
+  align-items: start;
+  gap: 20px 24px;
+  padding: 24px 28px 40px;
 }
 
-/* Header */
 .task-detail-page-header {
+  grid-area: header;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
 .task-detail-page-chips-row {
   display: flex;
   align-items: center;
-  gap: 10px;
   flex-wrap: wrap;
+  gap: 8px;
 }
 
-.task-detail-page-tick-bar {
-  width: 4px;
-  height: 26px;
-  background: var(--primary);
-  border-radius: 2px;
-  flex-shrink: 0;
-}
-
-.task-detail-page-id {
-  font-family: var(--font-mono);
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.task-detail-page-chip {
-  border-radius: 4px;
-  padding: 3px 10px;
-  font-size: 13px;
-  background: var(--secondary);
-  color: var(--text);
-}
-
-.task-detail-status-in_progress {
-  background: var(--warning-bg);
-  color: var(--warning);
-  font-weight: 500;
-}
-
-.task-detail-status-completed {
-  background: var(--success-bg);
-  color: var(--success);
-  font-weight: 500;
-}
-
-.task-detail-priority-high,
-.task-detail-priority-critical {
-  border: 1px solid var(--warning);
-  color: var(--warning);
-  background: transparent;
-  font-weight: 500;
-}
-
-.task-detail-page-ctas {
-  margin-left: auto;
-  display: flex;
+/* Outranks the shared badge rules (capitals, square corners) so the chips read as the list's do */
+.task-detail-page .task-detail-page-chip {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
 }
 
-.task-detail-save-btn {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 14px;
-  font-size: 13px;
-  color: var(--text);
-  font-weight: 500;
-  background: none;
-  cursor: pointer;
-}
-
-.task-detail-save-btn:hover:not(:disabled) {
-  background: var(--secondary);
-}
-
-.task-detail-save-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.task-detail-complete-btn {
-  background: var(--primary);
-  border: none;
-  border-radius: 6px;
-  padding: 7px 14px;
-  font-size: 13px;
-  color: var(--primary-foreground);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.task-detail-complete-btn:hover:not(:disabled) {
-  background: var(--primary-hover);
-}
-
-.task-detail-complete-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.task-detail-page .task-detail-due-chip--overdue { background: var(--danger-bg); color: var(--danger); }
+.task-detail-page .task-detail-due-chip--soon    { background: var(--warning-bg); color: var(--warning); }
+.task-detail-page .task-detail-due-chip--later   { background: var(--surface-hover); color: var(--text-secondary); }
+.task-detail-page .task-detail-status-chip--completed { background: var(--success-bg); color: var(--success); }
+.task-detail-page .task-detail-status-chip--wont_do {
+  background: var(--surface-hover);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .task-detail-page-title {
-  font-size: 26px;
-  font-weight: 700;
-  color: var(--text);
-  line-height: 1.25;
   margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
 }
 
-/* 3-card grid */
-.task-detail-page-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
-  max-width: 1040px;
+/* The title, and the way to change it */
+.task-detail-title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
 }
 
-.task-detail-page-card {
-  border: 1px solid var(--border);
+.task-detail-title-row .task-detail-page-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-detail-title-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* The fields of the task page are scoped to the page so they outrank the dark
+   theme's blanket `input, select, textarea` rule, which would otherwise swap
+   the field colours for the panel's and leave the fields without an edge. */
+.task-detail-page .task-detail-title-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--field-border, var(--border));
   border-radius: 8px;
-  padding: 16px 18px;
+  background: var(--field-bg, var(--panel));
+  color: var(--text);
+  font: 600 22px var(--font-sans);
+  line-height: 1.25;
+}
+
+.task-detail-title-edit-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.task-detail-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-detail-count--full {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.task-detail-readonly-note {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* A headline action, or a field change, that the API refused */
+.task-detail-action-error,
+.task-detail-field-error {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 6px;
+  background: var(--danger-bg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.task-detail-action-error { font-size: 13px; }
+
+.task-detail-field-state {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.task-detail-field-state--saved {
+  color: var(--success);
+  font-weight: 600;
+}
+
+/* ── The cards: description, notes, evidence, activity ───── */
+.task-detail-main {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* margin: 0 overrides the global `section` margin, which would add 32px between cards */
+.task-detail-section {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.task-detail-section-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 28px;
 }
 
 .task-detail-page-card-label {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 1px;
-  color: var(--muted);
-  text-transform: uppercase;
+  margin: 0;
+  font: 600 13px var(--font-sans);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text);
 }
 
-.task-detail-assignee {
+.task-detail-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: 500 12px var(--font-sans);
+  cursor: pointer;
+}
+
+.task-detail-edit-btn:hover:not(:disabled) {
+  color: var(--primary);
+  border-color: var(--border);
+  background: var(--surface-hover);
+}
+
+.task-detail-edit-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.task-detail-edit-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.task-detail-page .task-detail-textarea,
+.tasks-wont-do-dialog .task-detail-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--field-border, var(--border));
+  border-radius: 8px;
+  background: var(--field-bg, var(--panel));
+  color: var(--text);
+  font: 14px var(--font-sans);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.task-detail-page .task-detail-textarea[aria-invalid="true"],
+.tasks-wont-do-dialog .task-detail-textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.task-detail-page .task-detail-title-input:focus-visible,
+.task-detail-page .task-detail-textarea:focus-visible,
+.tasks-wont-do-dialog .task-detail-textarea:focus-visible,
+.task-detail-page .task-detail-select:focus-visible,
+.task-detail-page .task-detail-input:focus-visible,
+.task-detail-prop--team .task-modal-select:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent);
+}
+
+.task-detail-draft-actions {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.task-detail-assignee-avatar {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--accent-muted);
-  color: var(--primary);
-  font-size: 11px;
-  font-weight: 600;
+.task-detail-description-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.task-detail-notes-text {
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--border);
+  border-radius: 0 6px 6px 0;
+  background: var(--surface-hover);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-detail-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Checklist steps, in the Description card under the text (the mock-up) */
+.task-checklist {
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-checklist-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.task-checklist-title {
+  margin: 0;
+  font: 600 12px var(--font-sans);
+  color: var(--text-secondary);
+}
+
+.task-checklist-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.task-checklist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-checklist-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 28px;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.task-checklist-item--editing {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.task-checklist-box {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.task-checklist-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+label.task-checklist-text { cursor: pointer; }
+
+.task-checklist-item--done .task-checklist-text {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
+/* A viewer's step: the tick shown, nothing to press */
+.task-checklist-mark {
+  display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border-visible);
+  border-radius: 4px;
+  color: var(--primary-foreground);
 }
 
-.task-detail-assignee-name {
-  font-size: 14px;
-  color: var(--text);
-  font-weight: 500;
+.task-checklist-mark--done {
+  border-color: var(--primary);
+  background: var(--primary);
 }
 
-/* A task with no owning team is a gap somebody has to close, so it reads as a
-   warning rather than as the neutral grey the old per-person "Unassigned" used.
-   Muted was right when the missing thing was optional; it is not. */
-.task-detail-no-team {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--warning);
+.task-checklist-row-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
 }
 
-.task-detail-card-note {
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.45;
-  margin: 0;
-}
-
-.task-detail-card-note-em {
-  color: var(--text);
-}
-
-.task-detail-due-row {
-  display: flex;
+.task-checklist-icon-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.task-detail-due-date {
-  font-size: 14px;
-  color: var(--text);
-  font-weight: 500;
-}
-
-.task-detail-due-badge {
-  border-radius: 4px;
-  padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.task-detail-due-badge--overdue {
-  background: var(--error-bg);
-  color: var(--destructive);
-}
-
-.task-detail-due-badge--warning {
-  background: var(--warning-bg);
-  color: var(--warning);
-}
-
-.task-detail-linked-chips {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.task-detail-linked-chip {
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 3px 9px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.task-detail-view-evidence-btn {
-  background: none;
-  border: none;
-  color: var(--primary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   padding: 0;
-  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
 }
 
-.task-detail-view-evidence-btn:hover {
-  color: var(--primary-hover);
+.task-checklist-icon-btn:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--surface-hover);
+  color: var(--primary);
 }
 
-/* Description block */
-.task-detail-description-block {
-  border-left: 3px solid var(--border);
-  padding: 4px 0 4px 20px;
-  max-width: 880px;
+.task-checklist-icon-btn--remove:hover:not(:disabled) { color: var(--danger); }
+
+.task-checklist-icon-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.task-checklist-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.task-checklist-add,
+.task-checklist-item--editing .task-checklist-input {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.task-checklist-add {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.task-detail-description-text {
-  font-size: 14px;
-  color: var(--muted);
-  line-height: 1.6;
-  margin: 0;
-}
+.task-detail-page .task-checklist-input[aria-invalid="true"] { border-color: var(--danger); }
 
-/* Activity section */
-.task-detail-activity-section {
-  max-width: 880px;
+.task-checklist-edit-actions {
   display: flex;
-  flex-direction: column;
   gap: 8px;
 }
 
-.task-detail-activity-deviation {
+.task-checklist-hint { flex: 1 1 100%; }
+
+.task-checklist-start { align-self: flex-start; }
+
+/* Evidence for this task: the item, how it is collected, and its own upload */
+.task-detail-linked-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-lowest);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.task-detail-view-evidence-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  margin-left: auto;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--primary);
+  font: 600 13px var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.task-detail-view-evidence-btn:hover { background: var(--primary-bg); }
+
+.task-detail-evidence-meta {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.task-detail-upload { min-width: 0; }
+
+.task-detail-card-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.task-detail-card-note-em { color: var(--text); }
+
+/* ── Task properties ─────────────────────────────────────── */
+.task-detail-props {
+  grid-area: aside;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 6px 18px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.task-detail-props-title {
+  margin: 10px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* One row: a 96px label and its value. The head is only a wrapper, so its
+   label and its "Saved" take grid cells of their own. */
+.task-detail-prop {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 52px;
+  box-sizing: border-box;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.task-detail-prop-head { display: contents; }
+
+.task-detail-prop-label {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.task-detail-prop-value {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.task-detail-prop .task-detail-field-state { grid-column: 2; grid-row: 2; }
+.task-detail-prop > .task-detail-field-error { grid-column: 1 / -1; grid-row: 3; }
+
+.task-detail-prop-none { color: var(--muted); }
+
+.task-detail-page .task-detail-select,
+.task-detail-page .task-detail-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--field-border, var(--border));
+  border-radius: 8px;
+  background: var(--field-bg, var(--panel));
+  color: var(--text);
+  font: 14px var(--font-sans);
+}
+
+.task-detail-select:disabled,
+.task-detail-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Status as a pill, in the list's colours: in progress blue, done green, the rest neutral */
+.task-detail-page .task-detail-select--status,
+.task-detail-status-text {
+  width: auto;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font: 600 13px var(--font-sans);
+}
+
+.task-detail-status-text {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+.task-detail-page .task-detail-select--not_started,
+.task-detail-status-text--not_started { background: var(--surface-hover); color: var(--text-secondary); border-color: var(--border); }
+.task-detail-page .task-detail-select--in_progress,
+.task-detail-status-text--in_progress { background: var(--primary-bg); color: var(--primary-ink); }
+.task-detail-page .task-detail-select--completed,
+.task-detail-status-text--completed   { background: var(--success-bg); color: var(--success); }
+.task-detail-page .task-detail-select--wont_do,
+.task-detail-status-text--wont_do     { background: var(--surface-hover); color: var(--muted); border-color: var(--border); }
+
+.task-detail-page .task-detail-select--priority.task-priority-critical { color: var(--priority-critical); font-weight: 600; }
+.task-detail-page .task-detail-select--priority.task-priority-high     { color: var(--priority-high); font-weight: 600; }
+
+.task-detail-page .task-detail-input--overdue {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  color: var(--danger);
+}
+
+.task-detail-page .task-detail-select option {
+  background: var(--card);
+  color: var(--text);
+  font-weight: 400;
+}
+
+.task-detail-due-text--overdue { color: var(--danger); font-weight: 600; }
+
+.task-detail-due-note {
   font-size: 12px;
   color: var(--muted);
-  font-style: italic;
+}
+
+.task-detail-due-note--overdue { color: var(--danger); font-weight: 600; }
+.task-detail-due-note--soon    { color: var(--priority-high); }
+
+/* The team field brings its own label, select and sentences from the task forms;
+   laid out here on the same two columns as the other rows. */
+.task-detail-prop--team .task-owning-team {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.task-detail-prop--team .task-owning-team-header {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.task-detail-prop--team .task-modal-label {
   margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.task-detail-prop--team .task-modal-select {
+  grid-column: 2;
+  grid-row: 1;
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--field-border, var(--border));
+  border-radius: 8px;
+  background: var(--field-bg, var(--panel));
+  color: var(--text);
+  font: 14px var(--font-sans);
+}
+
+.task-detail-prop--team .task-owning-team-resolved,
+.task-detail-prop--team .task-owning-team-hint {
+  grid-column: 2;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.task-detail-prop--team .task-owning-team-badge > strong { display: none; }
+
+/* A team warning ("No owning team", "No primary", "Team archived") sits under the name in the
+   96px name column. The badge is nowrap everywhere else, which here ran it under the field:
+   it wraps inside the column instead. */
+.task-detail-prop--team .team-warning-badges { max-width: 100%; }
+.task-detail-prop--team .team-warning-badge {
+  white-space: normal;
+  align-items: flex-start;
+  line-height: 1.3;
+}
+.task-detail-prop--team .team-warning-badge > svg { flex: none; margin-top: 1px; }
+
+/* The field's advice on when to override is for the moment of choosing in the task
+   forms; here the first option already names the team the task would follow. */
+.task-detail-prop--team .task-owning-team-hint { display: none; }
+
+.task-detail-props-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 12px;
+}
+
+.task-detail-props-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* ── Narrower screens ────────────────────────────────────── */
+@media (max-width: 1100px) {
+  /* One column. The properties come straight after the title: status and due
+     date are what people open a task to see. */
+  .task-detail-page-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "header"
+      "aside"
+      "main";
+    grid-template-rows: none;
+  }
+}
+
+/* Keep the iOS zoom-on-focus guard (max-width: 900px) that the field rules above outrank */
+@media (max-width: 900px) {
+  .task-detail-page .task-detail-select,
+  .task-detail-page .task-detail-input,
+  .task-detail-page .task-detail-title-input,
+  .task-detail-page .task-detail-textarea,
+  .task-detail-prop--team .task-modal-select {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 700px) {
+  .task-detail-breadcrumb-strip { padding: 8px 16px; }
+  /* The title is the page heading a line below; the bar keeps the way back and the pager */
+  .task-detail-breadcrumb-sep,
+  .task-detail-breadcrumb-current,
+  .task-detail-breadcrumb-id { display: none; }
+  .task-detail-header-id { display: inline; }
+  .task-detail-topbar-end { display: contents; }
+  .task-detail-pager { margin-left: auto; }
+  .task-detail-page-ctas { flex: 1 1 100%; }
+  /* More is the first action on a phone, so its menu opens rightwards from it */
+  .task-detail-more-menu { right: auto; left: 0; }
+  .task-detail-page-ctas > .task-detail-wont-do-btn,
+  .task-detail-page-ctas > .task-detail-complete-btn,
+  .task-detail-page-ctas > .task-detail-reopen-btn { flex: 1; }
+
+  /* Touch targets */
+  .task-detail-breadcrumb-back,
+  .task-detail-pager-btn,
+  .task-detail-more-btn,
+  .task-detail-wont-do-btn,
+  .task-detail-reopen-btn,
+  .task-detail-complete-btn,
+  .task-detail-view-evidence-btn,
+  .task-detail-more-item { min-height: 44px; }
+  .task-checklist-item { min-height: 36px; }
+  .task-checklist-icon-btn { width: 36px; height: 36px; }
+  .task-checklist-box { width: 20px; height: 20px; }
+  .task-detail-pager-btn,
+  .task-detail-more-btn { width: 44px; height: 44px; }
+  .task-detail-page .task-detail-select,
+  .task-detail-page .task-detail-input,
+  .task-detail-prop--team .task-modal-select { height: 44px; }
+  .task-detail-page .task-detail-select--status { height: 36px; }
+
+  .task-detail-page-body {
+    gap: 16px;
+    padding: 16px 16px 28px;
+  }
+  .task-detail-section { padding: 14px; }
+  .task-detail-props { padding: 4px 14px 12px; }
+  .task-detail-page-title { font-size: 21px; }
+  .task-detail-page .task-detail-title-input { font-size: 18px; }
 }
 
 /* TasksPage row title button (phase 4 task 6) */
 .tasks-row-title-btn {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
   background: none;
   border: none;
   padding: 0;
   cursor: pointer;
   text-align: left;
-  font-size: inherit;
   font-family: inherit;
   color: inherit;
-  font-weight: inherit;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  min-width: 0;
 }
 
 .tasks-row-title-btn:hover {
@@ -32456,14 +34820,14 @@ button.risk-list-header-cell:hover {
   text-decoration: underline;
 }
 
-/* The title button is display:flex, so text-overflow never applies to its own
-   text. The span is the flex item that shrinks and ellipsizes. */
+/* Two lines of title, then an ellipsis. */
 .tasks-row-title-text {
-  flex: 0 1 auto;
-  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* ── DocumentReader breadcrumb + pager bar (Task 7) ─────────────────────────
@@ -35041,23 +37405,6 @@ button.risk-list-header-cell:hover {
   }
 }
 
-/* ── Tasks table: horizontal scroll below the drawer breakpoint ───────────
-   The fixed columns need ~917px in the all-tasks view (padding 36 + columns
-   773 + nine 12px gaps). Under that the task column collapsed toward zero and
-   the columns painted over each other; scroll the table instead. The min-width
-   sits on the row list rather than the rows so the expanded detail panel keeps
-   the same width as the header. Above 900px nothing here applies. */
-@media (max-width: 900px) {
-  .tasks-explorer-main {
-    overflow-x: auto;
-  }
-
-  .tasks-col-header,
-  .tasks-row-list {
-    min-width: 1120px;
-  }
-}
-
 /* ── Settings → Integrations (issue #947) ────────────────────────────────────
    Tier-3 credential rows on the settings page. Everything here is token-driven
    so the section follows the active theme like its neighbouring cards. */
@@ -37108,39 +39455,9 @@ span.rich-text p { display: inline; margin: 0; }
 .markdown-field-hint code { font-family: 'IBM Plex Mono', monospace; font-size: 11px; }
 
 /* ── Won't-do task status ────────────────────────────────────────────────── */
-.task-row-tick--wont-do { background: var(--muted); }
-.task-status-wont_do { background: var(--surface-hover); color: var(--muted); text-decoration: line-through; }
-.task-detail-status-wont_do { background: var(--surface-hover); color: var(--muted); font-weight: 500; }
-
-.task-detail-wont-do-btn {
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 7px 14px;
-  font-size: 13px;
-  color: var(--muted);
-  font-weight: 500;
-  cursor: pointer;
-}
-.task-detail-wont-do-btn:hover:not(:disabled) { color: var(--text); border-color: var(--text); }
-.task-detail-wont-do-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-/* Delete — danger variant of the complete button; admin only */
-.task-detail-delete-btn {
-  background: transparent;
-  border: 1px solid var(--danger);
-  border-radius: 6px;
-  padding: 7px 14px;
-  font-size: 13px;
-  color: var(--danger);
-  font-weight: 500;
-  cursor: pointer;
-}
-.task-detail-delete-btn:hover:not(:disabled) { background: var(--danger); color: var(--bg); }
-.task-detail-delete-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.task-status-wont_do { background: var(--surface-hover); color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
 
 /* ── Tasks page: created column + sortable headers ───────────────────────── */
-.tasks-col-created { width: 100px; flex-shrink: 0; }
 .tasks-created-date { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .tasks-created-date--missing { color: var(--border); }
 
@@ -38252,6 +40569,46 @@ span.rich-text p { display: inline; margin: 0; }
 .comment-thread-avatar--teal { background: var(--avatar-teal); }
 .comment-thread-avatar--pink { background: var(--avatar-pink); }
 
+/* Events among the comments (a task's history): one quiet line each. The small
+   avatar is inset so it sits on the centre line of the comment avatars. */
+.comment-thread-event {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 6px 0 6px 4px;
+}
+.comment-thread-avatar--system {
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.comment-thread-event-line {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-top: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.comment-thread-event-line .comment-thread-author {
+  font-size: 13px;
+}
+.comment-thread-event-via {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.task-detail-history-note {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .comment-thread-main {
   flex: 1;
   min-width: 0;
@@ -39341,11 +41698,9 @@ input.obj-target-input { width: 58px; }
 /* The title is a link, not the evidence rows' button: same size and weight, no resting underline. */
 .tasks-row--measurement .tasks-row-title { text-decoration: none; }
 .tasks-row--measurement .tasks-row-title:hover { text-decoration: underline; }
-/* "MEASUREMENT" is wider than the 96px type column: tighter side padding keeps it off the status badge. */
-.task-badge.task-type-measurement { padding-inline: 4px; }
-.tasks-measure-sub { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.tasks-measure-sub { font-size: 12px; color: var(--muted); }
 .tasks-measure-first { color: var(--warning-ink); font-weight: 600; }
-.tasks-measure-log { margin-top: 4px; }
+.tasks-measure-log { padding: 2px 10px; font-size: 12px; }
 /* ── end ISMS metrics, phase 3 ── */
 
 /* ==========================================================================

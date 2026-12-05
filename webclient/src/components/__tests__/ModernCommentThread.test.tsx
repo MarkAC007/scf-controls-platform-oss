@@ -141,3 +141,117 @@ describe('ModernCommentThread', () => {
     expect(body.innerHTML).not.toMatch(/#[0-9a-f]{3,6}\b/i)
   })
 })
+
+/**
+ * Events among the comments (a task's history).
+ *
+ * What these tests defend:
+ *   - events and comments are one list in time order, oldest first;
+ *   - an event is a line, not a comment: it is not counted in the heading and
+ *     has no Reply, Edit or Delete;
+ *   - a person's events carry the avatar tone their comments do, and an event
+ *     nobody did carries the neutral one;
+ *   - the empty message shows only when there is nothing at all to show;
+ *   - the members the thread loads are handed to whoever asked for them.
+ */
+describe('ModernCommentThread — events among the comments', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const at = (day: number) => `2026-11-${String(day).padStart(2, '0')}T10:00:00Z`
+  const comment = (id: string, day: number, content: string) => ({
+    id, content, mentions: [], user: ALICE, created_at: at(day), is_edited: false, edited_at: null,
+  })
+  const EVENTS = [
+    { id: 'e-status', at: at(12), who: 'Alice Smith', what: 'changed status from Not started to In progress', actorId: ALICE.id },
+    { id: 'e-created', at: at(1), who: 'Scheduler', what: 'created this task from the collection schedule' },
+    { id: 'e-due', at: at(20), who: 'Alice Smith', what: 'moved the due date from Nov 10, 2026 to Nov 17, 2026', actorId: ALICE.id, via: 'MCP' },
+  ]
+
+  it('shows events and comments as one list in time order', async () => {
+    stubApi([comment('c-early', 5, 'First note'), comment('c-late', 15, 'Second note')])
+    const { container } = renderThread({ events: EVENTS })
+    await screen.findByText('Second note')
+
+    const lines = Array.from(container.querySelectorAll('.comment-thread-list > *')).map(node =>
+      node.classList.contains('comment-thread-event')
+        ? `event: ${node.querySelector('.comment-thread-event-line')!.textContent}`
+        : `comment: ${node.querySelector('.comment-thread-body')!.textContent}`,
+    )
+    expect(lines).toHaveLength(5)
+    expect(lines[0]).toMatch(/^event: Scheduler created this task from the collection schedule/)
+    expect(lines[1]).toBe('comment: First note')
+    expect(lines[2]).toMatch(/^event: Alice Smith changed status from Not started to In progress/)
+    expect(lines[3]).toBe('comment: Second note')
+    expect(lines[4]).toMatch(/^event: Alice Smith moved the due date from Nov 10, 2026 to Nov 17, 2026/)
+  })
+
+  it('an event at the same moment as a comment comes first', async () => {
+    stubApi([comment('c-same', 12, 'About that change')])
+    const { container } = renderThread({ events: [EVENTS[0]] })
+    await screen.findByText('About that change')
+    const first = container.querySelector('.comment-thread-list > *') as HTMLElement
+    expect(first).toHaveClass('comment-thread-event')
+  })
+
+  it('does not count events as comments and gives them no comment actions', async () => {
+    stubApi([comment('c-1', 5, 'Only comment')])
+    const { container } = renderThread({ events: EVENTS })
+    await screen.findByText('Only comment')
+
+    expect(screen.getByRole('heading', { level: 4, name: 'Comments · 1' })).toBeInTheDocument()
+    expect(container.querySelectorAll('.comment-thread-item')).toHaveLength(1)
+    for (const event of Array.from(container.querySelectorAll('.comment-thread-event'))) {
+      expect(event.querySelector('button')).toBeNull()
+    }
+    expect(screen.getAllByRole('button', { name: /Reply$/ })).toHaveLength(1)
+  })
+
+  it('gives a person the avatar tone their comments have, and nobody the neutral one', async () => {
+    stubApi([comment('c-1', 5, 'Tone check')])
+    const { container } = renderThread({ events: [EVENTS[0], { id: 'e-anon', at: at(2), who: '', what: 'Task created' }] })
+    await screen.findByText('Tone check')
+
+    const commentAvatar = container.querySelector('.comment-thread-item .comment-thread-avatar') as HTMLElement
+    const tone = Array.from(commentAvatar.classList).find(name => /^comment-thread-avatar--(?!sm$)/.test(name))
+    expect(tone).toBeTruthy()
+
+    const [anon, byAlice] = Array.from(container.querySelectorAll('.comment-thread-event'))
+    expect(byAlice.querySelector('.comment-thread-avatar')).toHaveClass(tone!)
+    expect(byAlice.querySelector('.comment-thread-avatar')).toHaveTextContent('AS')
+    expect(anon.querySelector('.comment-thread-avatar')).toHaveClass('comment-thread-avatar--system')
+    expect(anon.querySelector('.comment-thread-event-line')!.textContent).toMatch(/^Task created/)
+    expect(anon.querySelector('strong')).toBeNull()
+  })
+
+  it('marks where a change came from when it was not the web app, and dates each event', async () => {
+    stubApi([])
+    const { container } = renderThread({ events: [EVENTS[2]] })
+    await waitFor(() => expect(container.querySelector('.comment-thread-event')).not.toBeNull())
+
+    expect(container.querySelector('.comment-thread-event-via')).toHaveTextContent('via MCP')
+    const time = container.querySelector('.comment-thread-event time') as HTMLElement
+    expect(time).toHaveAttribute('datetime', at(20))
+    expect(time.textContent).not.toBe('')
+  })
+
+  it('shows the empty message only when there are no comments and no events', async () => {
+    stubApi([])
+    const { rerender } = renderThread({ events: [] })
+    expect(await screen.findByText(/No comments yet/)).toBeInTheDocument()
+
+    rerender(
+      <ModernCommentThread commentableType="task" commentableId="t-1" organizationId="org-1" events={[EVENTS[0]]} />,
+    )
+    await waitFor(() => expect(screen.queryByText(/No comments yet/)).toBeNull())
+    expect(screen.getByRole('heading', { level: 4, name: 'Comments · 0' })).toBeInTheDocument()
+  })
+
+  it('hands the members it loaded to whoever asked', async () => {
+    stubApi([])
+    const onPeopleLoaded = vi.fn()
+    renderThread({ onPeopleLoaded })
+    await waitFor(() => expect(onPeopleLoaded).toHaveBeenCalledWith([ALICE]))
+  })
+})

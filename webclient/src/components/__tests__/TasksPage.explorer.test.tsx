@@ -5,8 +5,10 @@
  * Guards:
  *  - Client-side search over title / description / evidence-id
  *  - Stats strip: Total / Not Started / In Progress / Overdue / Completed
- *  - Row expansion (chevron toggles inline edit + comment thread)
- *  - Edit-in-expansion: status select + notes → PATCH /evidence-tasks/{id}
+ *  - A row opens its task from anywhere on it, except from a control of its own
+ *    (the stage 1 expansion panel is gone: notes and comments live on the task's page)
+ *  - Status changed in the row: the select shows the status, a change is one
+ *    PATCH carrying the status alone, so the notes are left as they are
  */
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -27,6 +29,13 @@ vi.mock('../../data/apiClient', () => ({
   listTeams: vi.fn(),
   getTeam: vi.fn(),
   getOrgMemberSummaries: vi.fn(),
+}))
+
+// The list asks the caller's role once, to decide whether write controls are drawn.
+vi.mock('../../hooks/useHasOrgRole', () => ({
+  useOrgRoleState: () => ({ allowed: true, resolved: true }),
+  useIsOrgEditor: () => true,
+  useHasOrgRole: () => true,
 }))
 
 vi.mock('../ModernCommentThread', () => ({
@@ -239,204 +248,101 @@ describe('TasksPage — client-side search', () => {
 })
 
 // ──────────────────────────────────────────────────────────────────────────────
-describe('TasksPage — row expansion', () => {
-  it('starts collapsed: edit form and comment thread are not visible', async () => {
+describe('TasksPage — a row opens its task', () => {
+  function renderWithOpen() {
+    const onOpen = vi.fn()
+    const onEvidence = vi.fn()
+    render(
+      <TasksPage
+        organizationId={ORG}
+        onNavigateToEvidence={onEvidence}
+        taskItem={null}
+        onTaskItemChange={onOpen}
+      />,
+    )
+    return { onOpen, onEvidence }
+  }
+
+  const rowOf = (title: string) => screen.getByText(title).closest('[role="listitem"]') as HTMLElement
+
+  it('has no expansion panel: no comment thread or notes field in the list', async () => {
     renderPage()
-
     await screen.findByText('Collect CloudTrail logs')
-
-    // Edit form elements must not be in the DOM (collapsed by default).
-    // Use role=combobox to target the edit-form status select specifically;
-    // the filter sidebar's STATUS radio group is always present so
-    // queryByLabelText(/status/i) would now match it and give a false negative.
-    expect(screen.queryByRole('combobox', { name: /status/i })).not.toBeInTheDocument()
-    expect(screen.queryByPlaceholderText(/completion notes/i)).not.toBeInTheDocument()
-    expect(screen.queryByTestId('comment-thread-task-col-1')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /expand/i })).toBeNull()
+    expect(screen.queryByPlaceholderText(/completion notes/i)).toBeNull()
+    expect(screen.queryByTestId('comment-thread-task-col-1')).toBeNull()
   })
 
-  it('toggles open the expansion panel on row click or expand button', async () => {
+  it('opens the task from a plain part of the row, such as its priority', async () => {
     const user = userEvent.setup()
-    renderPage()
-
+    const { onOpen } = renderWithOpen()
     await screen.findByText('Collect CloudTrail logs')
-
-    // Find the expand button for the first task
-    const expandBtn = screen.getAllByRole('button', { name: /expand/i })[0]
-    await user.click(expandBtn)
-
-    // Edit form must now appear
-    await waitFor(() => {
-      expect(screen.getByTestId('comment-thread-task-col-1')).toBeInTheDocument()
-    })
+    await user.click(within(rowOf('Collect CloudTrail logs')).getByText('High'))
+    expect(onOpen).toHaveBeenCalledWith('task-col-1')
   })
 
-  it('collapses when expand button is clicked again', async () => {
+  it('opens the task from the keyboard through its title', async () => {
     const user = userEvent.setup()
-    renderPage()
-
+    const { onOpen } = renderWithOpen()
     await screen.findByText('Collect CloudTrail logs')
-
-    const expandBtn = screen.getAllByRole('button', { name: /expand/i })[0]
-    await user.click(expandBtn)
-
-    await waitFor(() =>
-      expect(screen.getByTestId('comment-thread-task-col-1')).toBeInTheDocument()
-    )
-
-    // Click again to collapse
-    await user.click(expandBtn)
-    await waitFor(() =>
-      expect(screen.queryByTestId('comment-thread-task-col-1')).not.toBeInTheDocument()
-    )
+    within(rowOf('Collect CloudTrail logs')).getByRole('button', { name: 'Collect CloudTrail logs' }).focus()
+    await user.keyboard('{Enter}')
+    expect(onOpen).toHaveBeenCalledWith('task-col-1')
   })
 
-  it('only one row is expanded at a time — expanding a second collapses the first', async () => {
+  it("does not open the task when one of the row's own controls is used", async () => {
     const user = userEvent.setup()
-    renderPage()
-
+    mockApi.patch.mockResolvedValue({})
+    const { onOpen, onEvidence } = renderWithOpen()
     await screen.findByText('Collect CloudTrail logs')
+    const row = rowOf('Collect CloudTrail logs')
 
-    const expandBtns = screen.getAllByRole('button', { name: /expand/i })
-    await user.click(expandBtns[0])
+    await user.click(within(row).getByRole('button', { name: 'Open evidence item EV-100' }))
+    expect(onEvidence).toHaveBeenCalledWith('EV-100')
+    await user.click(within(row).getByRole('checkbox', { name: 'Select Collect CloudTrail logs' }))
+    await user.selectOptions(within(row).getByRole('combobox', { name: 'Status of Collect CloudTrail logs' }), 'completed')
 
-    await waitFor(() =>
-      expect(screen.getByTestId('comment-thread-task-col-1')).toBeInTheDocument()
-    )
-
-    // Expand second row
-    await user.click(expandBtns[1])
-    await waitFor(() =>
-      expect(screen.getByTestId('comment-thread-task-rev-2')).toBeInTheDocument()
-    )
-
-    // First row must now be collapsed
-    expect(screen.queryByTestId('comment-thread-task-col-1')).not.toBeInTheDocument()
+    expect(onOpen).not.toHaveBeenCalled()
   })
 })
 
 // ──────────────────────────────────────────────────────────────────────────────
-describe('TasksPage — edit in expansion panel', () => {
-  it('pre-fills status and completion notes from the current task values', async () => {
+describe('TasksPage — status changed in the row', () => {
+  it("shows each task's own status in its row", async () => {
     const user = userEvent.setup()
     renderPage()
-
-    // Completed task has completion_notes = 'All done!'
-    await screen.findByText('Document backup results')
-
-    // Expand the completed task row (index 2)
-    const expandBtns = screen.getAllByRole('button', { name: /expand/i })
-    await user.click(expandBtns[2])
-
-    await waitFor(() => {
-      const statusSelect = screen.getByRole('combobox', { name: /status/i })
-      expect(statusSelect).toBeInTheDocument()
-      expect((statusSelect as HTMLSelectElement).value).toBe('completed')
-    })
-
-    const notesArea = screen.getByPlaceholderText(/completion notes/i)
-    expect((notesArea as HTMLTextAreaElement).value).toBe('All done!')
+    await screen.findByText('Collect CloudTrail logs')
+    expect(screen.getByRole('combobox', { name: 'Status of Collect CloudTrail logs' })).toHaveValue('in_progress')
+    expect(screen.getByRole('combobox', { name: 'Status of Sign off quarterly review' })).toHaveValue('not_started')
+    await user.click(screen.getByRole('button', { name: 'Closed' }))
+    expect(screen.getByRole('combobox', { name: 'Status of Document backup results' })).toHaveValue('completed')
   })
 
-  it('calls PATCH /evidence-tasks/{id} with updated status and notes on Save', async () => {
+  // The notes are the task page's to change now. A status change from the row must not touch
+  // them: the API reads an absent completion_notes as "leave them", and that is what is sent.
+  it('saves a new status with one PATCH carrying the status alone', async () => {
     const user = userEvent.setup()
     mockApi.patch.mockResolvedValue({})
-
     renderPage()
-
     await screen.findByText('Collect CloudTrail logs')
 
-    // Expand first task
-    const expandBtns = screen.getAllByRole('button', { name: /expand/i })
-    await user.click(expandBtns[0])
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Status of Collect CloudTrail logs' }), 'completed')
 
-    await waitFor(() =>
-      expect(screen.getByRole('combobox', { name: /status/i })).toBeInTheDocument()
-    )
-
-    const statusSelect = screen.getByRole('combobox', { name: /status/i })
-    await user.selectOptions(statusSelect, 'completed')
-
-    const notesArea = screen.getByPlaceholderText(/completion notes/i)
-    await user.clear(notesArea)
-    await user.type(notesArea, 'Evidence collected')
-
-    const saveBtn = screen.getByRole('button', { name: /save/i })
-    await user.click(saveBtn)
-
-    expect(mockApi.patch).toHaveBeenCalledWith('/evidence-tasks/task-col-1', {
-      status: 'completed',
-      completion_notes: 'Evidence collected',
-    })
+    expect(mockApi.patch).toHaveBeenCalledTimes(1)
+    expect(mockApi.patch).toHaveBeenCalledWith('/evidence-tasks/task-col-1', { status: 'completed' })
   })
 
-  it('collapses the panel after successful save', async () => {
+  it('moves a completed task out of the open groups and into Closed', async () => {
     const user = userEvent.setup()
     mockApi.patch.mockResolvedValue({})
-
     renderPage()
+    await screen.findByText('Sign off quarterly review')
+    expect(within(screen.getByRole('region', { name: 'Overdue' })).getByText('Sign off quarterly review')).toBeInTheDocument()
 
-    await screen.findByText('Collect CloudTrail logs')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Status of Sign off quarterly review' }), 'completed')
 
-    const expandBtns = screen.getAllByRole('button', { name: /expand/i })
-    await user.click(expandBtns[0])
-
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /save/i })).toBeInTheDocument()
-    )
-
-    await user.click(screen.getByRole('button', { name: /save/i }))
-
-    await waitFor(() =>
-      expect(screen.queryByRole('combobox', { name: /status/i })).not.toBeInTheDocument()
-    )
-  })
-
-  it('collapses the panel when Cancel is clicked without saving', async () => {
-    const user = userEvent.setup()
-    renderPage()
-
-    await screen.findByText('Collect CloudTrail logs')
-
-    const expandBtns = screen.getAllByRole('button', { name: /expand/i })
-    await user.click(expandBtns[0])
-
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /cancel/i })).toBeInTheDocument()
-    )
-
-    await user.click(screen.getByRole('button', { name: /cancel/i }))
-
-    await waitFor(() =>
-      expect(screen.queryByRole('combobox', { name: /status/i })).not.toBeInTheDocument()
-    )
-
-    expect(mockApi.patch).not.toHaveBeenCalled()
-  })
-
-  it('sets completion_notes to null when the field is empty on save', async () => {
-    const user = userEvent.setup()
-    mockApi.patch.mockResolvedValue({})
-
-    renderPage()
-
-    await screen.findByText('Document backup results')
-
-    const expandBtns = screen.getAllByRole('button', { name: /expand/i })
-    await user.click(expandBtns[2])
-
-    await waitFor(() =>
-      expect(screen.getByPlaceholderText(/completion notes/i)).toBeInTheDocument()
-    )
-
-    const notesArea = screen.getByPlaceholderText(/completion notes/i)
-    await user.clear(notesArea)
-
-    await user.click(screen.getByRole('button', { name: /save/i }))
-
-    expect(mockApi.patch).toHaveBeenCalledWith('/evidence-tasks/task-done-3', {
-      status: 'completed',
-      completion_notes: null,
-    })
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Overdue' })).toBeNull())
+    expect(within(screen.getByRole('region', { name: 'Closed' })).getByText('2')).toBeInTheDocument()
   })
 })
 
@@ -452,15 +358,18 @@ describe('TasksPage — row display fields', () => {
     expect(evidenceLink).toBeInTheDocument()
   })
 
-  it('shows status-colored left tick bar for overdue tasks', async () => {
+  it('files an overdue task under Overdue and marks its row', async () => {
     renderPage()
 
     await screen.findByText('Sign off quarterly review')
 
-    // Overdue row: the container should have the overdue class or data attribute
-    // We verify the row is present and the status is rendered
-    // The status badge text for not_started + overdue
-    expect(screen.getByText('Sign off quarterly review')).toBeInTheDocument()
+    const overdue = screen.getByRole('region', { name: 'Overdue' })
+    const row = within(overdue).getByText('Sign off quarterly review').closest('[role="listitem"]')
+    expect(row).toHaveClass('tasks-row--overdue')
+    expect(within(row as HTMLElement).getByText(/overdue/i)).toBeInTheDocument()
+    // The one that is not late is not marked.
+    const later = screen.getByText('Collect CloudTrail logs').closest('[role="listitem"]')
+    expect(later).not.toHaveClass('tasks-row--overdue')
   })
 
   it('renders type badge for each row', async () => {
@@ -474,14 +383,18 @@ describe('TasksPage — row display fields', () => {
     expect(screen.getAllByText('Documentation').length).toBeGreaterThan(0)
   })
 
-  it('renders completion notes indicator when task has notes (row level)', async () => {
+  it('marks a row whose task has completion notes, and no other', async () => {
+    const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('Document backup results')
+    await screen.findByText('Collect CloudTrail logs')
+    // The completed task is under Closed, folded away until asked for.
+    expect(screen.queryByText('Document backup results')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Closed' }))
 
-    // The completed task has completion_notes — an indicator should appear
-    // (exact form depends on implementation, but the task should be visible)
-    expect(screen.getByText('Document backup results')).toBeInTheDocument()
+    const row = screen.getByText('Document backup results').closest('[role="listitem"]') as HTMLElement
+    expect(within(row).getByRole('img', { name: 'Has completion notes' })).toHaveAttribute('title', 'All done!')
+    expect(screen.getAllByRole('img', { name: 'Has completion notes' })).toHaveLength(1)
   })
 
   /**
@@ -545,7 +458,7 @@ describe('TasksPage — row display fields', () => {
     return cell as HTMLElement
   }
 
-  it('names the owning team, not an individual, in all-tasks view', async () => {
+  it('names the person doing the task over the team that owns it, in all-tasks view', async () => {
     const user = userEvent.setup()
     withAccountableTeam()
     renderPage()
@@ -560,12 +473,31 @@ describe('TasksPage — row display fields', () => {
         within(teamCell('Collect CloudTrail logs')).getByText('Security Operations')
       ).toBeInTheDocument()
     )
-    // TASK_COLLECTION still carries Alice from before the rule changed. The row
-    // receives the field and declines to answer with it.
-    expect(screen.queryByText('Alice Smith')).not.toBeInTheDocument()
+    // TASK_COLLECTION names Alice as its assignee: the row says so, with her initials, above the team.
+    const cell = teamCell('Collect CloudTrail logs')
+    expect(within(cell).getByText('Alice Smith')).toBeInTheDocument()
+    expect(cell.querySelector('.task-assignee-mark')).toHaveTextContent('AS')
+    const person = within(cell).getByText('Alice Smith')
+    const team = within(cell).getByText('Security Operations')
+    expect(person.compareDocumentPosition(team) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('still names the owning team in my-tasks view, where the assignee was suppressed', async () => {
+  it('a task with nobody named shows its team alone, and never the word "Unassigned"', async () => {
+    const user = userEvent.setup()
+    withAccountableTeam()
+    renderPage()
+    await screen.findByText('Collect CloudTrail logs')
+    await user.click(screen.getByRole('button', { name: 'All Tasks' }))
+    await waitFor(() =>
+      expect(within(teamCell('Collect CloudTrail logs')).getByText('Security Operations')).toBeInTheDocument()
+    )
+    expect(document.querySelectorAll('.tasks-row-main').length).toBeGreaterThan(1)
+    // One row names a person (the test above); the others are with their team and say only that.
+    expect(document.querySelectorAll('.tasks-row-assignee')).toHaveLength(1)
+    expect(screen.queryByText('Unassigned')).not.toBeInTheDocument()
+  })
+
+  it('names the owning team and the assignee in my-tasks view too', async () => {
     withAccountableTeam()
     renderPage()
 
@@ -579,7 +511,7 @@ describe('TasksPage — row display fields', () => {
         within(teamCell('Collect CloudTrail logs')).getByText('Security Operations')
       ).toBeInTheDocument()
     )
-    expect(screen.queryByText('Alice Smith')).not.toBeInTheDocument()
+    expect(within(teamCell('Collect CloudTrail logs')).getByText('Alice Smith')).toBeInTheDocument()
   })
 
   it('formats due date with year (month, day, year)', async () => {

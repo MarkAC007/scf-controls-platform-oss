@@ -20,6 +20,39 @@ vi.mock('../../hooks/useIsOrgAdmin', () => ({
   useIsOrgAdmin: () => true,
 }))
 
+// The page asks the caller's role and resolves the owning team; neither is what this file tests.
+vi.mock('../../hooks/useHasOrgRole', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../hooks/useHasOrgRole')>()),
+  useOrgRoleState: () => ({ allowed: true, resolved: true }),
+}))
+vi.mock('../../hooks/useTaskTeamOwnership', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../hooks/useTaskTeamOwnership')>()),
+  useTaskTeamOwnership: () => ({
+    ownershipFor: () => ({ team: null, source: 'none' }),
+    resolved: true,
+    teams: [],
+    error: null,
+    loading: false,
+  }),
+}))
+vi.mock('../../hooks/useOrgMemberTypes', () => ({
+  useOrgMemberTypes: () => ({ memberTypeOf: () => undefined, loaded: true }),
+}))
+vi.mock('../../hooks/useAssignableMembers', () => ({
+  useAssignableMembers: () => ({ members: [], loaded: true, failed: false }),
+}))
+vi.mock('../TaskOwningTeamField', () => ({ default: () => null }))
+
+// The evidence item's own upload is tested with the evidence page; here it shows which item it would add to.
+vi.mock('../evidence/EvidenceFileUpload', () => ({
+  EvidenceFileUpload: ({ evidenceId, onUploadComplete }: { evidenceId: string; onUploadComplete?: () => void }) => (
+    <div data-testid="evidence-upload">
+      Upload to {evidenceId}
+      <button type="button" onClick={() => onUploadComplete?.()}>Finish upload</button>
+    </div>
+  ),
+}))
+
 import { apiClient } from '../../data/apiClient'
 const mockApi = vi.mocked(apiClient)
 
@@ -66,7 +99,7 @@ describe('TaskDetailPage — comment thread', () => {
 
     const activity = container.querySelector('.task-detail-activity-section') as HTMLElement
     expect(activity).not.toBeNull()
-    expect(activity).toHaveTextContent('ACTIVITY')
+    expect(activity).toHaveTextContent(/^Activity/)
 
     const thread = activity.querySelector('.comment-thread') as HTMLElement
     expect(thread).not.toBeNull()

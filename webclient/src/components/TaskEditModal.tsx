@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
+import toast from 'react-hot-toast';
 import { apiClient } from '../data/apiClient';
+import { TASK_TITLE_MAX, taskErrorMessage } from '../data/taskModel';
 import TaskOwningTeamField from './TaskOwningTeamField';
 import MarkdownField from './MarkdownField';
 import { useModalDismiss } from '../hooks/useModalDismiss';
@@ -35,6 +37,12 @@ const STATUSES = [
   { value: 'wont_do', label: "Won't Do" }
 ];
 
+/** The title counter appears this close to the limit, not before: most titles never get near it. */
+const TITLE_COUNTER_FROM = 200;
+const TITLE_LIMIT_MESSAGE = `Titles can be up to ${TASK_TITLE_MAX} characters.`;
+
+type FieldErrors = Partial<Record<'title' | 'dueDate', string>>;
+
 export const TaskEditModal: React.FC<TaskEditModalProps> = ({
   task,
   organizationId,
@@ -42,6 +50,9 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
   onTaskUpdated
 }) => {
   useModalDismiss(true, onClose);
+
+  const uid = useId();
+  const id = (name: string) => `edit-task${uid}${name}`;
 
   const [taskType, setTaskType] = useState(task.task_type || 'collection');
   const [title, setTitle] = useState(task.title || '');
@@ -58,17 +69,46 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
     task.owning_team_id ?? null
   );
 
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // State alone cannot stop a second submit that lands before React re-renders: a ref can.
+  const submitting = useRef(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const dueDateRef = useRef<HTMLInputElement>(null);
+
+  const clearError = (field: keyof FieldErrors) =>
+    setErrors(prev => (prev[field] ? { ...prev, [field]: undefined } : prev));
+
+  const validate = (): FieldErrors => {
+    const found: FieldErrors = {};
+    const trimmed = title.trim();
+    // Checked here as well as by `maxLength`, which a scripted value walks straight past.
+    if (!trimmed) found.title = 'Enter a title.';
+    else if (trimmed.length > TASK_TITLE_MAX) found.title = TITLE_LIMIT_MESSAGE;
+    if (!dueDate) found.dueDate = 'Choose a due date.';
+    return found;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting.current) return;
 
-    if (!title.trim() || !dueDate) {
-      alert('Title and due date are required');
+    const found = validate();
+    setErrors(found);
+    if (found.title) {
+      titleRef.current?.focus();
+      return;
+    }
+    if (found.dueDate) {
+      dueDateRef.current?.focus();
       return;
     }
 
+    submitting.current = true;
     setLoading(true);
+    setSubmitError(null);
+    let saved = false;
     try {
       await apiClient.patch(`/evidence-tasks/${task.id}`, {
         task_type: taskType,
@@ -90,27 +130,58 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
         // sends when it is set.
         owning_team_id: owningTeamId
       });
-
-      onTaskUpdated();
-      onClose();
+      saved = true;
     } catch (error) {
-      console.error('Failed to update task:', error);
-      alert('Failed to update task');
+      // Shown in the form, which stays open with the edit intact.
+      setSubmitError(taskErrorMessage(error, 'The task could not be saved.'));
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
+
+    // Outside the try: the edit is stored, so nothing after this point may
+    // report "could not be saved".
+    if (!saved) return;
+    toast.success('Task updated');
+    onTaskUpdated();
+    onClose();
   };
+
+  const headingId = id('heading');
+  const taskTypeId = id('type');
+  const titleId = id('title');
+  const titleMessageId = id('title-message');
+  const titleCounterId = id('title-counter');
+  const statusId = id('status');
+  const priorityId = id('priority');
+  const dueDateId = id('due-date');
+  const dueDateMessageId = id('due-date-message');
+
+  const showTitleCounter = title.length >= TITLE_COUNTER_FROM;
+  const titleAtLimit = title.length >= TASK_TITLE_MAX;
+  const titleDescribedBy = [
+    errors.title || titleAtLimit ? titleMessageId : null,
+    showTitleCounter ? titleCounterId : null
+  ].filter(Boolean).join(' ') || undefined;
 
   return (
     <div className="task-modal-overlay" onClick={onClose}>
-      <div className="task-modal-content" onClick={(e) => e.stopPropagation()}>
-        <h2 className="task-modal-title">Edit Task</h2>
+      <div
+        className="task-modal-content"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={headingId}
+      >
+        <h2 id={headingId} className="task-modal-title">Edit Task</h2>
 
-        <form onSubmit={handleSubmit}>
+        {/* Our own messages, next to each field, rather than the browser's bubbles. */}
+        <form onSubmit={handleSubmit} noValidate>
           {/* Task Type */}
           <div className="task-modal-form-group">
-            <label className="task-modal-label">Task Type</label>
+            <label className="task-modal-label" htmlFor={taskTypeId}>Task Type</label>
             <select
+              id={taskTypeId}
               value={taskType}
               onChange={(e) => setTaskType(e.target.value)}
               className="task-modal-select"
@@ -125,16 +196,45 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
           {/* Title */}
           <div className="task-modal-form-group">
-            <label className="task-modal-label">
+            <label className="task-modal-label" htmlFor={titleId}>
               Title <span className="task-modal-required">*</span>
             </label>
             <input
+              ref={titleRef}
+              id={titleId}
               type="text"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                clearError('title');
+              }}
               required
+              maxLength={TASK_TITLE_MAX}
+              aria-invalid={errors.title ? true : undefined}
+              aria-describedby={titleDescribedBy}
               className="task-modal-input"
             />
+            {(errors.title || titleAtLimit || showTitleCounter) && (
+              <div className="task-modal-field-meta">
+                {errors.title ? (
+                  <p id={titleMessageId} role="alert" className="task-modal-field-error">
+                    {errors.title}
+                  </p>
+                ) : titleAtLimit ? (
+                  <p id={titleMessageId} role="status" className="task-modal-field-hint">
+                    {TITLE_LIMIT_MESSAGE}
+                  </p>
+                ) : null}
+                {showTitleCounter && (
+                  <span
+                    id={titleCounterId}
+                    className={`task-modal-counter${titleAtLimit ? ' is-at-limit' : ''}`}
+                  >
+                    {title.length}/{TASK_TITLE_MAX}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Description */}
@@ -153,9 +253,10 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
           {/* Three Column Row: Status, Priority, Due Date */}
           <div className="task-modal-grid">
             {/* Status */}
-            <div className="task-modal-form-group" style={{ marginBottom: 0 }}>
-              <label className="task-modal-label">Status</label>
+            <div className="task-modal-form-group">
+              <label className="task-modal-label" htmlFor={statusId}>Status</label>
               <select
+                id={statusId}
                 value={status}
                 onChange={(e) => setStatus(e.target.value)}
                 className="task-modal-select"
@@ -169,9 +270,10 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
             </div>
 
             {/* Priority */}
-            <div className="task-modal-form-group" style={{ marginBottom: 0 }}>
-              <label className="task-modal-label">Priority</label>
+            <div className="task-modal-form-group">
+              <label className="task-modal-label" htmlFor={priorityId}>Priority</label>
               <select
+                id={priorityId}
                 value={priority}
                 onChange={(e) => setPriority(e.target.value)}
                 className="task-modal-select"
@@ -185,15 +287,27 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
             </div>
 
             {/* Due Date */}
-            <div className="task-modal-form-group" style={{ marginBottom: 0 }}>
-              <label className="task-modal-label">Due Date</label>
+            <div className="task-modal-form-group">
+              <label className="task-modal-label" htmlFor={dueDateId}>Due Date</label>
               <input
+                ref={dueDateRef}
+                id={dueDateId}
                 type="date"
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={(e) => {
+                  setDueDate(e.target.value);
+                  clearError('dueDate');
+                }}
                 required
+                aria-invalid={errors.dueDate ? true : undefined}
+                aria-describedby={errors.dueDate ? dueDateMessageId : undefined}
                 className="task-modal-input"
               />
+              {errors.dueDate && (
+                <p id={dueDateMessageId} role="alert" className="task-modal-field-error">
+                  {errors.dueDate}
+                </p>
+              )}
             </div>
           </div>
 
@@ -211,6 +325,12 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
             </div>
           )}
 
+          {submitError && (
+            <div className="task-modal-error" role="alert">
+              {submitError}
+            </div>
+          )}
+
           {/* Action Buttons */}
           <div className="task-modal-actions">
             <button
@@ -223,10 +343,10 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={loading || !title.trim()}
+              disabled={loading}
               className="task-modal-btn task-modal-btn-submit"
             >
-              {loading ? 'Saving...' : 'Save Changes'}
+              {loading ? 'Saving…' : 'Save Changes'}
             </button>
           </div>
         </form>

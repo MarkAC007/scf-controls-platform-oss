@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({ listMeasurementTasks: vi.fn(), getIsmsMetrics: v
 vi.mock('../../data/securityObjectivesApi', () => api)
 const role = vi.hoisted(() => ({ editor: true }))
 vi.mock('../../hooks/useHasOrgRole', () => ({
+  useOrgRoleState: () => ({ allowed: role.editor, resolved: true }),
   useIsOrgEditor: () => role.editor,
   useHasOrgRole: () => role.editor,
 }))
@@ -33,6 +34,16 @@ vi.mock('../isms/objectives/LogValueModal', () => ({
     logModal(props)
     return <div data-testid="log-modal" data-objective={props.objective.id} data-period={props.periodStart} />
   },
+}))
+
+// The task page, reduced to what the list hands it: the pager's position and the tasks it steps through.
+vi.mock('../TaskDetailPage', () => ({
+  default: ({ visibleTasks, listPosition }: { visibleTasks: { id: string }[]; listPosition: { index: number; total: number } | null }) => (
+    <div>
+      <p data-testid="pager-position">{listPosition ? `${listPosition.index + 1} of ${listPosition.total}` : 'none'}</p>
+      <p data-testid="pager-order">{visibleTasks.map(t => t.id).join(' ')}</p>
+    </div>
+  ),
 }))
 
 const mockApi = vi.mocked(apiClient)
@@ -67,6 +78,8 @@ function renderPage() {
 const rowTitles = () =>
   screen.getAllByRole('listitem').map((row) => row.querySelector('.tasks-row-title-text')?.textContent)
 const measurementRow = () => screen.getByTestId(/^measurement-row-/)
+const choose = (label: 'Status' | 'Type', value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -83,6 +96,19 @@ beforeEach(() => {
 })
 
 describe('TasksPage measurement rows', () => {
+  it('counts a measurement row in the task page pager but does not step onto it: it has no task page', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+    await act(async () => {
+      render(
+        <QueryClientProvider client={client}>
+          <TasksPage organizationId={ORG} onNavigateToEvidence={vi.fn()} taskItem="b" onTaskItemChange={vi.fn()} />
+        </QueryClientProvider>,
+      )
+    })
+    await waitFor(() => expect(screen.getByTestId('pager-position')).toHaveTextContent('1 of 3'))
+    expect(screen.getByTestId('pager-order').textContent).toBe('b a')
+  })
+
   it('merges the measurement rows with the evidence tasks by due date', async () => {
     renderPage()
     await screen.findByText('Log patching within SLA')
@@ -95,11 +121,11 @@ describe('TasksPage measurement rows', () => {
     expect(api.listMeasurementTasks).toHaveBeenLastCalledWith(ORG, { assignedToMe: true, includeDone: true })
     fireEvent.click(screen.getByRole('button', { name: 'All Tasks' }))
     await waitFor(() => expect(api.listMeasurementTasks).toHaveBeenLastCalledWith(ORG, { assignedToMe: false, includeDone: true }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Not started' }))
+    choose('Status', 'not_started')
     await waitFor(() => expect(api.listMeasurementTasks).toHaveBeenLastCalledWith(ORG, { assignedToMe: false, includeDone: false }))
     // In progress can never hold a measurement task: nothing is asked and no row is shown.
     const calls = api.listMeasurementTasks.mock.calls.length
-    fireEvent.click(screen.getByRole('radio', { name: 'In progress' }))
+    choose('Status', 'in_progress')
     // Wait for the reload to land, not for its loading state.
     await screen.findByText('Bravo task')
     expect(screen.queryByText('Log patching within SLA')).toBeNull()
@@ -111,9 +137,14 @@ describe('TasksPage measurement rows', () => {
       measurement(),
       measurement({ id: 'm-done', title: 'Log access review SLA', status: 'completed', completed_date: '2026-10-01', value_text: '43%' }),
     ])
+    // The server filters the evidence tasks by status: none of these two is completed.
+    mockApi.get.mockImplementation((url: string) =>
+      Promise.resolve(String(url).includes('status_filter=completed')
+        ? []
+        : [evidence('b', '2030-01-01', 'Bravo task'), evidence('a', '2030-06-01', 'Alpha task')]))
     renderPage()
     await screen.findByText('Log patching within SLA')
-    fireEvent.click(screen.getByRole('radio', { name: 'Completed' }))
+    choose('Status', 'completed')
     // Wait for the reload to land, not for its loading state.
     expect(await screen.findByText('Log access review SLA')).toBeInTheDocument()
     expect(screen.queryByText('Log patching within SLA')).toBeNull()
@@ -123,13 +154,13 @@ describe('TasksPage measurement rows', () => {
     renderPage()
     await screen.findByText('Log patching within SLA')
     mockApi.get.mockClear()
-    fireEvent.click(screen.getByRole('radio', { name: 'Measurement' }))
+    choose('Type', 'measurement')
     // Wait for the reload to land, not for its loading state.
     expect(await screen.findByText('Log patching within SLA')).toBeInTheDocument()
     expect(screen.queryByText('Bravo task')).toBeNull()
     for (const [url] of mockApi.get.mock.calls) expect(String(url)).not.toContain('task_type=measurement')
     // Another type shows no measurement row.
-    fireEvent.click(screen.getByRole('radio', { name: 'Collection' }))
+    choose('Type', 'collection')
     await screen.findByText('Bravo task')
     expect(screen.queryByText('Log patching within SLA')).toBeNull()
   })
@@ -164,8 +195,12 @@ describe('TasksPage measurement rows', () => {
       measurement({ status: 'completed', completed_date: '2026-10-01', value_text: '43%' }),
     ])
     renderPage()
-    await screen.findByText('Log patching within SLA')
+    await screen.findByText('Bravo task')
+    // A done row is closed, and Closed is folded away until asked for.
+    expect(screen.queryByText('Log patching within SLA')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Closed' }))
     const row = measurementRow()
+    expect(within(row).getByText('Log patching within SLA')).toBeInTheDocument()
     expect(within(row).getByText('Logged 43% on Oct 1, 2026')).toBeInTheDocument()
     expect(within(row).queryByRole('button', { name: 'Log value' })).toBeNull()
   })
@@ -176,6 +211,8 @@ describe('TasksPage measurement rows', () => {
     const row = measurementRow()
     expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['Log value'])
     expect(within(row).queryByRole('combobox')).toBeNull()
+    // Nothing to select it for: a bulk status change could only be refused for it.
+    expect(within(row).queryByRole('checkbox')).toBeNull()
     expect(within(row).queryByRole('textbox')).toBeNull()
   })
 

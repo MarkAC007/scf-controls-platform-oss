@@ -1,36 +1,41 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Individual assignment is withdrawn; team assignment is the only assignment.
+"""Controls and evidence are assigned to teams only; a task may name its doer.
 
-Three write paths could still name a person as the owner of a control or an
-evidence item. Each is pinned here, and each is pinned at a different strength,
-because they are not the same kind of surface:
+Three write paths could name a person. Each is pinned here:
 
 1. ``POST /api/assignments`` — the polymorphic per-user table. **410 Gone.**
    Not a silent no-op: a caller that posted here and got a 201 would believe it
    had assigned somebody, and nothing downstream would have changed hands.
-2. ``EvidenceCollectionTaskCreate.assigned_user_id`` — **field removed.** A new
-   task has no history to preserve, so there is nothing to be gentle about.
-3. ``EvidenceCollectionTaskUpdate.assigned_user_id`` — **kept, clear-only.**
-   This is the one that looks like a contradiction and is not. A stored assignee
-   is tier 1 of the owner-resolution chain, so a task held by someone who has
-   left would notify that account forever if there were no way to blank it.
-   Removing the field closes the exit; leaving it settable leaves the door the
-   requirement shuts. Clear-only is the single shape that is neither, so both
-   halves are asserted: ``null`` succeeds, a uuid is refused.
+2. ``EvidenceCollectionTaskCreate.assigned_user_id`` — **accepted again**
+   (decided 2026-12-04). A task may name the person doing it. The team stays
+   the owner, and the person must be an editor or an administrator of the
+   task's organisation.
+3. ``EvidenceCollectionTaskUpdate.assigned_user_id`` — **an id assigns, an
+   explicit ``null`` clears, an absent key leaves it alone.** The clear must
+   work whoever is stored: a stored assignee is tier 1 of the owner-resolution
+   chain, so a task held by someone who has left would notify that account for
+   good if there were no way to blank it. Clearing falls back to the team.
+
+Who may be named is one rule with one answer: anyone who is not an editor or an
+administrator of the task's organisation is refused with the same 422 and the
+same words, whether they are a viewer here, a member of another organisation
+or nobody at all.
 
 Mock-based, no database, following tests/test_evidence_assignment.py. Nothing
 here opens a connection, so nothing here can leave a row behind.
 """
 import os
 import sys
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi import HTTPException  # noqa: E402
+from sqlalchemy.dialects import postgresql  # noqa: E402
 
 import catalog_models  # noqa: E402,F401 — registers mappers referenced by models.System
 from schemas import (  # noqa: E402
@@ -154,23 +159,81 @@ class TestAssignmentCreateIsGone:
 
 
 # ---------------------------------------------------------------------------
-# 2. Task create no longer accepts a person
+# 2. A new task may name the person doing it
 # ---------------------------------------------------------------------------
 
-class TestTaskCreateHasNoAssignee:
+class ScriptedSession(FakeSession):
+    """FakeSession that also keeps the statements it was asked to run."""
 
-    def test_create_schema_has_no_assigned_user_id(self):
-        assert "assigned_user_id" not in EvidenceCollectionTaskCreate.model_fields
+    def __init__(self, results=None):
+        super().__init__(results)
+        self.statements = []
 
-    def test_an_assignee_in_the_body_is_dropped_rather_than_stored(self):
-        """An old client keeps working; it just stops having an effect."""
-        payload = EvidenceCollectionTaskCreate(
-            evidence_tracking_id=uuid4(),
-            due_date="2030-01-01",
-            assigned_user_id=str(uuid4()),
+    async def execute(self, statement, params=None):
+        self.statements.append(statement)
+        return await super().execute(statement, params)
+
+    async def refresh(self, obj):
+        if getattr(obj, "created_at", None) is None:
+            obj.created_at = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
+
+
+def _bound(statement):
+    """Every value bound into a statement, as strings."""
+    compiled = statement.compile(dialect=postgresql.dialect())
+    return {str(value) for value in compiled.params.values()}
+
+
+class _Notified:
+    """Stands in for the notification, and records who it was sent to."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, db, user_id, assignable_type, assignable_id, assigned_by_user_id=None):
+        self.calls.append((user_id, assignable_type, assignable_id, assigned_by_user_id))
+
+
+async def _create(caller, db, **fields):
+    from api.evidence_tasks import create_evidence_task
+
+    evidence = MagicMock()
+    evidence.id = uuid4()
+    evidence.organization_id = uuid4()
+    evidence.evidence_id = "E-TEST"
+    evidence.owning_team_id = None
+
+    async def _resolve(evidence_id, current_user, db_, min_role="viewer"):
+        return evidence
+
+    notified = _Notified()
+    payload = EvidenceCollectionTaskCreate(
+        evidence_tracking_id=evidence.id, due_date="2030-01-01",
+        title="Collect something", **fields,
+    )
+    with patch("api.evidence_tasks._resolve_evidence_access", new=_resolve), \
+            patch("api.evidence_tasks.create_assignment_notification", new=notified):
+        await create_evidence_task(task_data=payload, db=db, current_user=caller)
+    return evidence, notified
+
+
+def _stored_task(db):
+    from models import EvidenceCollectionTask
+
+    return next((row for row in db.added if isinstance(row, EvidenceCollectionTask)), None)
+
+
+class TestTaskCreateMayNameAPerson:
+
+    def test_the_create_schema_takes_an_assignee_and_defaults_to_none(self):
+        assert "assigned_user_id" in EvidenceCollectionTaskCreate.model_fields
+        bare = EvidenceCollectionTaskCreate(evidence_tracking_id=uuid4(), due_date="2030-01-01")
+        assert bare.assigned_user_id is None
+        person = uuid4()
+        named = EvidenceCollectionTaskCreate(
+            evidence_tracking_id=uuid4(), due_date="2030-01-01", assigned_user_id=str(person),
         )
-        assert not hasattr(payload, "assigned_user_id")
-        assert "assigned_user_id" not in payload.model_dump()
+        assert named.assigned_user_id == person
 
     def test_the_owning_team_is_still_how_a_new_task_gets_an_owner(self):
         team = uuid4()
@@ -182,60 +245,60 @@ class TestTaskCreateHasNoAssignee:
         assert payload.owning_team_id == team
 
     @pytest.mark.asyncio
-    async def test_the_create_endpoint_writes_no_assignee(self, caller):
-        """The endpoint, not only the schema. A schema field can be removed
-        while the handler still reads it off a dict and writes the column."""
-        from api.evidence_tasks import create_evidence_task
+    @pytest.mark.parametrize("role", ["editor", "admin"])
+    async def test_an_editor_or_administrator_can_be_named(self, caller, role):
+        person = uuid4()
+        db = ScriptedSession([role, 7])  # their role here, then the next task number
+        evidence, notified = await _create(caller, db, assigned_user_id=person)
 
-        org_id = uuid4()
-        evidence = MagicMock()
-        evidence.id = uuid4()
-        evidence.organization_id = org_id
-        evidence.evidence_id = "E-TEST"
-        evidence.owning_team_id = None
+        task = _stored_task(db)
+        assert task is not None and task.assigned_user_id == person
+        assert db.committed is True
+        # The lookup asked about THIS person in THIS task's organisation.
+        assert {str(person), str(evidence.organization_id)} <= _bound(db.statements[0])
+        # And they were told, by the caller's name.
+        assert notified.calls == [(person, "task", task.id, UUID(caller.db_id))]
 
-        db = FakeSession([])
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("role", ["viewer", None, "auditor"])
+    async def test_anyone_else_is_refused_with_one_answer(self, caller, role):
+        """A viewer here, a stranger and an unknown role all read the same."""
+        from api.evidence_tasks import ASSIGNEE_REFUSED
 
-        async def _resolve(evidence_id, current_user, db_, min_role="viewer"):
-            return evidence
+        db = ScriptedSession([role, 7])
+        with pytest.raises(HTTPException) as exc:
+            await _create(caller, db, assigned_user_id=uuid4())
 
-        async def _noop(*args, **kwargs):
-            return None
+        assert exc.value.status_code == 422
+        assert exc.value.detail == ASSIGNEE_REFUSED
+        assert _stored_task(db) is None
+        assert db.committed is False
 
-        payload = EvidenceCollectionTaskCreate(
-            evidence_tracking_id=evidence.id,
-            due_date="2030-01-01",
-            title="Collect something",
-        )
-        # Smuggled past the schema so the HANDLER is what is under test. Without
-        # this the assertion below passes for the wrong reason -- there is no
-        # assignee to write, so a handler that still wrote one would look clean.
-        payload.__dict__["assigned_user_id"] = uuid4()
+    @pytest.mark.asyncio
+    async def test_a_task_with_nobody_named_asks_nothing_and_tells_nobody(self, caller):
+        db = ScriptedSession([7])
+        _, notified = await _create(caller, db)
 
-        with patch("api.evidence_tasks._resolve_evidence_access", new=_resolve), \
-                patch("api.evidence_tasks.log_entity_changes", new=_noop):
-            try:
-                await create_evidence_task(
-                    task_data=payload,
-                    db=db,
-                    current_user=caller,
-                )
-            except Exception:
-                # The handler serialises the row afterwards, which needs more of
-                # the session than is stubbed here. What matters is what it put
-                # on the row before it got there.
-                pass
+        assert _stored_task(db).assigned_user_id is None
+        assert len(db.statements) == 1  # the task number only: no membership lookup
+        assert notified.calls == []
 
-        assert db.added, "no task row was constructed"
-        assert getattr(db.added[0], "assigned_user_id", None) is None
+    @pytest.mark.asyncio
+    async def test_nobody_is_told_they_gave_a_task_to_themselves(self, caller):
+        db = ScriptedSession(["editor", 7])
+        _, notified = await _create(caller, db, assigned_user_id=UUID(caller.db_id))
+
+        assert _stored_task(db).assigned_user_id == UUID(caller.db_id)
+        assert notified.calls == []
 
 
 # ---------------------------------------------------------------------------
-# 3. Task update is clear-only
+# 3. Task update: an id assigns, null clears, an absent key leaves it alone
 # ---------------------------------------------------------------------------
 
 def _task_with_assignee(assignee):
     task = MagicMock()
+    task.task_number = 142
     task.id = uuid4()
     task.evidence_tracking_id = uuid4()
     task.assigned_user_id = assignee
@@ -244,163 +307,142 @@ def _task_with_assignee(assignee):
     return task
 
 
-class TestTaskUpdateIsClearOnly:
+async def _update(task, caller, db, **fields):
+    from api.evidence_tasks import update_evidence_task
+
+    async def _resolve(task_id, current_user, db_, min_role="viewer"):
+        return task
+
+    async def _noop(*args, **kwargs):
+        return None
+
+    notified = _Notified()
+    with patch("api.evidence_tasks._resolve_task_access", new=_resolve), \
+            patch("api.evidence_tasks.log_entity_changes", new=_noop), \
+            patch("api.evidence_tasks.create_assignment_notification", new=notified):
+        await update_evidence_task(
+            task_id=task.id,
+            task_update=EvidenceCollectionTaskUpdate(**fields),
+            db=db,
+            current_user=caller,
+        )
+    return notified
+
+
+class TestTaskUpdateAssignee:
 
     @pytest.mark.asyncio
-    async def test_naming_a_person_is_refused_with_422(self, caller):
-        from api.evidence_tasks import update_evidence_task
+    @pytest.mark.parametrize("role", ["editor", "admin"])
+    async def test_naming_an_editor_or_administrator_assigns_the_task(self, caller, role):
+        person = uuid4()
+        task = _task_with_assignee(None)
+        db = ScriptedSession([role])
+
+        notified = await _update(task, caller, db, assigned_user_id=person)
+
+        assert task.assigned_user_id == person
+        assert db.committed is True
+        assert {str(person), str(task.organization_id)} <= _bound(db.statements[0])
+        assert notified.calls == [(person, "task", task.id, UUID(caller.db_id))]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("role", ["viewer", None, "auditor"])
+    async def test_anyone_else_is_refused_with_one_answer(self, caller, role):
+        """The refusal must not say whether the id is a viewer here or a stranger."""
+        from api.evidence_tasks import ASSIGNEE_REFUSED
 
         task = _task_with_assignee(None)
-        db = FakeSession([])
+        db = ScriptedSession([role])
 
-        async def _resolve(task_id, current_user, db_, min_role="viewer"):
-            return task
-
-        with patch("api.evidence_tasks._resolve_task_access", new=_resolve):
-            with pytest.raises(HTTPException) as exc:
-                await update_evidence_task(
-                    task_id=task.id,
-                    task_update=EvidenceCollectionTaskUpdate(
-                        assigned_user_id=uuid4()
-                    ),
-                    db=db,
-                    current_user=caller,
-                )
+        with pytest.raises(HTTPException) as exc:
+            await _update(task, caller, db, assigned_user_id=uuid4())
 
         assert exc.value.status_code == 422
+        assert exc.value.detail == ASSIGNEE_REFUSED
         assert task.assigned_user_id is None
         assert db.committed is False
 
     @pytest.mark.asyncio
-    async def test_re_sending_the_stored_assignee_is_allowed(self, caller):
-        """Unchanged IS exempt, and it has to be.
+    async def test_a_task_can_be_handed_from_one_person_to_another(self, caller):
+        first, second = uuid4(), uuid4()
+        task = _task_with_assignee(first)
+        db = ScriptedSession(["editor"])
 
-        This case previously asserted the opposite, on the reasoning that a
-        "same value" carve-out would let a client keep an assignee alive by
-        echoing it back on every save. That reasoning was wrong: nothing expires
-        a stored assignee, so an echo keeps nothing alive that was not already
-        there, and it creates no assignment a caller did not already have.
+        notified = await _update(task, caller, db, assigned_user_id=second)
 
-        What refusing it did do was make every task carrying an assignee from
-        before this rule uneditable. A client that PATCHes an object it fetched
-        re-sends the fields it read, so the refusal would land on a value nobody
-        chose, and the only way out would be to clear an assignee the operator
-        may not have known about -- to change the due date. That is a migration
-        trap, not an enforcement.
+        assert task.assigned_user_id == second
+        assert [call[0] for call in notified.calls] == [second]
 
-        The guard belongs on an attempt to SET an individual, which is asserted
-        by its neighbours: a different id is refused whether the field was empty
-        or held somebody else.
+    @pytest.mark.asyncio
+    async def test_a_refused_handover_leaves_the_stored_person_in_place(self, caller):
+        first = uuid4()
+        task = _task_with_assignee(first)
+        db = ScriptedSession(["viewer"])
+
+        with pytest.raises(HTTPException) as exc:
+            await _update(task, caller, db, assigned_user_id=uuid4())
+
+        assert exc.value.status_code == 422
+        assert task.assigned_user_id == first
+        assert db.committed is False
+
+    @pytest.mark.asyncio
+    async def test_re_sending_the_stored_assignee_is_not_an_assignment(self, caller):
+        """An echo is allowed, unchecked and silent.
+
+        A client that PATCHes an object it fetched re-sends the fields it read.
+        The stored person may since have become a viewer or left: checking the
+        echo would make that task uneditable until its assignee was cleared, to
+        change a due date. So an unchanged value asks no membership question
+        (the session below would answer "not a member"), writes nothing to the
+        field and tells nobody.
         """
-        from api.evidence_tasks import update_evidence_task
-
         departed = uuid4()
         task = _task_with_assignee(departed)
-        db = FakeSession([])
+        db = ScriptedSession([])
 
-        async def _resolve(task_id, current_user, db_, min_role="viewer"):
-            return task
-
-        with patch("api.evidence_tasks._resolve_task_access", new=_resolve):
-            await update_evidence_task(
-                task_id=task.id,
-                task_update=EvidenceCollectionTaskUpdate(
-                    title="renamed", assigned_user_id=departed
-                ),
-                db=db,
-                current_user=caller,
-            )
+        notified = await _update(task, caller, db, title="renamed", assigned_user_id=departed)
 
         assert task.title == "renamed"
         assert task.assigned_user_id == departed
         assert db.committed is True
+        assert notified.calls == []
 
     @pytest.mark.asyncio
-    async def test_naming_a_different_person_is_refused_even_when_one_is_stored(
-        self, caller
-    ):
-        """The echo exemption must not widen into "any value once one is set".
-
-        A handler that checked only whether the field was already populated
-        would pass the echo case above and still let a caller hand the task to
-        somebody else -- the exact capability JQA-001 withdrew.
-        """
-        from api.evidence_tasks import update_evidence_task
-
+    async def test_an_explicit_null_clears_the_assignee_whoever_it_was(self, caller):
+        """The clear asks no membership question: it has to work for a leaver."""
         departed = uuid4()
         task = _task_with_assignee(departed)
-        db = FakeSession([])
+        db = ScriptedSession([])
 
-        async def _resolve(task_id, current_user, db_, min_role="viewer"):
-            return task
-
-        with patch("api.evidence_tasks._resolve_task_access", new=_resolve):
-            with pytest.raises(HTTPException) as exc:
-                await update_evidence_task(
-                    task_id=task.id,
-                    task_update=EvidenceCollectionTaskUpdate(
-                        assigned_user_id=uuid4()
-                    ),
-                    db=db,
-                    current_user=caller,
-                )
-
-        assert exc.value.status_code == 422
-        assert task.assigned_user_id == departed
-        assert db.committed is False
-
-    @pytest.mark.asyncio
-    async def test_an_explicit_null_clears_the_assignee(self, caller):
-        from api.evidence_tasks import update_evidence_task
-
-        departed = uuid4()
-        task = _task_with_assignee(departed)
-        db = FakeSession([])
-
-        async def _resolve(task_id, current_user, db_, min_role="viewer"):
-            return task
-
-        async def _noop(*args, **kwargs):
-            return None
-
-        with patch("api.evidence_tasks._resolve_task_access", new=_resolve), \
-                patch("api.evidence_tasks.log_entity_changes", new=_noop):
-            await update_evidence_task(
-                task_id=task.id,
-                task_update=EvidenceCollectionTaskUpdate(assigned_user_id=None),
-                db=db,
-                current_user=caller,
-            )
+        notified = await _update(task, caller, db, assigned_user_id=None)
 
         assert task.assigned_user_id is None
         assert db.committed is True
+        assert notified.calls == []
 
     @pytest.mark.asyncio
     async def test_omitting_the_key_leaves_an_existing_assignee_alone(self, caller):
         """An edit to an unrelated field must not silently un-assign the task."""
-        from api.evidence_tasks import update_evidence_task
-
         departed = uuid4()
         task = _task_with_assignee(departed)
-        db = FakeSession([])
+        db = ScriptedSession([])
 
-        async def _resolve(task_id, current_user, db_, min_role="viewer"):
-            return task
-
-        async def _noop(*args, **kwargs):
-            return None
-
-        with patch("api.evidence_tasks._resolve_task_access", new=_resolve), \
-                patch("api.evidence_tasks.log_entity_changes", new=_noop):
-            await update_evidence_task(
-                task_id=task.id,
-                task_update=EvidenceCollectionTaskUpdate(title="renamed"),
-                db=db,
-                current_user=caller,
-            )
+        notified = await _update(task, caller, db, title="renamed")
 
         assert task.title == "renamed"
         assert task.assigned_user_id == departed
+        assert notified.calls == []
+
+    @pytest.mark.asyncio
+    async def test_nobody_is_told_they_took_a_task_themselves(self, caller):
+        task = _task_with_assignee(None)
+        db = ScriptedSession(["editor"])
+
+        notified = await _update(task, caller, db, assigned_user_id=UUID(caller.db_id))
+
+        assert task.assigned_user_id == UUID(caller.db_id)
+        assert notified.calls == []
 
 
 # ---------------------------------------------------------------------------

@@ -49,6 +49,9 @@ class FakeResult:
     def scalar_one_or_none(self):
         return self._value
 
+    def scalar_one(self):
+        return self._value
+
     def all(self):
         return list(self._value) if self._value else []
 
@@ -104,6 +107,7 @@ def caller():
 @pytest.fixture
 def task(org_a):
     t = MagicMock()
+    t.task_number = 142
     t.id = uuid4()
     t.organization_id = org_a
     t.evidence_tracking_id = uuid4()
@@ -144,7 +148,8 @@ class TestDeleteEvidenceTask:
         # An audit entry was added before the delete.
         assert len(db.added) == 1
         entry = db.added[0]
-        assert entry.entity_type == "evidence_task"
+        # Filed with the rest of the task's history, so one filter finds it all.
+        assert entry.entity_type == "evidence_collection_task"
         assert entry.action == "delete"
         assert entry.entity_id == task.id
         assert entry.organization_id == org_a

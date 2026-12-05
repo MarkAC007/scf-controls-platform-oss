@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Neither task modal offers a person, and neither sends one.
+ * Who the two task forms let a person name.
  *
- * The create and edit forms are separate assertions because they fail
- * differently. Create simply must not offer the field. Edit must additionally
- * not *re-send* what is already stored: it used to echo `assigned_user_id` back
- * on every save, and the API now refuses a non-null assignee -- so a task
- * carrying a person from before the rule would 422 on a title edit, an error
- * about a field the operator never touched.
+ * The create form offers an assignee, optionally: a task may name the person
+ * doing it (decided 2026-12-04) and its team stays the owner. With nobody
+ * named, the request carries no `assigned_user_id` key at all.
+ *
+ * The edit form, opened from an evidence item's panel, offers no person and
+ * must not *re-send* the one already stored: echoing `assigned_user_id` back
+ * on every save would turn a title edit into a change of assignee. The
+ * assignee is changed on the task's own page.
  *
  * The payload assertions are on `Object.keys`, not on the value. A body
  * carrying `assigned_user_id: null` would pass a value check while still being
- * the wrong request: on create the key does not exist at all, and on edit
- * sending it would clear an assignee nobody asked to clear.
+ * the wrong request: on edit, sending it would clear an assignee nobody asked
+ * to clear.
  */
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -24,6 +26,14 @@ import { apiClient } from '../../data/apiClient'
 
 vi.mock('../../data/apiClient', () => ({
   apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+}))
+
+// The people who can be given a task: a fixed answer here; the hook has its own test.
+const assignable = vi.hoisted(() => ({
+  members: [] as { id: string; name: string }[], loaded: true, failed: false,
+}))
+vi.mock('../../hooks/useAssignableMembers', () => ({
+  useAssignableMembers: () => assignable,
 }))
 
 vi.mock('../TaskOwningTeamField', () => ({
@@ -66,34 +76,34 @@ function expectsNoUserPicker() {
 }
 
 describe('TaskCreationModal', () => {
-  it('offers a team and no person', async () => {
-    render(
-      <TaskCreationModal
-        evidenceTrackingId={TRACKING}
-        evidenceId="E-MODAL"
-        organizationId={ORG}
-        onClose={vi.fn()}
-        onTaskCreated={vi.fn()}
-      />
-    )
+  const renderCreate = () => render(
+    <TaskCreationModal
+      evidenceTrackingId={TRACKING}
+      evidenceId="E-MODAL"
+      organizationId={ORG}
+      onClose={vi.fn()}
+      onTaskCreated={vi.fn()}
+    />
+  )
 
-    expect(
-      await screen.findByTestId('owning-team-field-new-task')
-    ).toBeInTheDocument()
-    expectsNoUserPicker()
+  beforeEach(() => {
+    assignable.members = [{ id: 'u-someone', name: 'Someone Assignable' }]
+    assignable.loaded = true
+    assignable.failed = false
   })
 
-  it('posts a body with no assigned_user_id key at all', async () => {
+  it('offers a team, and an assignee that starts at nobody', async () => {
+    renderCreate()
+    expect(await screen.findByTestId('owning-team-field-new-task')).toBeInTheDocument()
+    const field = screen.getByLabelText('Assignee') as HTMLSelectElement
+    expect(field.value).toBe('')
+    expect(Array.from(field.options).map(o => o.textContent)).toEqual(['Unassigned', 'Someone Assignable'])
+    expect(screen.getByText('Optional. Left unassigned, the task is with its owning team.')).toBeInTheDocument()
+  })
+
+  it('posts a body with no assigned_user_id key at all when nobody is named', async () => {
     const user = userEvent.setup()
-    render(
-      <TaskCreationModal
-        evidenceTrackingId={TRACKING}
-        evidenceId="E-MODAL"
-        organizationId={ORG}
-        onClose={vi.fn()}
-        onTaskCreated={vi.fn()}
-      />
-    )
+    renderCreate()
 
     await screen.findByTestId('owning-team-field-new-task')
     await user.click(screen.getByRole('button', { name: /create task/i }))
@@ -103,6 +113,33 @@ describe('TaskCreationModal', () => {
     expect(url).toBe('/evidence-tasks')
     expect(Object.keys(body as object)).not.toContain('assigned_user_id')
     expect(Object.keys(body as object)).toContain('owning_team_id')
+  })
+
+  it('posts the person who was named, and the team beside them', async () => {
+    const user = userEvent.setup()
+    renderCreate()
+
+    await screen.findByTestId('owning-team-field-new-task')
+    await user.selectOptions(screen.getByLabelText('Assignee'), 'u-someone')
+    await user.click(screen.getByRole('button', { name: /create task/i }))
+
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled())
+    const body = mockApi.post.mock.calls[0][1] as Record<string, unknown>
+    expect(body.assigned_user_id).toBe('u-someone')
+    expect(Object.keys(body)).toContain('owning_team_id')
+  })
+
+  it('a person named and then taken back is not sent', async () => {
+    const user = userEvent.setup()
+    renderCreate()
+
+    await screen.findByTestId('owning-team-field-new-task')
+    await user.selectOptions(screen.getByLabelText('Assignee'), 'u-someone')
+    await user.selectOptions(screen.getByLabelText('Assignee'), '')
+    await user.click(screen.getByRole('button', { name: /create task/i }))
+
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled())
+    expect(Object.keys(mockApi.post.mock.calls[0][1] as object)).not.toContain('assigned_user_id')
   })
 })
 

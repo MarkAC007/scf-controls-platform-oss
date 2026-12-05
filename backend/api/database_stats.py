@@ -26,9 +26,10 @@ from models import (
     Base,
     Organization, ScopedControl, EvidenceTracking,
     User as UserModel, OrganizationMember, Assignment, Comment,
-    CommentHistory, EvidenceCollectionTask, Notification,
+    CommentHistory, EvidenceCollectionTask, EvidenceTaskChecklistItem, Notification,
     System, SystemEvidenceCapability
 )
+from services.task_numbers import number_restored_tasks
 from catalog_models import (
     SCFCatalogControl, SCFCatalogDomain,
     SCFCatalogEvidence, SCFCatalogAssessmentObjective
@@ -75,6 +76,7 @@ TENANT_EXPORT_TABLES: Tuple[str, ...] = (
     "comments",
     "comment_history",
     "evidence_collection_tasks",
+    "evidence_task_checklist_items",
     "notifications",
 )
 
@@ -161,6 +163,10 @@ TENANT_SCOPED_EXCLUDED_TABLES: Dict[str, str] = {
     # grants open (audit_engagements) are excluded too. Re-invite instead.
     "organization_auditors": "external auditor list; IdP account ids not portable, captured by scripts/backup.sh",
     "organization_reconciliation_runs": "run history; not required for a move",
+    # The last task number handed out. Derived: the restore raises it to the
+    # highest number the restored tasks carry (services/task_numbers.py), and
+    # carrying the source's value would let a restore turn the counter back.
+    "evidence_task_counters": "derived from the tasks' numbers; rebuilt on restore",
     # Teams & team assignments — collaboration tables not yet in the export set.
     "teams": "not yet represented in the export set",
     "team_members": "not yet represented in the export set",
@@ -238,6 +244,7 @@ DEFERRED_FK_COLUMNS = frozenset({("comments", "parent_comment_id")})
 RESTORE_DELETE_ORDER = (
     "comment_history",
     "notifications",
+    "evidence_task_checklist_items",
     "evidence_collection_tasks",
     "comments",
     "assignments",
@@ -1104,6 +1111,11 @@ async def backup_database(
         )
         task_ids = [row.id for row in task_rows]
 
+        # A task's checklist steps go with it.
+        checklist_rows = await fetch_rows_in(
+            db, EvidenceTaskChecklistItem, EvidenceTaskChecklistItem.task_id, task_ids
+        )
+
         # assignable_type and commentable_type both hold 'control', 'evidence' or
         # 'task'. Omitting the task ids meant task assignments and task comments
         # were never backed up at all, and the restore scope has to agree with
@@ -1149,6 +1161,7 @@ async def backup_database(
             (Comment, comment_rows),
             (CommentHistory, history_rows),
             (EvidenceCollectionTask, task_rows),
+            (EvidenceTaskChecklistItem, checklist_rows),
             (Notification, notification_rows),
         ):
             exported_user_ids |= collect_referenced_user_ids(model, rows)
@@ -1166,6 +1179,7 @@ async def backup_database(
         comments = [serialize_row(row) for row in comment_rows]
         comment_history = [serialize_row(row) for row in history_rows]
         evidence_collection_tasks = [serialize_row(row) for row in task_rows]
+        evidence_task_checklist_items = [serialize_row(row) for row in checklist_rows]
         notifications = [serialize_row(row) for row in notification_rows]
 
         # Build backup structure with tenant scope metadata
@@ -1188,6 +1202,7 @@ async def backup_database(
                     "comments": len(comments),
                     "comment_history": len(comment_history),
                     "evidence_collection_tasks": len(evidence_collection_tasks),
+                    "evidence_task_checklist_items": len(evidence_task_checklist_items),
                     "notifications": len(notifications),
                 },
                 "export_scope": {
@@ -1217,6 +1232,7 @@ async def backup_database(
                 "comments": comments,
                 "comment_history": comment_history,
                 "evidence_collection_tasks": evidence_collection_tasks,
+                "evidence_task_checklist_items": evidence_task_checklist_items,
                 "notifications": notifications,
             }
         }
@@ -1398,6 +1414,9 @@ async def restore_database(
             db, EvidenceCollectionTask.id,
             EvidenceCollectionTask.evidence_tracking_id, db_evidence_ids
         )
+        db_checklist_ids = await fetch_scalars_in(
+            db, EvidenceTaskChecklistItem.id, EvidenceTaskChecklistItem.task_id, db_task_ids
+        )
         # Assignments and comments are polymorphic over controls, evidence and
         # tasks, so the task ids belong in this union on both sides.
         db_assignable_ids = db_control_ids + db_evidence_ids + db_task_ids
@@ -1424,6 +1443,7 @@ async def restore_database(
             "evidence_tracking": db_evidence_ids,
             "system_evidence_capabilities": db_capability_ids,
             "evidence_collection_tasks": db_task_ids,
+            "evidence_task_checklist_items": db_checklist_ids,
             "assignments": db_assignment_ids,
             "comments": db_comment_ids,
             "comment_history": db_comment_history_ids,
@@ -1437,6 +1457,7 @@ async def restore_database(
             "evidence_tracking": EvidenceTracking,
             "system_evidence_capabilities": SystemEvidenceCapability,
             "evidence_collection_tasks": EvidenceCollectionTask,
+            "evidence_task_checklist_items": EvidenceTaskChecklistItem,
             "assignments": Assignment,
             "comments": Comment,
             "comment_history": CommentHistory,
@@ -1450,7 +1471,7 @@ async def restore_database(
                 "organizations", "users", "organization_members", "systems",
                 "scoped_controls", "evidence_tracking", "system_evidence_capabilities",
                 "assignments", "comments", "comment_history",
-                "evidence_collection_tasks", "notifications",
+                "evidence_collection_tasks", "evidence_task_checklist_items", "notifications",
             )
         }
         would_delete_counts = {
@@ -1557,6 +1578,13 @@ async def restore_database(
         )
         allowed_ids["comments"] = _indirect_ids(
             "comments", "commentable_id", assignable_scope
+        )
+        # A checklist step names its organisation and its task, and both have to
+        # be in scope: the organisation directly, the task through the snapshot
+        # or the tasks just accepted.
+        allowed_ids["evidence_task_checklist_items"] = (
+            _direct_ids("evidence_task_checklist_items")
+            & _indirect_ids("evidence_task_checklist_items", "task_id", task_scope)
         )
         comment_scope = set(db_comment_ids) | allowed_ids["comments"]
         allowed_ids["comment_history"] = _indirect_ids(
@@ -1722,9 +1750,33 @@ async def restore_database(
             )
 
         # 10. Evidence collection tasks
+        # A task's number (TSK-0142) is unique in its organisation. A backup
+        # from before numbering has none, and one from another deployment may
+        # carry numbers this one has used, so the rows are numbered first: a
+        # task already here keeps its number, one put back keeps the backup's
+        # when it is free, and the rest take the next ones.
         record("evidence_collection_tasks", await restore_table(
-            db, EvidenceCollectionTask, backup_table_rows(data, "evidence_collection_tasks"),
+            db, EvidenceCollectionTask,
+            await number_restored_tasks(db, backup_table_rows(data, "evidence_collection_tasks")),
             scope_predicate=scope_for("evidence_collection_tasks"),
+        ))
+
+        # 10b. Task checklist steps, after their tasks. A step's place on its
+        # task is unique, and a step added since the backup can hold a place a
+        # backed-up step is about to take back, so the steps the backup does
+        # not contain are removed first rather than in the sweep below (nothing
+        # refers to a step, so it is safe to do early).
+        checklist_absent = (
+            set(in_scope_ids["evidence_task_checklist_items"])
+            - backup_row_ids(data, "evidence_task_checklist_items")
+        )
+        deleted_counts["evidence_task_checklist_items"] = await delete_rows_by_id(
+            db, EvidenceTaskChecklistItem, checklist_absent
+        )
+        record("evidence_task_checklist_items", await restore_table(
+            db, EvidenceTaskChecklistItem,
+            backup_table_rows(data, "evidence_task_checklist_items"),
+            scope_predicate=scope_for("evidence_task_checklist_items"),
         ))
 
         # 11. Notifications. The scope set is built from the backfilled rows, not
@@ -1758,7 +1810,9 @@ async def restore_database(
         # database deletes nothing at all.
         for table in RESTORE_DELETE_ORDER:
             absent_ids = set(in_scope_ids[table]) - backup_row_ids(data, table)
-            deleted_counts[table] = await delete_rows_by_id(
+            # Added to, not replaced: the checklist steps were swept before
+            # their upsert (step 10b), and this pass finds nothing left.
+            deleted_counts[table] = deleted_counts.get(table, 0) + await delete_rows_by_id(
                 db, delete_models[table], absent_ids
             )
 

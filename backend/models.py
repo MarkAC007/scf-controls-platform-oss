@@ -839,6 +839,12 @@ class EvidenceCollectionTask(Base):
             name='fk_evidence_collection_tasks_team_org',
         ),
         Index('ix_evidence_collection_tasks_owning_team_id', 'owning_team_id'),
+        #: The number people quote (TSK-0142) is unique inside an organisation,
+        #: not across the deployment: every organisation counts from 1.
+        UniqueConstraint(
+            'organization_id', 'task_number',
+            name='uq_evidence_collection_tasks_org_number',
+        ),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -846,6 +852,13 @@ class EvidenceCollectionTask(Base):
     #: Denormalised from the parent evidence item — the column the composite
     #: foreign keys above join through. Set it explicitly on every insert.
     organization_id = Column(UUID(as_uuid=True), nullable=False)
+    #: The task's number inside its organisation, shown to people as TSK-0142.
+    #: The UUID stays the key everywhere; this is only for reading aloud and
+    #: writing down. It has no default on purpose: every insert takes the next
+    #: number from ``services.task_numbers.next_task_number``, and an insert
+    #: that forgets is refused by NOT NULL rather than numbered wrongly. A
+    #: number is never changed and never given to another task.
+    task_number = Column(Integer, nullable=False)
 
     # Task classification
     task_type = Column(String(50), default='collection')  # 'feasibility', 'setup', 'collection', 'review', 'documentation', 'issue'
@@ -893,6 +906,81 @@ class EvidenceCollectionTask(Base):
 
     def __repr__(self):
         return f"<EvidenceCollectionTask(type={self.task_type}, title={self.title}, status={self.status})>"
+
+
+class EvidenceTaskCounter(Base):
+    """The last task number handed out in an organisation.
+
+    One row per organisation that has ever had a task. Creating a task
+    increments the row inside the same transaction, so the row lock makes two
+    creates at once take different numbers, and a create that rolls back gives
+    its number back. Deleting a task does not touch it, which is what keeps a
+    number from being given to a second task.
+
+    Derived state: a restore rebuilds it from the numbers the restored tasks
+    carry (``services.task_numbers.number_restored_tasks``), so it is not part
+    of the tenant export.
+    """
+    __tablename__ = "evidence_task_counters"
+
+    organization_id = Column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True,
+    )
+    last_number = Column(Integer, nullable=False)
+
+    def __repr__(self):
+        return f"<EvidenceTaskCounter(org={self.organization_id}, last={self.last_number})>"
+
+
+#: The most steps one task may carry. A checklist is a short list of what has
+#: to be done, not a project plan; the API refuses the 51st with a 422.
+TASK_CHECKLIST_LIMIT = 50
+
+
+class EvidenceTaskChecklistItem(Base):
+    """One step of a task's checklist.
+
+    A task can be completed with steps unticked (decided 2026-12-04): the steps
+    are a guide for the person doing it, not a gate. The screens ask before
+    completing such a task; the API does not refuse.
+
+    ``organization_id`` is denormalised from the task, never taken from the
+    caller, so a restore and an export can scope the rows without a join.
+    Deleting the task (or the organisation) deletes its steps through the
+    foreign keys; nothing in the application has to remember to.
+
+    ``position`` orders the steps. A new step goes after the last one; the
+    unique constraint is what stops two steps added at the same moment from
+    taking the same place (the API also locks the task row while it counts).
+    Positions are not renumbered when a step is removed, so they can have gaps.
+    """
+    __tablename__ = "evidence_task_checklist_items"
+    __table_args__ = (
+        UniqueConstraint('task_id', 'position', name='uq_evidence_task_checklist_items_task_position'),
+        Index('ix_evidence_task_checklist_items_organization_id', 'organization_id'),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id = Column(
+        UUID(as_uuid=True), ForeignKey("evidence_collection_tasks.id", ondelete="CASCADE"), nullable=False,
+    )
+    organization_id = Column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False,
+    )
+    position = Column(Integer, nullable=False)
+    # Named `text` as the column is. Inside this class body the name hides
+    # `sqlalchemy.sql.text`, which is why the default below is a plain string.
+    text = Column(String(255), nullable=False)
+    done = Column(Boolean, nullable=False, default=False, server_default='false')
+    #: Who ticked it and when. Both cleared when it is unticked.
+    done_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    done_at = Column(DateTime(timezone=False), nullable=True)
+    created_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=False), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=False), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    def __repr__(self):
+        return f"<EvidenceTaskChecklistItem(task={self.task_id}, position={self.position}, done={self.done})>"
 
 
 class Notification(Base):

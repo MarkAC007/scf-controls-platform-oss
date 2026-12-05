@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   DEFAULT_EVIDENCE_VIEW,
   DEFAULT_LIBRARY_MODE,
+  DEFAULT_TASK_LIST_STATE,
   DEFAULT_TAB,
   SYNCED_TABS,
   evidenceItemSearch,
@@ -172,6 +173,7 @@ describe('writers', () => {
       vendorItem: null,
       systemItem: null,
       taskItem: null,
+      taskList: DEFAULT_TASK_LIST_STATE,
       capabilityTestItem: null,
       deficiencyView: null,
       analyticsView: 'isms-metrics',

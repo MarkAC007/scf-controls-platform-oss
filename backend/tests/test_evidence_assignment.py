@@ -550,36 +550,36 @@ async def _noop_audit(**kwargs):
 # ---------------------------------------------------------------------------
 
 class TestSiblingWritePaths:
-    """These three write paths used to accept a user id, and the hazard this
-    file was opened for was that they checked only that the id *existed*.
+    """These write paths accept a user id, and the hazard this file was opened
+    for was that they checked only that the id *existed*.
 
-    The hazard is now closed further upstream than a membership check: none of
-    them accepts an individual at all (JQA-001 -- controls and evidence are
-    assignable to TEAMS ONLY; see the assignment commentary in schemas.py). So
-    these no longer assert "a stranger is refused" -- a rule that has become a
-    special case -- but the stronger property that replaced it: **everyone is
-    refused, and refused identically.**
+    Controls and evidence items closed that by accepting no individual at all
+    (JQA-001: they are assignable to TEAMS ONLY; see the assignment commentary
+    in schemas.py). A task is different since 2026-12-04: it may name the
+    person doing it, with the team still its owner. So for a task the hazard
+    is closed by the check itself, and three things about that check are
+    pinned here:
 
-    The identity is the part worth pinning. The old contract answered 404 for an
-    id outside the org and would have answered 2xx for one inside it, which makes
-    the status code an org-membership oracle for any authenticated editor willing
-    to enumerate ids. Refusing before the lookup removes the oracle along with the
-    capability; a test that asserted only the refusal would not notice it coming
-    back.
+    - it asks about the named person **in the task's own organisation**, never
+      whether the id exists at all;
+    - it is one lookup of the membership table, so somebody in another
+      organisation and somebody who exists nowhere are the same answer;
+    - the refusal is one status and one sentence for everybody refused, a
+      viewer of this organisation included.
     """
 
+    @staticmethod
+    def _sql(statement):
+        from sqlalchemy.dialects import postgresql
+
+        compiled = statement.compile(dialect=postgresql.dialect())
+        return str(compiled), {str(value) for value in compiled.params.values()}
+
     @pytest.mark.asyncio
-    async def test_task_create_carries_no_individual_whoever_is_named(
+    async def test_task_create_refuses_a_person_outside_the_organisation(
         self, org_a, caller
     ):
-        """A supplied assignee cannot reach the row -- stranger or not.
-
-        ``EvidenceCollectionTaskCreate`` no longer declares the field, so an old
-        client that still sends it is not broken by a 422; the key is dropped.
-        This drives the HANDLER, by smuggling the attribute past the schema, so
-        that a handler which started reading it again would be caught even though
-        the schema would not carry it in production.
-        """
+        """A stranger cannot reach the row, and the question asked is scoped."""
         from api.evidence_tasks import create_evidence_task
 
         evidence = MagicMock()
@@ -594,39 +594,49 @@ class TestSiblingWritePaths:
             evidence_tracking_id=evidence.id,
             due_date=date(2026, 9, 1),
             title="Collect Evidence: E-HRS-16",
+            assigned_user_id=stranger,
         )
-        payload.__dict__["assigned_user_id"] = stranger
 
+        # Nothing scripted: the membership lookup finds no row for the stranger.
         db = FakeSession([])
         with patch("api.evidence_tasks._resolve_evidence_access", new=_resolve):
-            await create_evidence_task(
-                task_data=payload, db=db, current_user=caller
-            )
+            with pytest.raises(HTTPException) as exc:
+                await create_evidence_task(
+                    task_data=payload, db=db, current_user=caller
+                )
 
-        rows = [r for r in db.added if hasattr(r, "assigned_user_id")]
-        assert rows, "no task row was constructed"
-        assert all(r.assigned_user_id is None for r in rows)
+        assert exc.value.status_code == 422
+        assert db.added == []
+        assert db.committed is False
+        assert len(db.statements) == 1
+        sql, bound = self._sql(db.statements[0])
+        assert "organization_members" in sql
+        assert {str(org_a), str(stranger)} <= bound
 
     @pytest.mark.asyncio
-    async def test_task_update_refuses_every_individual_identically(
+    async def test_task_update_refuses_everyone_who_cannot_take_it_identically(
         self, org_a, caller
     ):
-        """The refusal must not vary with who was named.
+        """The refusal must not vary with why the person was refused.
 
-        Both halves run with an empty script, so any membership lookup the
-        handler performed would return ``None`` and turn into a 404 -- which is
-        exactly the divergence being ruled out.
+        A viewer of this organisation and somebody with no membership here get
+        the same status and the same sentence, from the same single lookup. The
+        users table is never consulted, so an id that exists in another tenant
+        cannot be told from one that exists nowhere.
         """
         from api.evidence_tasks import update_evidence_task
 
-        async def _attempt(named):
+        async def _attempt(role_found):
             task = MagicMock()
+            task.task_number = 142
             task.id = uuid4()
             task.evidence_tracking_id = uuid4()
+            task.organization_id = org_a
             original = uuid4()
             task.assigned_user_id = original
+            named = uuid4()
 
-            db = FakeSession([])
+            db = FakeSession([role_found])
 
             async def _resolve(task_id, current_user, db_, min_role="viewer"):
                 return task
@@ -644,17 +654,21 @@ class TestSiblingWritePaths:
 
             assert task.assigned_user_id == original
             assert db.committed is False
-            # No lookup of the named user was even attempted. This is what makes
-            # the two refusals identical rather than coincidentally equal.
-            assert db.statements == []
+            # One question, about this person in this organisation, of the
+            # membership table alone.
+            assert len(db.statements) == 1
+            sql, bound = self._sql(db.statements[0])
+            assert "organization_members" in sql
+            assert " users" not in sql
+            assert {str(org_a), str(named)} <= bound
             return exc.value
 
-        a_stranger = await _attempt(uuid4())
-        a_colleague = await _attempt(UUID(caller.db_id))
+        not_a_member = await _attempt(None)
+        a_viewer_here = await _attempt("viewer")
 
-        assert a_stranger.status_code == 422
-        assert a_colleague.status_code == a_stranger.status_code
-        assert a_colleague.detail == a_stranger.detail
+        assert not_a_member.status_code == 422
+        assert a_viewer_here.status_code == not_a_member.status_code
+        assert a_viewer_here.detail == not_a_member.detail
 
     @pytest.mark.asyncio
     async def test_task_update_does_not_revalidate_an_unchanged_assignee(
@@ -663,22 +677,23 @@ class TestSiblingWritePaths:
         """Editing a task that carries a legacy assignee must still work.
 
         A client that PATCHes an object it fetched re-sends every field it read,
-        so a task assigned before JQA-001 arrives here with its existing
-        ``assigned_user_id`` echoed back. Refusing that would leave such a task
-        uneditable -- title, status, due date and all -- until somebody cleared
-        an assignee they may not have known was there. The echo is idempotent and
-        creates no assignment that did not already exist, so it is allowed to
-        pass through untouched.
+        so a task arrives here with its existing ``assigned_user_id`` echoed
+        back, and that person may since have left or become a viewer. Refusing
+        the echo would leave such a task uneditable -- title, status, due date
+        and all -- until somebody cleared the assignee. The echo is idempotent
+        and creates no assignment that did not already exist, so it passes
+        through with no membership question asked.
         """
         from api.evidence_tasks import update_evidence_task
 
         departed = uuid4()
         task = MagicMock()
+        task.task_number = 142
         task.id = uuid4()
         task.evidence_tracking_id = uuid4()
         task.assigned_user_id = departed
 
-        # Nothing scripted: any membership lookup would return None -> 404.
+        # Nothing scripted: a membership lookup would find nobody and refuse.
         db = FakeSession([])
 
         async def _resolve(task_id, current_user, db_, min_role="viewer"):
@@ -709,6 +724,7 @@ class TestSiblingWritePaths:
         from api.evidence_tasks import update_evidence_task
 
         task = MagicMock()
+        task.task_number = 142
         task.id = uuid4()
         task.evidence_tracking_id = uuid4()
         task.assigned_user_id = uuid4()

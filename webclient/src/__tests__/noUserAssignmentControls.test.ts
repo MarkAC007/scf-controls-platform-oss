@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Class-level guard: no screen offers a person as the unit of assignment for a
- * control or an evidence task.
+ * control or an evidence item.
+ *
+ * A task is the one place a person may be named (decided 2026-12-04): its
+ * owning team stays the owner, and the assignee is the person doing it. That
+ * is two named files below, not a relaxation of the rule: a control or an
+ * evidence item is still assigned to a team and to nobody else, and a third
+ * screen that grows a person picker still fails here.
  *
  * Per-component tests pin the screens that exist today. They cannot fail when a
  * NEW screen reintroduces the pattern, and that is how this requirement was
@@ -46,6 +52,10 @@ const EXEMPT: Record<string, string> = {
     'Reads the same risk owner the picker above writes.',
   'components/evidence/EvidenceAssigneeSelect.tsx':
     'Read-and-clear only, so a row stamped before the rule can be handed back.',
+  'components/TaskDetailPage.tsx':
+    'A task may name the person doing it (decided 2026-12-04); the owning team stays the owner.',
+  'components/TaskCreationModal.tsx':
+    'The same assignee, named as the task is made; optional, and left out of the request when nobody is named.',
 }
 
 const FILES = Object.entries(RAW)
@@ -102,6 +112,17 @@ describe('no surface offers a user picker for control or evidence assignment', (
     for (const rel of Object.keys(EXEMPT)) {
       expect(present.has(rel), `exempt file no longer exists: ${rel}`).toBe(true)
     }
+  })
+
+  it('the task assignee is the only person picker the task screens have, and it is one component', () => {
+    // The exemptions above let two task files send a person. This pins what they
+    // send it from: the one assignee field, which offers only people the API accepts.
+    const users = FILES.filter((f) => /<TaskAssigneeField\b/.test(f.text)).map((f) => f.rel).sort()
+    expect(users).toEqual(['components/TaskCreationModal.tsx', 'components/TaskDetailPage.tsx'])
+    // The form opened from an evidence item's panel still neither offers nor sends one.
+    const edit = FILES.find((f) => f.rel === 'components/TaskEditModal.tsx')
+    expect(edit).toBeDefined()
+    expect(edit?.text).not.toMatch(/TaskAssigneeField/)
   })
 
   it('the polymorphic per-user picker is gone from the tree', () => {

@@ -996,17 +996,13 @@ class EvidenceCollectionTaskBase(BaseModel):
 
 class EvidenceCollectionTaskCreate(EvidenceCollectionTaskBase):
     evidence_tracking_id: UUID
-    #: ``assigned_user_id`` is deliberately ABSENT here. A task is work on an
-    #: evidence item, and evidence is assigned to teams only -- the same rule
-    #: that emptied the control and evidence write schemas. A brand new task has
-    #: no history to preserve, so there is nothing to be gentle about: the field
-    #: is gone rather than accepted-and-ignored. Pydantic drops an extra key in
-    #: the request body, so a client still sending one is not broken by this; it
-    #: simply stops having an effect, which is the whole intent.
-    #:
-    #: The COLUMN survives (models.py) and so does the field on the Update and
-    #: Response schemas -- see ``EvidenceCollectionTaskUpdate`` below for why the
-    #: one remaining write must stay.
+    #: The person doing the task, or ``None`` to leave it to the team. The
+    #: team is still the owner (``owning_team_id`` below, or inherited), and
+    #: it is who the task falls back to when the person is cleared. The person
+    #: must be an editor or an administrator of the task's organisation; the
+    #: endpoint checks. Controls and evidence items are still assigned to
+    #: teams only (#822): this is the one place a person is named.
+    assigned_user_id: Optional[UUID] = None
     #: The team that owns the task, or ``None`` to inherit the accountable team
     #: from the parent evidence item (#822 §6). ``None`` is the right default
     #: and the common case: a task created without a team is not unowned, it is
@@ -1025,18 +1021,10 @@ class EvidenceCollectionTaskUpdate(BaseModel):
     description: Optional[str] = None
     completion_notes: Optional[str] = None
     completed_date: Optional[date] = None
-    #: CLEAR-ONLY. The endpoint accepts an explicit ``null`` and rejects any
-    #: non-null value with a 422; omitting the key leaves an existing assignee
-    #: exactly as it was.
-    #:
-    #: This is the most load-bearing line in the team-only cutover, and it reads
-    #: like a contradiction of it, so: keeping the field is what makes the rule
-    #: survivable. ``assigned_user_id`` is tier 1 of the owner-resolution chain,
-    #: so a task stamped with someone who has since left would route its
-    #: notifications to a dead account forever if there were no way to blank it.
-    #: Removing the field outright takes away the only exit; keeping it settable
-    #: keeps the door the requirement closes. Clear-only is the one shape that is
-    #: neither.
+    #: The person doing the task. An id gives the task to that person, who
+    #: must be an editor or an administrator of the task's organisation; an
+    #: explicit ``null`` clears the person and the task falls back to its team;
+    #: omitting the key leaves the assignee exactly as it was.
     #:
     #: Like ``owning_team_id`` below, this consults ``model_fields_set`` rather
     #: than the ``if x is not None`` house style, because that idiom cannot tell
@@ -1060,6 +1048,11 @@ class EvidenceCollectionTaskUpdate(BaseModel):
 
 class EvidenceCollectionTaskResponse(EvidenceCollectionTaskBase):
     id: UUID
+    #: The task's number inside its organisation, and the same number as people
+    #: read it (``TSK-0142``). ``id`` stays the key for every call; these two
+    #: are for showing and quoting.
+    task_number: int
+    display_id: str
     evidence_tracking_id: UUID
     assigned_user_id: Optional[UUID] = None
     #: ``None`` means the task inherits its evidence item's accountable team,
@@ -1074,6 +1067,53 @@ class EvidenceCollectionTaskResponse(EvidenceCollectionTaskBase):
     assigned_user: Optional[UserSimple] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# Task checklist steps
+class EvidenceTaskChecklistItemCreate(BaseModel):
+    #: The step as people read it. Up to 255 characters; a longer one is
+    #: refused, never cut, so nobody loses the end of what they typed.
+    text: str = Field(..., min_length=1, max_length=255)
+
+    @field_validator('text')
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A step needs some text.")
+        return value
+
+
+class EvidenceTaskChecklistItemUpdate(BaseModel):
+    #: New wording, or omitted to leave it. ``null`` is not a value here.
+    text: Optional[str] = Field(None, min_length=1, max_length=255)
+    #: Tick (``true``) or untick (``false``), or omitted to leave it.
+    done: Optional[bool] = None
+
+    @field_validator('text')
+    @classmethod
+    def _not_blank(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return value
+        value = value.strip()
+        if not value:
+            raise ValueError("A step needs some text.")
+        return value
+
+
+class EvidenceTaskChecklistItemResponse(BaseModel):
+    id: UUID
+    task_id: UUID
+    position: int
+    text: str
+    done: bool
+    #: Who ticked it and when; both ``None`` while it is unticked. The name is
+    #: the display name, else the email, as everywhere else a person is named.
+    done_by_user_id: Optional[UUID] = None
+    done_by_name: Optional[str] = None
+    done_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
 
 # Notification Schemas

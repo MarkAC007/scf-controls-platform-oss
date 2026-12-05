@@ -150,6 +150,79 @@ export const PARAM_RISK_ITEM = 'risk'
 export const PARAM_VENDOR_ITEM = 'vendor'
 export const PARAM_SYSTEM_ITEM = 'system'
 export const PARAM_TASK_ITEM = 'task'
+/**
+ * The Task Management list's own state: board or list, whose tasks, the filters, the sort and the search.
+ * `status`, `team` and `view`-style literals are shared with other tabs on the usual terms:
+ * each is read only on its own tab and leaves with it (`TAB_OWNED_PARAMS`).
+ */
+export const PARAM_TASK_SCOPE = 'scope'
+export const PARAM_TASK_STATUS = 'status'
+export const PARAM_TASK_TYPE = 'type'
+export const PARAM_TASK_TEAM = 'team'
+export const PARAM_TASK_SORT = 'sort'
+export const PARAM_TASK_SORT_DIR = 'dir'
+export const PARAM_TASK_SEARCH = 'q'
+/** Board or list. The evidence, deficiencies and analytics tabs read the same literal for their own views. */
+export const PARAM_TASK_VIEW = 'view'
+const TASK_LIST_PARAMS = [
+  PARAM_TASK_VIEW, PARAM_TASK_SCOPE, PARAM_TASK_STATUS, PARAM_TASK_TYPE, PARAM_TASK_TEAM,
+  PARAM_TASK_SORT, PARAM_TASK_SORT_DIR, PARAM_TASK_SEARCH,
+] as const
+
+export const TASK_VIEWS = ['list', 'board'] as const
+export type TaskView = (typeof TASK_VIEWS)[number]
+
+export const TASK_SCOPES = ['mine', 'all'] as const
+export type TaskScope = (typeof TASK_SCOPES)[number]
+export const TASK_STATUS_FILTERS = ['all', 'not_started', 'in_progress', 'completed', 'wont_do'] as const
+export type TaskStatusFilter = (typeof TASK_STATUS_FILTERS)[number]
+export const TASK_TYPE_FILTERS = [
+  'all', 'feasibility', 'setup', 'collection', 'review', 'documentation', 'issue', 'measurement',
+] as const
+export type TaskTypeFilter = (typeof TASK_TYPE_FILTERS)[number]
+export const TASK_SORT_KEYS = ['evidence', 'title', 'type', 'status', 'priority', 'due', 'created', 'team'] as const
+export type TaskSortKey = (typeof TASK_SORT_KEYS)[number]
+export type TaskSortDir = 'asc' | 'desc'
+
+/** What the Task Management list is showing. The defaults are what a bare `?tab=tasks` means. */
+export interface TaskListState {
+  /** The grouped list, or the board with a column per status. */
+  view: TaskView
+  scope: TaskScope
+  status: TaskStatusFilter
+  type: TaskTypeFilter
+  /** A team id, or 'all'. */
+  team: string
+  /** null keeps the server's order (due date, soonest first). */
+  sort: TaskSortKey | null
+  dir: TaskSortDir
+  search: string
+}
+
+export const DEFAULT_TASK_LIST_STATE: TaskListState = {
+  view: 'list', scope: 'mine', status: 'all', type: 'all', team: 'all', sort: null, dir: 'asc', search: '',
+}
+
+/** A team id is a UUID. Anything else in `team` reads as every team, so it never reaches a filter. */
+const TEAM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function readTaskListState(p: URLSearchParams): TaskListState {
+  const pick = <T extends string>(allowed: readonly T[], key: string, fallback: T): T =>
+    allowed.find(v => v === p.get(key)) ?? fallback
+  const team = p.get(PARAM_TASK_TEAM)?.trim() ?? ''
+  const sort = TASK_SORT_KEYS.find(k => k === p.get(PARAM_TASK_SORT)) ?? null
+  return {
+    view: pick(TASK_VIEWS, PARAM_TASK_VIEW, DEFAULT_TASK_LIST_STATE.view),
+    scope: pick(TASK_SCOPES, PARAM_TASK_SCOPE, DEFAULT_TASK_LIST_STATE.scope),
+    status: pick(TASK_STATUS_FILTERS, PARAM_TASK_STATUS, 'all'),
+    type: pick(TASK_TYPE_FILTERS, PARAM_TASK_TYPE, 'all'),
+    team: TEAM_ID.test(team) ? team : 'all',
+    sort,
+    // A direction with no sort key means nothing, so it is not read.
+    dir: sort && p.get(PARAM_TASK_SORT_DIR) === 'desc' ? 'desc' : 'asc',
+    search: p.get(PARAM_TASK_SEARCH) ?? '',
+  }
+}
 export const PARAM_CAPABILITY_TEST_ITEM = 'test'
 /**
  * The same literal as `PARAM_EVIDENCE_VIEW`, on purpose: each is read only on
@@ -195,7 +268,7 @@ export const TAB_OWNED_PARAMS: Partial<Record<SyncedTab, readonly string[]>> = {
   'risk-register': [PARAM_RISK_ITEM],
   vendors: [PARAM_VENDOR_ITEM],
   systems: [PARAM_SYSTEM_ITEM],
-  tasks: [PARAM_TASK_ITEM],
+  tasks: [PARAM_TASK_ITEM, ...TASK_LIST_PARAMS],
   'capability-tests': [PARAM_CAPABILITY_TEST_ITEM],
   deficiencies: [PARAM_DEFICIENCY_VIEW],
   'capability-posture': [PARAM_ANALYTICS_VIEW, PARAM_ISMS_METRIC, ...ISMS_FILTER_PARAMS],
@@ -221,6 +294,8 @@ export interface AppLocation {
   systemItem: string | null
   /** The task to deep-link, or null. Only meaningful when tab is tasks. */
   taskItem: string | null
+  /** The Task Management list's scope, filters, sort and search. The defaults off the tasks tab. */
+  taskList: TaskListState
   /** The capability test to open, or null. Only meaningful when tab is capability-tests. */
   capabilityTestItem: string | null
   /**
@@ -280,6 +355,7 @@ export function readAppLocation(search: string): AppLocation {
   const vendorItem = tab === 'vendors' ? (p.get(PARAM_VENDOR_ITEM)?.trim() || null) : null
   const systemItem = tab === 'systems' ? (p.get(PARAM_SYSTEM_ITEM)?.trim() || null) : null
   const taskItem = tab === 'tasks' ? (p.get(PARAM_TASK_ITEM)?.trim() || null) : null
+  const taskList = tab === 'tasks' ? readTaskListState(p) : DEFAULT_TASK_LIST_STATE
   const capabilityTestItem =
     tab === 'capability-tests' ? (p.get(PARAM_CAPABILITY_TEST_ITEM)?.trim() || null) : null
   const requestedDeficiencyView = tab === 'deficiencies' ? p.get(PARAM_DEFICIENCY_VIEW) : null
@@ -312,6 +388,7 @@ export function readAppLocation(search: string): AppLocation {
     vendorItem,
     systemItem,
     taskItem,
+    taskList,
     capabilityTestItem,
     deficiencyView,
     analyticsView,
@@ -489,9 +566,37 @@ export function withSystemItem(search: string, itemId: string | null): string {
  * param is removed, leaving the task list view.
  */
 export function withTaskItem(search: string, itemId: string | null): string {
-  const p = params(withTab(search, 'tasks'))
+  // Already on the tasks tab: the list's scope, filters, sort and search stay in the URL while a
+  // task is open, so closing it (or reloading on it and going back) returns to the same list.
+  // `withTab` is for arriving from another tab, and it drops what that tab owned.
+  const onTasks = readAppLocation(search).tab === 'tasks'
+  const p = params(onTasks ? search : withTab(search, 'tasks'))
   if (itemId) p.set(PARAM_TASK_ITEM, itemId)
   else p.delete(PARAM_TASK_ITEM)
+  return p.toString()
+}
+
+/**
+ * The search string with the Task Management list state written. A value at its default leaves
+ * the URL, so a bare `?tab=tasks` stays the address of the default list.
+ */
+export function withTaskList(search: string, state: TaskListState): string {
+  const onTasks = readAppLocation(search).tab === 'tasks'
+  const p = params(onTasks ? search : withTab(search, 'tasks'))
+  const values: Record<string, string> = {
+    [PARAM_TASK_VIEW]: state.view === DEFAULT_TASK_LIST_STATE.view ? '' : state.view,
+    [PARAM_TASK_SCOPE]: state.scope === DEFAULT_TASK_LIST_STATE.scope ? '' : state.scope,
+    [PARAM_TASK_STATUS]: state.status === 'all' ? '' : state.status,
+    [PARAM_TASK_TYPE]: state.type === 'all' ? '' : state.type,
+    [PARAM_TASK_TEAM]: state.team === 'all' ? '' : state.team,
+    [PARAM_TASK_SORT]: state.sort ?? '',
+    [PARAM_TASK_SORT_DIR]: state.sort && state.dir === 'desc' ? 'desc' : '',
+    [PARAM_TASK_SEARCH]: state.search.trim() ? state.search : '',
+  }
+  for (const key of TASK_LIST_PARAMS) {
+    if (values[key]) p.set(key, values[key])
+    else p.delete(key)
+  }
   return p.toString()
 }
 
