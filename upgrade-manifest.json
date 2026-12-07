@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": "1.12.0",
-  "released": "2026-12-07T16:24:30Z",
+  "version": "1.12.1",
+  "released": "2026-12-07T22:39:14Z",
   "min_upgradable_version": "0.0.0",
   "breaking": false,
   "required_stops": [],
-  "release_url": "https://github.com/MarkAC007/scf-controls-platform-oss/releases/tag/v1.12.0",
+  "release_url": "https://github.com/MarkAC007/scf-controls-platform-oss/releases/tag/v1.12.1",
   "summary": ".",
   "migration_range": [
     "20260119_000000_62bdef86f249_initial_schema",
@@ -121,8 +121,6 @@
     "20261204_190000_evidence_task_numbers",
     "20261205_090000_evidence_task_checklist"
   ],
-  "env_added": [
-    "EVIDENCE_ASSESSMENT_TEXT_BUDGET"
-  ],
+  "env_added": [],
   "min_compose_action": "rebuild"
 }
