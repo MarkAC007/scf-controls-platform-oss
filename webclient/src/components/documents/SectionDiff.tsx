@@ -25,6 +25,7 @@ import {
 } from '../../data/documentsApi'
 import { lineDiff } from './lineDiff'
 import SectionDecision from './SectionDecision'
+import { docVersionLabel } from './docVersion'
 
 interface Props {
   organizationId: string
@@ -98,7 +99,7 @@ export default function SectionDiff({
                 <option value="">Latest generation</option>
                 {versions.map((v) => (
                   <option key={v.version} value={v.version}>
-                    v{v.version}
+                    v{docVersionLabel(v.version)}
                     {v.is_current ? ' (current)' : ''}
                     {v.created_at
                       ? ` · ${new Date(v.created_at).toLocaleDateString('en-GB')}`
@@ -143,7 +144,7 @@ export default function SectionDiff({
           </div>
           <div className="doc-diff-pane">
             <h4 className="doc-diff-pane-head">
-              Generated{version === undefined ? '' : ` — v${version}`}
+              Generated{version === undefined ? '' : ` — v${docVersionLabel(version)}`}
             </h4>
             <ol className="doc-diff-lines">
               {diff.rows.map((row, i) => (
@@ -178,7 +179,7 @@ export default function SectionDiff({
         />
       ) : (
         <p className="doc-diff-note">
-          You are comparing against v{version}. Decisions apply to the latest
+          You are comparing against v{docVersionLabel(version)}. Decisions apply to the latest
           generation, so switch back to <strong>Latest generation</strong> to
           settle this section.
         </p>

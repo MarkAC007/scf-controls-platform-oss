@@ -19,7 +19,8 @@ CONFIG_DOC = REPO_ROOT / "docs-site" / "src" / "content" / "docs" / "admin-guide
 
 KNOBS = {
     "ARTIFACT_TYPE_LAZY_EXTRACTION": "true",
-    "WINDOW_ASSESSMENT_TEXT_BUDGET": "150000",
+    "EVIDENCE_ASSESSMENT_TEXT_BUDGET": "400000",
+    "WINDOW_ASSESSMENT_TEXT_BUDGET": "400000",
     "WINDOW_ASSESSMENT_ON_INGEST": "true",
     "WINDOW_ASSESSMENT_INGEST_DEBOUNCE_SECONDS": "120",
 }
@@ -65,8 +66,14 @@ def test_knob_is_in_the_configuration_table_with_its_default(knob, default):
 
 def test_code_defaults_match_the_documented_defaults(monkeypatch):
     src = (REPO_ROOT / "backend" / "services" / "window_assessment_service.py").read_text()
-    assert 'os.getenv("WINDOW_ASSESSMENT_TEXT_BUDGET") or "150000"' in src
     assert 'os.getenv("ARTIFACT_TYPE_LAZY_EXTRACTION") or "true"' in src
+
+    from services import assessment_budget, window_assessment_service as wsvc
+
+    for knob in ("EVIDENCE_ASSESSMENT_TEXT_BUDGET", "WINDOW_ASSESSMENT_TEXT_BUDGET"):
+        monkeypatch.delenv(knob, raising=False)
+    assert assessment_budget.text_budget() == int(KNOBS["EVIDENCE_ASSESSMENT_TEXT_BUDGET"])
+    assert wsvc.window_text_budget() == int(KNOBS["WINDOW_ASSESSMENT_TEXT_BUDGET"])
 
     from services import window_assessment_trigger as trig
 

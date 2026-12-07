@@ -219,10 +219,13 @@ async def get_evidence_health(
                 order_by=EvidenceAssessment.assessed_at.desc().nullslast(),
             ).label("rn"),
         )
+        .join(EvidenceFile, EvidenceFile.id == EvidenceAssessment.evidence_file_id)
         .where(
             and_(
                 EvidenceAssessment.organization_id == org_id,
                 EvidenceAssessment.status.notin_(["pending", "processing", "error"]),
+                # A deleted file's verdict must not stand in for the evidence.
+                EvidenceFile.is_deleted == False,  # noqa: E712
             )
         )
         .subquery()

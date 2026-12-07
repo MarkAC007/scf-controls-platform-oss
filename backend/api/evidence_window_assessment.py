@@ -393,10 +393,9 @@ async def refresh_stale_window_assessments(
                 """
                 WITH per_evidence_latest AS (
                     SELECT ef.evidence_id,
-                           MAX(ef.uploaded_at) AS latest_file_at
+                           MAX(ef.uploaded_at) FILTER (WHERE ef.is_deleted = false) AS latest_file_at
                       FROM evidence_files ef
-                     WHERE ef.is_deleted = false
-                       AND ef.organization_id = :org_id
+                     WHERE ef.organization_id = :org_id
                      GROUP BY ef.evidence_id
                 ),
                 per_window_latest AS (
@@ -405,13 +404,31 @@ async def refresh_stale_window_assessments(
                       FROM evidence_window_assessments ewa
                      WHERE ewa.organization_id = :org_id
                      GROUP BY ewa.evidence_id
+                ),
+                -- A window is also stale when its latest verdict was formed from a
+                -- file that has since been soft-deleted: a delete adds no newer
+                -- upload, so without this the withdrawn file's influence stands.
+                latest_window_has_deleted AS (
+                    SELECT DISTINCT w.evidence_id
+                      FROM evidence_window_assessments w
+                      JOIN per_window_latest pw
+                        ON pw.evidence_id = w.evidence_id
+                       AND pw.latest_assessed_at = w.assessed_at
+                     CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(w.file_ids, '[]'::jsonb)) AS fid(id)
+                      JOIN evidence_files d
+                        ON d.id::text = fid.id
+                       AND d.is_deleted = true
+                     WHERE w.organization_id = :org_id
                 )
                 SELECT pe.evidence_id
                   FROM per_evidence_latest pe
              LEFT JOIN per_window_latest pw USING (evidence_id)
-                 WHERE pw.latest_assessed_at IS NULL
-                    OR pe.latest_file_at > pw.latest_assessed_at
-                 ORDER BY pe.latest_file_at ASC
+             LEFT JOIN latest_window_has_deleted x USING (evidence_id)
+                 WHERE (pe.latest_file_at IS NOT NULL
+                        AND (pw.latest_assessed_at IS NULL
+                             OR pe.latest_file_at > pw.latest_assessed_at))
+                    OR x.evidence_id IS NOT NULL
+                 ORDER BY pe.latest_file_at ASC NULLS FIRST
                  LIMIT :cap
                 """
             ),

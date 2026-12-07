@@ -2,7 +2,7 @@ services:
   postgres:
     # PostgreSQL 15.20. The tag is kept so the line stays readable; the digest is what
     # is pulled. Change the two together.
-    image: postgres:15-alpine@sha256:fc41cfa8a90c09e84dd723ee764be4b2f59ba6c98b1e5b3fca540adddf68a5ba
+    image: postgres:15-alpine@sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875
     container_name: cg-scf-postgres
     # Container hardening (#947). Every cap_add line below is the MINIMUM the
     # image's own entrypoint needs: it starts as root, fixes ownership on
@@ -398,9 +398,11 @@ services:
       # Window assessment knobs. Lazy extraction fills a control's
       # required_artifact_types on the first window assessment that needs
       # them (cached on the catalog row; one model call per control, ever).
-      # The text budget caps the characters sent in one window prompt.
+      # The text budgets size one model call; evidence longer than that is
+      # assessed in full over several calls and the answers combined.
       ARTIFACT_TYPE_LAZY_EXTRACTION: ${ARTIFACT_TYPE_LAZY_EXTRACTION:-true}
-      WINDOW_ASSESSMENT_TEXT_BUDGET: ${WINDOW_ASSESSMENT_TEXT_BUDGET:-150000}
+      EVIDENCE_ASSESSMENT_TEXT_BUDGET: ${EVIDENCE_ASSESSMENT_TEXT_BUDGET:-400000}
+      WINDOW_ASSESSMENT_TEXT_BUDGET: ${WINDOW_ASSESSMENT_TEXT_BUDGET:-400000}
       # Ingest trigger: upload and webhook ingest schedule the window
       # assessment after a per-evidence debounce; the nightly job stays as
       # the sweep.
@@ -573,9 +575,11 @@ services:
       # Window assessment knobs. Lazy extraction fills a control's
       # required_artifact_types on the first window assessment that needs
       # them (cached on the catalog row; one model call per control, ever).
-      # The text budget caps the characters sent in one window prompt.
+      # The text budgets size one model call; evidence longer than that is
+      # assessed in full over several calls and the answers combined.
       ARTIFACT_TYPE_LAZY_EXTRACTION: ${ARTIFACT_TYPE_LAZY_EXTRACTION:-true}
-      WINDOW_ASSESSMENT_TEXT_BUDGET: ${WINDOW_ASSESSMENT_TEXT_BUDGET:-150000}
+      EVIDENCE_ASSESSMENT_TEXT_BUDGET: ${EVIDENCE_ASSESSMENT_TEXT_BUDGET:-400000}
+      WINDOW_ASSESSMENT_TEXT_BUDGET: ${WINDOW_ASSESSMENT_TEXT_BUDGET:-400000}
       # Ingest trigger: upload and webhook ingest schedule the window
       # assessment after a per-evidence debounce; the nightly job stays as
       # the sweep.
@@ -770,7 +774,7 @@ services:
   # NOT create its own schema. Create it (idempotently) before Keycloak boots.
   keycloak-schema-init:
     # Same image as the postgres service above.
-    image: postgres:15-alpine@sha256:fc41cfa8a90c09e84dd723ee764be4b2f59ba6c98b1e5b3fca540adddf68a5ba
+    image: postgres:15-alpine@sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875
     container_name: cg-scf-keycloak-schema-init
     # Container hardening (#947). Same postgres image, same root->gosu shape as
     # the postgres service, even though this one only runs psql.

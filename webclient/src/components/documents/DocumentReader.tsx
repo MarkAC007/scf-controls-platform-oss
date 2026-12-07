@@ -47,6 +47,7 @@ import OutlineCount from './OutlineCount'
 import SectionDecision from './SectionDecision'
 import SectionDiff from './SectionDiff'
 import { useResolveSection } from './useResolveSection'
+import { docVersionLabel } from './docVersion'
 import { keyEventBelongsToModal } from '../../hooks/useModalDismiss'
 
 export interface DocumentReaderProps {
@@ -573,7 +574,7 @@ export default function DocumentReader({
 
         <div className="doc-reader-meta">
           <div className="doc-reader-facts">
-            <span>Version {doc.generation_version}</span>
+            <span>Version {docVersionLabel(doc.generation_version)}</span>
             {doc.catalog_version && <span>SCF {doc.catalog_version}</span>}
             <span>
               {doc.section_count} section{doc.section_count === 1 ? '' : 's'}
@@ -708,7 +709,7 @@ export default function DocumentReader({
                   {v.created_at ? new Date(v.created_at).toLocaleString('en-GB') : '—'}
                 </span>
                 <span>
-                  v{v.version}
+                  v{docVersionLabel(v.version)}
                   {v.is_current && ' · current'}
                   {v.model_id && ` · ${v.model_id}`}
                 </span>
@@ -726,7 +727,7 @@ export default function DocumentReader({
                     className="btn-secondary"
                     onClick={() => setDiffVersion(v.version)}
                   >
-                    Diff against v{v.version}
+                    Diff against v{docVersionLabel(v.version)}
                   </button>
                 )}
               </li>

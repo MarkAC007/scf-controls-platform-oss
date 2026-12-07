@@ -24,6 +24,7 @@ from typing import Any, Dict, Iterable, List, Sequence
 
 from .context import OrganisationContext
 from .tier1 import _cell, _header, _level_index, _tally, status_label
+from .tier2 import display_doc_version
 
 #: Shown wherever the organisation has not recorded a fact.
 TBC = "*[To be completed]*"
@@ -985,7 +986,7 @@ def render_document_control(ctx: OrganisationContext, **_: Any) -> str:
     if docs:
         lines += _table(["Document", "Type", "Version", "Status"],
                         [[d.get("title"), status_label(d.get("document_type")),
-                          d.get("generation_version"), status_label(d.get("lifecycle_status"))] for d in docs])
+                          display_doc_version(d.get("generation_version")), status_label(d.get("lifecycle_status"))] for d in docs])
     else:
         lines += ["No other documents have been generated yet.", ""]
     return _done(lines)

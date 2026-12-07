@@ -49,6 +49,7 @@ from services.doc_gen.registry import GeneratorNotFound, all_generators, get_gen
 from services.doc_gen.renderer import export_markdown, render_pdf, safe_filename
 from services.doc_gen.section_parser import section_body_from_markdown
 from services.doc_gen.staleness import NOT_STALE, Staleness, assess_documents
+from services.doc_gen.tier2 import display_doc_version
 
 logger = logging.getLogger(__name__)
 
@@ -1834,7 +1835,7 @@ async def export_document(
         part
         for part in (
             type_label,
-            f"Version {document.generation_version}" if document.generation_version else "",
+            f"Version {display_doc_version(document.generation_version)}" if document.generation_version else "",
             (document.lifecycle_status or "").replace("_", " ").title(),
         )
         if part

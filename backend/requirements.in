@@ -28,7 +28,7 @@ email-validator==2.4.0  # Required for EmailStr in Pydantic
 python-dotenv==1.2.4
 
 # Rate limiting
-slowapi==0.1.9
+slowapi==0.1.10
 
 # Authentication
 google-auth==2.62.1
@@ -53,7 +53,7 @@ httpx>=0.28,<1.0.0
 python-dateutil==2.8.2
 
 # Email
-resend==2.4.0
+resend==2.56.2
 
 # Redis and Caching
 redis>=5.0.0
@@ -86,7 +86,7 @@ pyclamd>=0.4.0
 
 # AI Evidence Assessment
 anthropic>=0.39.0
-pymupdf>=1.24.0  # PDF text extraction (imported as fitz) — evidence/window/AI paths only (50k cap)
+pymupdf>=2.2  # PDF text extraction (imported as fitz) — evidence/window/AI paths only (50k cap)
 python-docx>=1.1.0  # DOCX read (evidence/window/AI text extraction, 50k cap) and write (Word export of generated documents)
 
 # Azure Application Insights (prompt monitoring & telemetry)

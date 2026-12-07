@@ -136,6 +136,21 @@ def compute_doc_version(generation_version: Optional[int]) -> str:
     return "1.0" if gen == 0 else f"1.{gen}"
 
 
+def display_doc_version(stored_version: Optional[int]) -> str:
+    """The version label for stored generation ``N`` (``1`` → ``1.0``, ``4`` → ``1.3``).
+
+    The generator is handed the document's generation number *before* the save
+    increments it, so stored generation ``N`` carries ``compute_doc_version(N - 1)``
+    in its own Document Control table. Every label outside the document body
+    goes through here so the app, the exports and the Document Register say the
+    same thing the document says. ``webclient/src/components/documents/docVersion.ts``
+    is the frontend twin; change both together.
+    """
+    if not stored_version or stored_version < 1:
+        return ""
+    return compute_doc_version(stored_version - 1)
+
+
 def extract_change_history(markdown: str) -> str:
     """Pull existing Change History rows out of a previous document.
 

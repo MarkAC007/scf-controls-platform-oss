@@ -36,6 +36,8 @@ MAX_IMAGES_PER_FILE = 10
 #: Pages of a scanned PDF that are turned into pictures. Same number: a
 #: scanned page is one picture.
 MAX_SCANNED_PDF_PAGES = MAX_IMAGES_PER_FILE
+#: The picture budget meaning "every picture in the file".
+_ALL_PICTURES = 1_000_000
 #: Files of a ZIP archive named in the listing the model is given.
 ZIP_MAX_LISTED = 100
 #: Long edge, in pixels, a scanned page is drawn at. About 190 dpi for A4.
@@ -82,6 +84,7 @@ def extract_text_from_bytes(
     filename: str = "",
     max_length: Optional[int] = MAX_TEXT_LENGTH,
     with_images: bool = True,
+    picture_limit: Optional[int] = MAX_IMAGES_PER_FILE,
 ) -> ExtractedContent:
     """Extract readable text from raw file bytes.
 
@@ -95,11 +98,22 @@ def extract_text_from_bytes(
     ``with_images=False`` is for a caller that only uses the text. Pictures
     and scanned pages are then described and flagged (``visual_only``) but not
     decoded, drawn or re-encoded, which is most of the cost of reading them.
+
+    ``picture_limit`` is the most pictures (including scanned pages) the file
+    may prepare. ``None`` prepares every one: the assessment path reads the
+    whole file and sends pictures over as many model calls as they need (see
+    ``services.assessment_budget``).
     """
+    if not with_images:
+        image_budget = 0
+    elif picture_limit is None:
+        image_budget = _ALL_PICTURES
+    else:
+        image_budget = picture_limit
     try:
         return _extract(
             data, content_type, filename, max_length, inside_archive=False,
-            image_budget=MAX_IMAGES_PER_FILE if with_images else 0,
+            image_budget=image_budget,
         )
 
     except Exception as exc:
@@ -263,7 +277,7 @@ def _extract_pdf(
                 # No text layer: a scan, or a document saved as pictures. The
                 # pages themselves are the evidence, so they go on as pictures.
                 return _scanned_pdf(doc, image_budget)
-            wanted = scanned_pages[:MAX_SCANNED_PDF_PAGES]
+            wanted = scanned_pages[:max(MAX_SCANNED_PDF_PAGES, image_budget)]
             images = _draw_pages(doc, wanted[:max(0, image_budget)])
         finally:
             doc.close()
@@ -317,7 +331,7 @@ def _scanned_pdf(doc, image_budget: int = MAX_IMAGES_PER_FILE) -> ExtractedConte
             text="", extraction_method="pdf", page_count=0,
             error="PDF contains no pages",
         )
-    wanted = min(total, MAX_SCANNED_PDF_PAGES)
+    wanted = min(total, max(MAX_SCANNED_PDF_PAGES, image_budget))
     if image_budget <= 0:
         # Described, not drawn: the caller reads text only.
         return ExtractedContent(
@@ -630,7 +644,7 @@ def _extract_zip(
                 else:
                     listing.append(
                         f"- {member.name} ({member.size_bytes:,} bytes): not shown, "
-                        f"picture limit of {MAX_IMAGES_PER_FILE} reached"
+                        f"picture limit of {image_budget} reached"
                     )
                     left_out.append(member.name)
                 continue

@@ -335,11 +335,18 @@ def send_event_notification_email_sync(
     to_name: str,
     subject: str,
     body_line: str,
-    event_type: str
+    event_type: str,
+    detail_lines: Optional[List[str]] = None,
+    link_query: Optional[str] = None,
+    link_label: str = "View in CG SCF",
 ):
     """Send a generic event notification email (rejections, reviews, queries).
 
     Sync variant for Celery task contexts where awaiting is not possible.
+
+    ``detail_lines`` are extra escaped paragraphs under ``body_line``.
+    ``link_query`` (e.g. ``?tab=evidence&view=workspace&item=E-AST-18``) makes
+    the button open that screen instead of the app's front page.
     """
     if not resend_enabled():
         logger.debug(f"Email notifications disabled - skipping {event_type} email")
@@ -352,11 +359,12 @@ def send_event_notification_email_sync(
             <h2 style="color: #1976d2;">{html.escape(subject)}</h2>
             <p>Hi {html.escape(to_name)},</p>
             <p>{html.escape(body_line)}</p>
+            {"".join(f"<p>{html.escape(line)}</p>" for line in (detail_lines or []))}
             <p style="margin: 20px 0;">
-                <a href="{APP_URL}"
+                <a href="{html.escape((APP_URL.rstrip('/') + '/' + link_query) if link_query else APP_URL, quote=True)}"
                    style="background-color: #1976d2; color: white; padding: 12px 24px;
                           text-decoration: none; border-radius: 4px; display: inline-block;">
-                    View in CG SCF
+                    {html.escape(link_label)}
                 </a>
             </p>
             <p style="color: #666; font-size: 14px;">
