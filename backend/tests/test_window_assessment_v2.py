@@ -14,6 +14,7 @@ Covers, without a database or a model:
   ao_findings / counts / membership / schema_version, and a cut-off answer
   lands as status=error with no fabricated verdict
 """
+import re
 import inspect
 import json
 import os
@@ -45,16 +46,15 @@ from services.assessment_verdict import (  # noqa: E402
 from services.window_assessment_service import (  # noqa: E402
     MEMBERSHIP_ASSERTED_PERIOD,
     MEMBERSHIP_UPLOADED_AT,
-    PER_FILE_TEXT_CAP,
-    WINDOW_TEXT_BUDGET,
     _FileInWindow,
-    _apply_text_budget,
+    _plan_batches,
     _compute_window_hash,
     _derive_window_status,
     _membership_rule,
     _membership_snapshot,
     _plan_prompt_content,
     _text_budget_finding,
+    window_text_budget,
 )
 
 
@@ -386,19 +386,20 @@ class TestTextBudget:
         _plan_prompt_content(files)
         assert all(f.represented_by is None for f in files)
 
-    def test_per_file_cap_and_window_budget_both_bound_the_text(self):
-        f = _win_file()
-        cut, left = _apply_text_budget(f, "x" * (PER_FILE_TEXT_CAP + 5), WINDOW_TEXT_BUDGET)
-        assert len(cut) == PER_FILE_TEXT_CAP and f.truncated is True
-        assert left == WINDOW_TEXT_BUDGET - PER_FILE_TEXT_CAP
-        g = _win_file()
-        cut, left = _apply_text_budget(g, "y" * 500, 100)
-        assert len(cut) == 100 and g.truncated is True and left == 0
+    def test_batches_carry_every_character_of_every_file_once(self):
+        f, g = _win_file(), _win_file(sha="other")
+        f.extracted_text = "x" * 250
+        g.extracted_text = "y" * 30
+        batches = _plan_batches([f, g], 100)
+        assert all(sum(e - s for _, s, e in b) <= 100 for b in batches)
+        spans = [(x.id, s, e) for b in batches for x, s, e in b]
+        assert [(s, e) for i, s, e in spans if i == f.id] == [(0, 100), (100, 200), (200, 250)]
+        assert [(s, e) for i, s, e in spans if i == g.id] == [(0, 30)]
 
-    def test_untruncated_text_is_not_marked(self):
-        f = _win_file()
-        cut, _left = _apply_text_budget(f, "short", WINDOW_TEXT_BUDGET)
-        assert cut == "short" and f.truncated is False
+    def test_a_window_that_fits_is_one_batch_of_whole_files(self):
+        f, g = _win_file(), _win_file(sha="other")
+        f.extracted_text, g.extracted_text = "short", "also short"
+        assert _plan_batches([f, g], 100) == [[(f, 0, 5), (g, 0, 10)]]
 
     def test_disclosure_names_duplicates_and_omissions(self):
         rep = _win_file()
@@ -409,7 +410,7 @@ class TestTextBudget:
         assert str(dup.id) in finding["message"] and str(omitted.id) in finding["message"]
         assert finding["duplicate_file_ids"] == [str(dup.id)]
         assert finding["omitted_file_ids"] == [str(omitted.id)]
-        assert f"{WINDOW_TEXT_BUDGET:,}" in finding["message"]
+        assert f"{window_text_budget():,}" in finding["message"]
 
     def test_no_disclosure_when_everything_was_shown(self):
         assert _text_budget_finding([_win_file(), _win_file(sha="other")]) is None
@@ -543,10 +544,10 @@ def stubbed(monkeypatch):
 
     monkeypatch.setattr(svc, "download_evidence_bytes", fake_download)
     monkeypatch.setattr(svc, "extract_text_from_bytes", lambda data, content_type, filename, **_: _Extracted('{"job": "ok"}'))
-    monkeypatch.setattr(svc, "_build_expected_artifact_types", lambda session, evidence_id: [])
+    monkeypatch.setattr(svc, "_build_expected_artifact_types", lambda session, evidence_id, **kw: [])
     monkeypatch.setattr(svc, "_fetch_webhook_sources_for_files", lambda session, ids: {})
     monkeypatch.setattr(svc, "_prior_review_reference", lambda session, org, ev: None)
-    monkeypatch.setattr(svc, "assemble_control_context_sync", lambda session, evidence_id: _context())
+    monkeypatch.setattr(svc, "assemble_control_context_sync", lambda session, evidence_id, **kw: _context())
     monkeypatch.setattr(svc, "resolve_model", lambda role: "claude-test")
     monkeypatch.setattr(svc, "model_cost_cents", lambda model, i, o: 0.1)
     return downloads
@@ -627,20 +628,27 @@ class TestAssessWindowEndToEnd:
         assert captured["user"].count("### File ") == 1
         assert "21 more file(s)" in captured["user"]
 
-    def test_window_text_budget_omits_files_and_discloses_them(self, stubbed, monkeypatch):
-        monkeypatch.setattr(svc, "WINDOW_TEXT_BUDGET", 20)
+    def test_a_window_over_budget_is_assessed_in_full_in_batches(self, stubbed, monkeypatch):
+        monkeypatch.setattr(svc, "window_text_budget", lambda: 20)
         rows = [_Row(sha256_hash=f"h{i}", s3_key=f"evidence/{i}.json", uploaded_at=datetime.utcnow() - timedelta(hours=i)) for i in range(3)]
-        with patch.object(svc, "_call_llm", lambda s, u: {"content": _answer([str(rows[0].id)]), "model": "m", "input_tokens": 1, "output_tokens": 1, "stop_reason": "end_turn"}):
+        prompts = []
+
+        def fake_llm(system_prompt, user_prompt):
+            prompts.append(user_prompt)
+            cited = re.search(r"id=([0-9a-f-]{36})", user_prompt).group(1)
+            return {"content": _answer([cited]), "model": "m", "input_tokens": 1, "output_tokens": 1, "stop_reason": "end_turn"}
+
+        with patch.object(svc, "_call_llm", fake_llm):
             result = svc.assess_window(_Session(_tracking(), rows), organization_id=uuid4(), evidence_id="E-BCD-01")
-        # First file consumes the 20-char budget (its 13 chars), second is cut
-        # to the 7 that remain, third is omitted entirely.
+        # 13 characters a file against a 20-character batch: three batches,
+        # then one combining call. Every file is downloaded, shown and whole.
+        assert stubbed == ["evidence/0.json", "evidence/1.json", "evidence/2.json"]
+        assert len(prompts) == 4 and "Batch Answers" in prompts[-1]
         m = result.file_membership
-        assert m[str(rows[0].id)]["in_prompt"] and not m[str(rows[0].id)]["truncated"]
-        assert m[str(rows[1].id)]["in_prompt"] and m[str(rows[1].id)]["truncated"]
-        assert m[str(rows[2].id)]["omitted_reason"] == "text_budget"
-        assert stubbed == ["evidence/0.json", "evidence/1.json"]
-        disclosure = [f for f in result.findings if f.get("omitted_file_ids")]
-        assert disclosure[0]["omitted_file_ids"] == [str(rows[2].id)]
+        assert all(m[str(r.id)]["in_prompt"] and not m[str(r.id)]["truncated"] for r in rows)
+        assert not any(f.get("omitted_file_ids") for f in result.findings)
+        assert any("in 3 batches" in f["message"] for f in result.findings)
+        assert result.input_token_count == 4 and result.status != "error"
 
     def test_asserted_period_file_uploaded_outside_the_window_is_included_with_its_reason(self, stubbed):
         rows = [_Row(uploaded_at=datetime.utcnow() + timedelta(days=60), effective_period_start=date.today() - timedelta(days=10), effective_period_end=date.today() - timedelta(days=3))]

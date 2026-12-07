@@ -6,7 +6,7 @@
 
 services:
   postgres:
-    image: postgres:15-alpine@sha256:fc41cfa8a90c09e84dd723ee764be4b2f59ba6c98b1e5b3fca540adddf68a5ba
+    image: postgres:15-alpine@sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875
     container_name: cg-scf-postgres-test
     environment:
       POSTGRES_DB: cg_scf

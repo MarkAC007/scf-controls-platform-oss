@@ -72,6 +72,7 @@ from uuid import UUID
 from datetime import date, datetime, timedelta
 from typing import Iterable, Optional, Sequence
 import logging
+from urllib.parse import quote
 
 from models import (
     CLOSED_TASK_STATUSES,
@@ -85,6 +86,7 @@ from models import (
     EngagementQuery,
     EvidenceCollectionTask,
     EvidenceTracking,
+    EvidenceWindowAssessment,
     OrganizationMember,
     RiskAssessment,
     ScopedControl,
@@ -1503,23 +1505,66 @@ async def create_engagement_mention_notifications(
         return 0
 
 
+#: Why a composite gap leaves a piece of evidence insufficient, worded for the
+#: person who has to fix the evidence. Only reasons that force insufficient are
+#: here; ``stale`` and ``window_error`` lower the score but are not the cause.
+_GAP_REASON_TEXT = {
+    "window_insufficient": "The latest AI assessment rated it insufficient.",
+    "missing_window": (
+        "It has no assessment for the current collection window, usually "
+        "because nothing has been uploaded for this period."
+    ),
+    "review_rejected": "A reviewer rejected the latest window of this evidence.",
+    "pending_revision": "A reviewer asked for the latest window of this evidence to be revised.",
+}
+
+#: Longest AI summary quoted in a notification, in characters.
+_SUMMARY_LIMIT = 600
+
+
+def _insufficient_evidence_reasons(mandatory_gaps) -> dict:
+    """``{evidence_id: [reason lines]}`` for the gaps that make evidence insufficient."""
+    reasons: dict = {}
+    for gap in mandatory_gaps or []:
+        evidence_id = gap.get("evidence_id")
+        if not evidence_id:
+            continue
+        if gap.get("artifact_type"):
+            line = f"A required type of evidence is missing: {gap['artifact_type']}."
+        elif gap.get("reason") in _GAP_REASON_TEXT:
+            line = _GAP_REASON_TEXT[gap["reason"]]
+        else:
+            continue
+        lines = reasons.setdefault(evidence_id, [])
+        if line not in lines:
+            lines.append(line)
+    return reasons
+
+
 def create_composite_insufficient_notifications_sync(
     session: Session,
     organization_id: UUID,
-    scf_id: str
+    scf_id: str,
+    mandatory_gaps=None,
 ):
-    """Create notifications when a control's composite transitions to insufficient.
+    """Notify when a control's composite transitions to insufficient.
+
+    The notice is about the **evidence** that caused it, not the control: one
+    notification per insufficient evidence object, linking to that evidence
+    and saying why it is insufficient (the composite's gap reason and, for an
+    AI verdict, the assessment's own summary). The control is not named. A
+    control can be out of scope while its evidence is in scope for another
+    control, and "control X is insufficient" then sends the reader to the
+    wrong place (2026-12-07: MDM-02 out of scope, E-AST-18 the evidence).
 
     Sync variant for Celery task contexts (composite_service uses a
     synchronous session). The caller is responsible for only invoking this on a
-    genuine status transition.
+    genuine status transition, and passes the composite's ``mandatory_gaps``.
 
-    Recipients come from the same chain as every other site, through
-    :func:`~services.owner_resolution.resolve_recipients_for_sync`, which
-    executes the same statement builders against a synchronous ``Session``.
-    Tier 1 is the control's owner **and** assignee — both, which is what this
-    site resolved before #822. An insufficient composite is an escalation, so
-    the accountable team is notified on top.
+    Recipients are unchanged: the control's owner **and** assignee, then the
+    accountable team, through :func:`~services.owner_resolution.resolve_recipients_for_sync`.
+    An evidence object shared by several controls going insufficient together
+    notifies a user once while the first notice is unread.
     """
     notifications_created = 0
 
@@ -1532,6 +1577,11 @@ def create_composite_insufficient_notifications_sync(
         ).scalars().first()
         if not control:
             logger.info(f"No scoped control for {scf_id} - skipping composite insufficient notification")
+            return 0
+
+        reasons = _insufficient_evidence_reasons(mandatory_gaps)
+        if not reasons:
+            logger.info(f"No evidence-level gap for {scf_id} - skipping composite insufficient notification")
             return 0
 
         recipients = resolve_recipients_for_sync(
@@ -1549,34 +1599,86 @@ def create_composite_insufficient_notifications_sync(
         if not recipients:
             return 0
 
-        message = f"Composite evidence assessment for control {scf_id} is now insufficient"
+        tracking_ids = {
+            row.evidence_id: row.id
+            for row in session.execute(
+                select(EvidenceTracking.evidence_id, EvidenceTracking.id).where(
+                    EvidenceTracking.organization_id == organization_id,
+                    EvidenceTracking.evidence_id.in_(list(reasons)),
+                )
+            ).all()
+        }
 
-        for user_id in recipients.user_ids:
-            user = session.execute(
-                select(User).where(User.id == user_id)
-            ).scalar_one_or_none()
-            if not user:
+        # The AI's own reason, from each evidence's latest window verdict.
+        summaries: dict = {}
+        for row in session.execute(
+            select(
+                EvidenceWindowAssessment.evidence_id,
+                EvidenceWindowAssessment.summary,
+            )
+            .where(
+                EvidenceWindowAssessment.organization_id == organization_id,
+                EvidenceWindowAssessment.evidence_id.in_(list(reasons)),
+            )
+            .order_by(EvidenceWindowAssessment.assessed_at.desc().nullslast())
+        ).all():
+            summaries.setdefault(row.evidence_id, row.summary)
+
+        users = [
+            user for user in (
+                session.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
+                for user_id in recipients.user_ids
+            ) if user
+        ]
+
+        for evidence_id in sorted(reasons):
+            tracking_id = tracking_ids.get(evidence_id)
+            if tracking_id is None:
+                logger.info(f"Evidence {evidence_id} is not tracked - no notification to link it to")
                 continue
 
-            notification = Notification(
-                user_id=user_id,
-                organization_id=organization_id,
-                type='composite_insufficient',
-                reference_type='control',
-                reference_id=control.id,
-                message=message
-            )
-            session.add(notification)
-            notifications_created += 1
+            lines = list(reasons[evidence_id])
+            summary = (summaries.get(evidence_id) or "").strip()
+            if summary:
+                if len(summary) > _SUMMARY_LIMIT:
+                    summary = summary[:_SUMMARY_LIMIT].rstrip() + "…"
+                lines.append(f"Assessment summary: {summary}")
+            message = f"Evidence {evidence_id} is insufficient. {lines[0]}"
 
-            if _wants_immediate_email(user):
-                send_event_notification_email_sync(
-                    to_email=user.email,
-                    to_name=user.display_name or user.email,
-                    subject=f"Control {scf_id} evidence is insufficient",
-                    body_line=message,
-                    event_type='composite_insufficient'
-                )
+            for user in users:
+                already = session.execute(
+                    select(Notification.id).where(
+                        Notification.user_id == user.id,
+                        Notification.type == 'composite_insufficient',
+                        Notification.reference_type == 'evidence',
+                        Notification.reference_id == tracking_id,
+                        Notification.is_read == False,  # noqa: E712
+                    ).limit(1)
+                ).first()
+                if already:
+                    continue
+
+                session.add(Notification(
+                    user_id=user.id,
+                    organization_id=organization_id,
+                    type='composite_insufficient',
+                    reference_type='evidence',
+                    reference_id=tracking_id,
+                    message=message,
+                ))
+                notifications_created += 1
+
+                if _wants_immediate_email(user):
+                    send_event_notification_email_sync(
+                        to_email=user.email,
+                        to_name=user.display_name or user.email,
+                        subject=f"Evidence {evidence_id} is insufficient",
+                        body_line=f"Evidence {evidence_id} needs attention.",
+                        event_type='composite_insufficient',
+                        detail_lines=lines,
+                        link_query=f"?tab=evidence&view=workspace&item={quote(evidence_id)}",
+                        link_label=f"Open evidence {evidence_id}",
+                    )
 
         session.commit()
         logger.info(f"Created {notifications_created} composite insufficient notifications")

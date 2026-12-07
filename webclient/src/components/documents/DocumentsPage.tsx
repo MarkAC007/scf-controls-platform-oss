@@ -20,6 +20,7 @@ import DocumentMap from './DocumentMap'
 import DocumentReader from './DocumentReader'
 import GeneratePanel from './GeneratePanel'
 import GenerationRunCard from './GenerationRunCard'
+import { docVersionLabel } from './docVersion'
 
 interface Props {
   organizationId: string
@@ -379,7 +380,7 @@ export default function DocumentsPage({ organizationId, onOpenSettings }: Props)
                   </div>
                   {/* Meta line in mono: v4 · GOV · 14 sections · SCF 2025.4 */}
                   <div className="docs-list-card-meta">
-                    <span>v{d.generation_version}</span>
+                    <span>v{docVersionLabel(d.generation_version)}</span>
                     {scopeLabel(d) && (
                       <>
                         <span className="docs-list-card-meta-sep">·</span>

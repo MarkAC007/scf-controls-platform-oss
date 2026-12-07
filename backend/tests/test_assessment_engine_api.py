@@ -331,6 +331,9 @@ def _cached_llm_assessment(file_sha):
     a.control_context_hash = "c" * 64
     a.assessed_file_sha256 = file_sha
     a.prompt_version = PROMPT_VERSION
+    # A real row stores a boolean here; a bare MagicMock attribute is truthy
+    # and would read as a verdict on a file that was cut short.
+    a.truncated = False
     return a
 
 

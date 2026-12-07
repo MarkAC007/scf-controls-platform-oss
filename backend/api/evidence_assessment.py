@@ -158,7 +158,9 @@ async def trigger_assessment(
     # click costs one catalog read instead of a queue round-trip, and so the
     # caller is told plainly that no new assessment was run.
     if assessment is not None and not body.force:
-        control_context = await assemble_control_context(db, evidence_id)
+        control_context = await assemble_control_context(
+            db, evidence_id, organization_id=org_id,
+        )
         # The version compared is the chosen engine's — the same rule as the
         # worker's gate, so an engine switch re-assesses here too instead of
         # answering with the other engine's verdict and never queueing.
@@ -173,6 +175,7 @@ async def trigger_assessment(
             current_context_hash=control_context.context_hash,
             stored_file_sha256=assessment.assessed_file_sha256,
             current_prompt_version=prompt_version_for_engine(engine),
+            stored_truncated=bool(assessment.truncated),
         ):
             logger.info(
                 "Assessment cache hit for file %s (status=%s) — not queueing",
@@ -527,8 +530,15 @@ async def get_assessment_summary(
             ).label("awaiting_review"),
             func.avg(EvidenceAssessment.relevance_score).label("avg_score"),
             func.sum(EvidenceAssessment.cost_cents).label("total_cost"),
-        ).where(
-            EvidenceAssessment.organization_id == org_id
+        )
+        # A verdict on a soft-deleted file is kept for the record but is not
+        # a current verdict: counting it leaves the dashboard describing
+        # evidence the organisation has withdrawn (the review queue already
+        # excludes it, so the two disagreed).
+        .join(EvidenceFile, EvidenceFile.id == EvidenceAssessment.evidence_file_id)
+        .where(
+            EvidenceAssessment.organization_id == org_id,
+            EvidenceFile.is_deleted == False,  # noqa: E712
         )
     )
     row = result.one()

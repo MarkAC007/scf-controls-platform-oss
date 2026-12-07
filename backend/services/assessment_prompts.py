@@ -11,8 +11,9 @@ import json
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
+from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalog_models import (
@@ -20,6 +21,7 @@ from catalog_models import (
     SCFCatalogEvidence,
     SCFCatalogControl,
 )
+from models import ScopedControl
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +239,54 @@ class ControlContext:
     # would invalidate every cached per-file verdict for a value the per-file
     # prompt does not even render.
     objective_rigor: Dict[str, int] = field(default_factory=dict)
+    # True when the controls above were chosen by the organisation's scope
+    # rather than taken from the catalogue's global mapping. With scope
+    # applied, an empty `controls` means no in-scope control asks for this
+    # evidence, and the caller records that instead of assessing.
+    scope_applied: bool = False
+
+
+# In-scope controls with these implementation statuses are not assessed
+# against. A deferred or not-applicable control is in scope on paper but makes
+# no claim the evidence has to support, so it must not shape the verdict.
+NOT_ASSESSED_STATUSES = ("deferred", "not_applicable")
+
+NO_CONTROLS_IN_SCOPE_REASON = (
+    "No in-scope control asks for this evidence (controls that are deferred or "
+    "not applicable are not assessed against), so there was nothing to assess it against."
+)
+
+
+def _assessed_controls_query(organization_id: UUID, evidence_id: str):
+    """The controls an organisation's evidence is assessed against.
+
+    Membership follows the platform's one definition of a requiring control
+    (services/scoping_service.in_scope_evidence_requests): a selected scoped
+    control whose catalogue row lists the evidence in `evidence_requests`.
+    On top of that, deferred and not-applicable controls are left out, and so
+    are controls the current catalogue has retired (status 'deprecated'). The
+    catalogue's global `control_mappings` for the evidence is never used: it
+    names controls whatever the organisation's scope, which let out-of-scope
+    controls into the assessment.
+    """
+    org_uuid = organization_id if isinstance(organization_id, UUID) else UUID(str(organization_id))
+    return (
+        select(ScopedControl.scf_id)
+        .join(SCFCatalogControl, SCFCatalogControl.scf_id == ScopedControl.scf_id)
+        .where(
+            ScopedControl.organization_id == org_uuid,
+            ScopedControl.selected.is_(True),
+            # Retired catalogue rows keep the links of the release they came
+            # from; only controls active in the current catalogue count.
+            SCFCatalogControl.status == "active",
+            or_(
+                ScopedControl.implementation_status.is_(None),
+                ScopedControl.implementation_status.notin_(NOT_ASSESSED_STATUSES),
+            ),
+            SCFCatalogControl.evidence_requests.contains([evidence_id]),
+        )
+        .order_by(ScopedControl.scf_id)
+    )
 
 
 def _objective_rigor_map(ao_rows) -> Dict[str, int]:
@@ -313,11 +363,17 @@ def _context_hash(
 async def assemble_control_context(
     db: AsyncSession,
     evidence_id: str,
+    organization_id: Optional[UUID] = None,
 ) -> Optional[ControlContext]:
     """Assemble the control context for an evidence item.
 
     Looks up the evidence catalog entry and resolves mapped control
     descriptions. Returns None if the evidence ID is not in the catalog.
+
+    With ``organization_id`` the controls are the organisation's assessed
+    in-scope controls (see _assessed_controls_query); without it, the
+    catalogue's global mapping, which only scope-free callers such as the
+    eval harness should use.
     """
     # Look up catalog entry
     result = await db.execute(
@@ -330,8 +386,12 @@ async def assemble_control_context(
     if not catalog_entry:
         return None
 
-    # Resolve control mappings
-    control_ids = catalog_entry.control_mappings or []
+    # Resolve the controls to assess against
+    if organization_id is not None:
+        scoped = await db.execute(_assessed_controls_query(organization_id, evidence_id))
+        control_ids = [row[0] for row in scoped.all()]
+    else:
+        control_ids = catalog_entry.control_mappings or []
     controls = []
     objectives: List[Dict[str, str]] = []
     rigor: Dict[str, int] = {}
@@ -363,12 +423,14 @@ async def assemble_control_context(
         objectives=objectives,
         objectives_capped=capped,
         objective_rigor=rigor,
+        scope_applied=organization_id is not None,
     )
 
 
 def assemble_control_context_sync(
     session,
     evidence_id: str,
+    organization_id: Optional[UUID] = None,
 ) -> Optional[ControlContext]:
     """Sync variant of assemble_control_context for Celery tasks.
 
@@ -384,7 +446,13 @@ def assemble_control_context_sync(
     if not catalog_entry:
         return None
 
-    control_ids = catalog_entry.control_mappings or []
+    if organization_id is not None:
+        control_ids = [
+            row[0] for row in
+            session.execute(_assessed_controls_query(organization_id, evidence_id)).all()
+        ]
+    else:
+        control_ids = catalog_entry.control_mappings or []
     controls = []
     objectives: List[Dict[str, str]] = []
     rigor: Dict[str, int] = {}
@@ -416,6 +484,7 @@ def assemble_control_context_sync(
         objectives=objectives,
         objectives_capped=capped,
         objective_rigor=rigor,
+        scope_applied=organization_id is not None,
     )
 
 
@@ -436,6 +505,20 @@ def _truncation_notice(truncated: bool, note: Optional[str] = None) -> str:
         "\n**Note:** the content above is only the beginning of this document; "
         "it was truncated to fit the assessment budget. Judge what you can see, "
         "and do not treat the absence of later material as a gap in the evidence."
+    )
+
+
+def _extract_notice(extract_label: Optional[str]) -> str:
+    """Tell the model it holds one extract of a longer document."""
+    if not extract_label:
+        return ""
+    return (
+        "\n**Note:** this document is longer than one assessment call carries, so it is "
+        f"assessed in extracts and the answers are combined afterwards. This message holds "
+        f"{extract_label}. Answer every objective from what THIS extract shows. Where this "
+        "extract does not speak to an objective, use `cannot_assess` and say so: another "
+        "extract may, and the combination step reads every extract. A section that starts "
+        "or stops part-way is where the extract was cut, not a defect of the evidence."
     )
 
 
@@ -517,6 +600,7 @@ def build_assessment_prompt(
     picture_count: int = 0,
     visual_only: bool = False,
     truncation_note: Optional[str] = None,
+    extract_label: Optional[str] = None,
 ) -> tuple[str, str]:
     """Build the full assessment prompt.
 
@@ -531,6 +615,11 @@ def build_assessment_prompt(
     the document. Without it the model reads a cut-off policy as an incomplete
     policy and marks the evidence down for gaps that exist in our extraction
     budget, not in the customer's evidence.
+
+    ``extract_label`` is set when the file is longer than one model call and
+    this prompt carries one extract of it (``Extract.describe()``). The model
+    is told so, and told the extracts are combined afterwards. Unset, the
+    prompt is byte for byte what it was.
     """
     # Format control requirements (deprecated controls get a note line)
     controls_text = _control_requirements_block(control_context.controls)
@@ -580,7 +669,7 @@ Respond with valid JSON matching the required schema. No prose outside the JSON.
 ```
 {extracted_text}
 ```
-{_truncation_notice(truncated, truncation_note)}{_picture_notice(picture_count, visual_only)}
+{_truncation_notice(truncated, truncation_note)}{_picture_notice(picture_count, visual_only)}{_extract_notice(extract_label)}
 
 ## Assessment Instructions
 1. Answer EVERY assessment objective listed above — exactly one `ao_findings` entry per AO id, using the id verbatim. Do not invent, merge, split or omit ids, and do not answer an objective that is not listed. There are {len(ao_ids)} to answer.
@@ -766,6 +855,11 @@ def _window_file_block(index: int, f: dict) -> str:
             f"- **Identical content was also uploaded as:** {', '.join(represents)} "
             f"({len(represents)} more file(s); cite this file's id for all of them)"
         )
+    if f.get("part"):
+        lines.append(
+            f"- **Part shown here:** {f['part']}. The rest of this file is assessed in "
+            "another batch; a section that starts or stops part-way is where it was cut."
+        )
     text_body = (f.get("text") or "").strip()
     lines.append("```")
     lines.append(text_body if text_body else "(no extractable text)")
@@ -777,6 +871,19 @@ def _window_file_block(index: int, f: dict) -> str:
             "material as a gap."
         )
     return "\n".join(lines)
+
+
+def _batch_notice(batch_label: Optional[str]) -> str:
+    if not batch_label:
+        return ""
+    return (
+        "## This Batch\n"
+        "The files in this window are longer than one assessment call carries, so they "
+        f"are assessed in batches and the answers are combined afterwards. This message "
+        f"holds {batch_label}. Answer every objective from the files shown HERE. Where "
+        "nothing here speaks to an objective, use `cannot_assess` and say so: another "
+        "batch may, and the combination step reads every batch.\n\n"
+    )
 
 
 def _omitted_files_block(omitted_files: Optional[list[dict]]) -> str:
@@ -809,6 +916,8 @@ def build_window_assessment_prompt(
     assessment_date: str = "",
     collection: Optional[Dict[str, Optional[str]]] = None,
     omitted_files: Optional[list[dict]] = None,
+    batch_label: Optional[str] = None,
+    window_file_count: Optional[int] = None,
 ) -> tuple[str, str]:
     """Build the windowed assessment prompt (v2, WINDOW_PROMPT_VERSION).
 
@@ -829,6 +938,12 @@ def build_window_assessment_prompt(
         assessment_date: Optional date string to anchor freshness reasoning.
         collection: {method_of_collection, collecting_system} from tracking.
         omitted_files: Files in the window whose content was not sent.
+        batch_label: Set when the window's files are longer than one model
+            call and this prompt carries one batch of them; the batches are
+            combined afterwards. A file dict may then carry ``part``, saying
+            which characters of that file this batch holds.
+        window_file_count: Files in the whole window, when this prompt
+            carries only a batch of them.
 
     Returns (system_prompt, user_prompt).
     """
@@ -919,7 +1034,7 @@ Respond with valid JSON matching the required schema. No prose outside the JSON.
 - **Start:** {window_start}
 - **End:** {window_end}
 - **Frequency driving window size:** {frequency_used}
-- **Files in window:** {len(files) + len(omitted_files or [])} ({len(files)} shown below)
+- **Files in window:** {window_file_count if window_file_count is not None else len(files) + len(omitted_files or [])} ({len(files)} shown below)
 
 ## How This Evidence Is Collected
 {_collection_block(collection)}
@@ -939,7 +1054,7 @@ Respond with valid JSON matching the required schema. No prose outside the JSON.
 ## Files in Window
 {files_text}
 
-{_omitted_files_block(omitted_files)}## Assessment Instructions
+{_omitted_files_block(omitted_files)}{_batch_notice(batch_label)}## Assessment Instructions
 1. Answer EVERY assessment objective listed above — exactly one `ao_findings` entry per AO id, using the id verbatim. Do not invent, merge, split or omit ids, and do not answer an objective that is not listed. There are {len(ao_ids)} to answer.
 2. Give each objective a `suggested_designation` from: {", ".join(f"`{d}`" for d in AO_DESIGNATIONS)}. Cite what the files do or do not show in `rationale`. Put a concrete next step in `suggestion`, or an empty string when there is nothing useful to add.
 3. In `evidence_file_ids`, list the ids of the files each answer rests on. Use only these ids: {", ".join(file_ids) if file_ids else "(none)"}. Leave the array empty when no file speaks to the objective.
@@ -952,4 +1067,226 @@ Respond with valid JSON matching the required schema. No prose outside the JSON.
 Respond with JSON only, matching this schema:
 {json.dumps(WINDOW_ASSESSMENT_OUTPUT_SCHEMA, indent=2)}"""
 
+    return system_prompt, user_prompt
+
+
+# ---------------------------------------------------------------------------
+# Combining extracts (a file, or a window, longer than one model call)
+#
+# A long file is assessed one extract at a time (see services.assessment_budget)
+# and a long window one batch of files at a time. These prompts give the model
+# every partial answer and ask for the one answer the whole document, or the
+# whole window, supports. The output schema is the same one a single call
+# returns, so the same parser and the same status derivation apply.
+# ---------------------------------------------------------------------------
+
+def _partial_answer_block(label: str, part: Dict[str, Any], with_files: bool) -> str:
+    """Render one extract's (or batch's) answer for the combining call."""
+    lines = [f"### {label}"]
+    score = part.get("relevance_score")
+    lines.append(f"- **Relevance score:** {score if score is not None else 'not given'}")
+    lines.append(f"- **Summary:** {part.get('summary') or '(none)'}")
+    if not with_files:
+        effective = part.get("evidence_effective_date")
+        if effective:
+            lines.append(
+                f"- **Effective date found:** {effective} "
+                f"(source: {part.get('effective_date_source') or 'not stated'})"
+            )
+        else:
+            lines.append("- **Effective date found:** none")
+    else:
+        dates = part.get("file_effective_dates") or []
+        if dates:
+            lines.append("- **File effective dates found:**")
+            for d in dates:
+                lines.append(
+                    f"  - {d.get('file_id', '')}: {d.get('evidence_effective_date')} "
+                    f"(source: {d.get('effective_date_source') or 'not stated'})"
+                )
+        else:
+            lines.append("- **File effective dates found:** none")
+    findings = part.get("findings") or []
+    if findings:
+        lines.append("- **Observations:**")
+        for f in findings:
+            lines.append(f"  - [{f.get('category', '')}/{f.get('level', '')}] {f.get('message', '')}")
+    lines.append("- **Objective answers:**")
+    for ao in part.get("ao_findings") or []:
+        files = ""
+        if with_files:
+            files = f" files={', '.join(ao.get('evidence_file_ids') or []) or '(none)'}"
+        lines.append(
+            f"  - {ao.get('ao_id', '')}: `{ao.get('suggested_designation', '')}`{files} — "
+            f"{ao.get('rationale', '')}"
+        )
+        if ao.get("suggestion"):
+            lines.append(f"    - suggestion: {ao['suggestion']}")
+    return "\n".join(lines)
+
+
+_COMBINE_RULES = """1. Answer EVERY assessment objective listed above — exactly one `ao_findings` entry per AO id, using the id verbatim. There are {count} to answer.
+2. Judge each objective on the {whole} as a whole. Evidence for one objective can be spread over several {parts}: two that each show half of it can together show all of it. `appears_satisfied` when, read together, the {parts} show it met. `gap_identified` when the {whole} is on topic but, read together, does not show it. `cannot_assess` only when no {part} could speak to it. `not_applicable` only when a {part} justified it.
+3. A {part} that answered `cannot_assess` because the objective sits elsewhere in the {whole} is not a gap. Do not carry a gap forward when another {part} shows the objective met.
+4. In each `rationale`, say which {parts} the answer rests on and what they show. Do not invent content no {part} reported.
+5. Drop observations that only reflect the split (a section starting or stopping part-way, a document that seems to begin mid-way). Keep whole-{whole} observations: wrong or placeholder content, currency, missing signatures.
+6. Score `relevance_score` 0-100 for the {whole} as a whole, and set `status` to your overall impression (advisory; the recorded status is derived from your per-objective designations)."""
+
+
+def build_extract_synthesis_prompt(
+    control_context: ControlContext,
+    filename: str,
+    content_type: str,
+    assessment_date: str,
+    parts: List[tuple[str, Dict[str, Any]]],
+    char_total: int,
+    picture_total: int = 0,
+) -> tuple[str, str]:
+    """Combine the answers for a file's extracts into one answer for the file.
+
+    ``parts`` is ``[(label, answer)]`` in document order, where ``answer`` is
+    a parsed per-extract assessment as a dict (summary, relevance_score,
+    evidence_effective_date, effective_date_source, findings, ao_findings).
+    A label may cover several extracts when the answers were combined in
+    groups first. Returns (system_prompt, user_prompt); the response follows
+    ``ASSESSMENT_OUTPUT_SCHEMA``.
+    """
+    controls_text = _control_requirements_block(control_context.controls)
+    objectives_text = _assessment_objectives_block(
+        control_context.objectives, control_context.objectives_capped,
+    )
+    ao_ids = [obj["ao_id"] for obj in control_context.objectives]
+    date_line = f"\n\nToday's date is {assessment_date}. Evaluate all date references relative to this date." if assessment_date else ""
+    size = f"{char_total:,} characters of text"
+    if picture_total:
+        size += f" and {picture_total} picture{'s' if picture_total != 1 else ''}"
+
+    system_prompt = f"""You are a GRC (Governance, Risk, Compliance) evidence assessor for the Secure Controls Framework (SCF).{date_line}
+
+One evidence document was too long for a single assessment call, so it was assessed in extracts that together cover all of it, each against the same SCF assessment objectives. You now combine those answers into the one answer the whole document supports.
+
+You use exactly the four designations the extracts used: `appears_satisfied`, `gap_identified`, `not_applicable`, `cannot_assess`. You are ADVISORY: never use assessor vocabulary such as "satisfied", "other than satisfied", "finding", "nonconformity", "pass" or "fail".
+
+Respond with valid JSON matching the required schema. No prose outside the JSON."""
+
+    answers = "\n\n".join(_partial_answer_block(label, part, with_files=False) for label, part in parts)
+    rules = _COMBINE_RULES.format(count=len(ao_ids), whole="document", parts="extracts", part="extract")
+    user_prompt = f"""Combine the extract answers below into one assessment of the whole evidence document.
+
+## Evidence Item
+- **Evidence ID:** {control_context.evidence_id}
+- **Artifact Title:** {control_context.artifact_title}
+- **Description:** {control_context.artifact_description}
+- **Area of Focus:** {control_context.area_of_focus}
+- **File:** {filename} ({content_type}), {size}, assessed in full over {len(parts)} part(s) below
+- **Assessment Date:** {assessment_date or "Not specified"}
+
+## Mapped Control Requirements
+{controls_text}
+
+## Assessment Objectives
+{objectives_text}
+
+## Extract Answers
+{answers}
+
+## Instructions
+{rules}
+7. `evidence_effective_date`: the date the document's CONTENT is effective, as the extracts report it. When they differ, prefer the approval or issue date in the document's own front matter or revision history, and say so in `effective_date_source`. Return null when no extract reported one it could rely on. Do not estimate.
+
+Respond with JSON only, matching this schema:
+{json.dumps(ASSESSMENT_OUTPUT_SCHEMA, indent=2)}"""
+    return system_prompt, user_prompt
+
+
+def build_window_synthesis_prompt(
+    control_context: ControlContext,
+    window_start: str,
+    window_end: str,
+    frequency_used: str,
+    files: list[dict],
+    expected_artifact_types: list[dict],
+    artifact_type_coverage: dict,
+    assessment_date: str,
+    parts: List[tuple[str, Dict[str, Any]]],
+) -> tuple[str, str]:
+    """Combine the answers for a window's batches into one portfolio answer.
+
+    ``files`` lists every file shown to some batch: {file_id, filename,
+    source, uploaded_at, batches}. ``parts`` is ``[(label, answer)]`` where
+    ``answer`` is a parsed window assessment as a dict. The response follows
+    ``WINDOW_ASSESSMENT_OUTPUT_SCHEMA``.
+    """
+    controls_text = _control_requirements_block(control_context.controls)
+    objectives_text = _assessment_objectives_block(
+        control_context.objectives,
+        control_context.objectives_capped,
+        rigor=control_context.objective_rigor,
+    )
+    ao_ids = [obj["ao_id"] for obj in control_context.objectives]
+    file_ids = [f.get("file_id", "") for f in files]
+    date_line = f"\n\nToday's date is {assessment_date}. Evaluate all date references relative to this date." if assessment_date else ""
+
+    file_lines = [
+        f"- id={f.get('file_id', '')}: {f.get('filename', '')} "
+        f"(source={f.get('source', 'unknown')}, uploaded_at={f.get('uploaded_at', '')}; "
+        f"in {f.get('batches', '')})"
+        for f in files
+    ]
+    if expected_artifact_types:
+        cov_lines = []
+        for atype in expected_artifact_types:
+            key = atype.get("type", "")
+            cov = artifact_type_coverage.get(key, {})
+            mand = "mandatory" if atype.get("mandatory") else "optional"
+            marker = "PRESENT" if cov.get("present", False) else "MISSING"
+            cov_lines.append(f"- `{key}` ({mand}): {marker} ({cov.get('file_count', 0)} file(s))")
+        coverage = "## Artifact Type Coverage\n" + "\n".join(cov_lines) + "\n\n"
+    else:
+        coverage = ""
+
+    system_prompt = f"""You are a GRC (Governance, Risk, Compliance) evidence assessor for the Secure Controls Framework (SCF).{date_line}
+
+The files collected for one evidence item over a time window were too long for a single assessment call, so they were assessed in batches that together cover every file in full, each against the same SCF assessment objectives. You now combine those answers into the one answer the whole portfolio supports, naming the files each answer rests on.
+
+You use exactly the four designations the batches used: `appears_satisfied`, `gap_identified`, `not_applicable`, `cannot_assess`. You are ADVISORY: never use assessor vocabulary such as "satisfied", "other than satisfied", "finding", "nonconformity", "pass" or "fail".
+
+Respond with valid JSON matching the required schema. No prose outside the JSON."""
+
+    answers = "\n\n".join(_partial_answer_block(label, part, with_files=True) for label, part in parts)
+    rules = _COMBINE_RULES.format(count=len(ao_ids), whole="portfolio", parts="batches", part="batch")
+    user_prompt = f"""Combine the batch answers below into one assessment of the whole evidence portfolio.
+
+## Evidence Item
+- **Evidence ID:** {control_context.evidence_id}
+- **Artifact Title:** {control_context.artifact_title}
+- **Description:** {control_context.artifact_description}
+- **Area of Focus:** {control_context.area_of_focus}
+- **Assessment Date:** {assessment_date or "Not specified"}
+
+## Assessment Window
+- **Start:** {window_start}
+- **End:** {window_end}
+- **Frequency driving window size:** {frequency_used}
+
+## Files Assessed
+{chr(10).join(file_lines) if file_lines else "- (none)"}
+
+## Mapped Control Requirements
+{controls_text}
+
+## Assessment Objectives
+{objectives_text}
+
+{coverage}## Batch Answers
+{answers}
+
+## Instructions
+{rules}
+7. In `evidence_file_ids`, list the files each answer rests on, from the ids the batches cited. Use only these ids: {", ".join(file_ids) if file_ids else "(none)"}.
+8. In `file_effective_dates`, give each file the effective date the batches reported for it. A file split over two batches may have its date in either; use the one that comes from the document itself. Omit files no batch dated.
+9. Missing expected artifact types are a coverage gap of the portfolio: keep any such observation as a `coverage` finding.
+
+Respond with JSON only, matching this schema:
+{json.dumps(WINDOW_ASSESSMENT_OUTPUT_SCHEMA, indent=2)}"""
     return system_prompt, user_prompt

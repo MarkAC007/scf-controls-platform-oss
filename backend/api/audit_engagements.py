@@ -847,6 +847,13 @@ async def _fetch_evidence_by_scf(db: AsyncSession, org_id: UUID, scf_ids: set) -
     ``{scf_id: [live, non-deleted artifact dicts]}`` and
     ``{scf_id: [{evidence_id, artifact_title, area_of_focus}]}`` — every
     catalog evidence object mapped to the control, with or without artifacts.
+
+    Retired ERL rows (``status = 'deprecated'``) keep their old
+    ``control_mappings``, so read naively they come back as phantom requests
+    (2026.3: E-IAM-05/06/13 under IAC-02). They are dropped unless the
+    organisation holds artifacts under them, the same rule as evidence health
+    and the composite: org data always resolves, a retired request is never a
+    gap. The Control Library drawer and document generation already exclude them.
     """
     if not scf_ids:
         return {}, {}
@@ -858,11 +865,15 @@ async def _fetch_evidence_by_scf(db: AsyncSession, org_id: UUID, scf_ids: set) -
             SCFCatalogEvidence.control_mappings,
             SCFCatalogEvidence.artifact_title,
             SCFCatalogEvidence.area_of_focus,
+            SCFCatalogEvidence.status,
         )
     )
     scf_to_evidence_ids: dict = {}
     evidence_meta: dict = {}
-    for evidence_id, mappings, artifact_title, area_of_focus in catalog_result.fetchall():
+    retired_ids: set = set()
+    for evidence_id, mappings, artifact_title, area_of_focus, status in catalog_result.fetchall():
+        if status == "deprecated":
+            retired_ids.add(evidence_id)
         evidence_meta[evidence_id] = {
             "evidence_id": evidence_id,
             "artifact_title": artifact_title,
@@ -882,14 +893,9 @@ async def _fetch_evidence_by_scf(db: AsyncSession, org_id: UUID, scf_ids: set) -
             if evidence_id in evidence_meta:  # ignore ids the ERL does not carry
                 scf_to_evidence_ids.setdefault(scf, set()).add(evidence_id)
 
-    evidence_objects_by_scf = {
-        scf: [evidence_meta[eid] for eid in sorted(eids)]
-        for scf, eids in scf_to_evidence_ids.items()
-    }
-
     all_evidence_ids = {eid for eids in scf_to_evidence_ids.values() for eid in eids}
     if not all_evidence_ids:
-        return {}, evidence_objects_by_scf
+        return {}, {}
 
     file_result = await db.execute(
         select(
@@ -925,6 +931,16 @@ async def _fetch_evidence_by_scf(db: AsyncSession, org_id: UUID, scf_ids: set) -
             "effective_period_start": period_start,
             "effective_period_end": period_end,
         })
+
+    # Drop retired requests the organisation never collected against (see docstring).
+    for scf in list(scf_to_evidence_ids):
+        scf_to_evidence_ids[scf] -= retired_ids - files_by_evidence_id.keys()
+        if not scf_to_evidence_ids[scf]:
+            del scf_to_evidence_ids[scf]
+    evidence_objects_by_scf = {
+        scf: [evidence_meta[eid] for eid in sorted(eids)]
+        for scf, eids in scf_to_evidence_ids.items()
+    }
 
     evidence_by_scf: dict = {}
     for scf, evidence_ids in scf_to_evidence_ids.items():

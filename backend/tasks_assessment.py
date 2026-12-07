@@ -9,6 +9,7 @@ to avoid blocking the uvicorn event loop.
 Follows conventions from tasks_research.py and tasks_vendor_assessment.py.
 """
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -24,7 +25,9 @@ from sqlalchemy.orm import sessionmaker
 
 from services.assessment_prompts import (
     assemble_control_context_sync,
+    NO_CONTROLS_IN_SCOPE_REASON,
     build_assessment_prompt,
+    build_extract_synthesis_prompt,
     hash_prompt,
     ASSESSMENT_OUTPUT_SCHEMA,
     MAX_ASSESSMENT_OBJECTIVES,
@@ -41,6 +44,7 @@ from services.text_extraction_service import (
     extract_text_from_bytes,
     download_evidence_bytes,
 )
+from services.assessment_budget import group_to_fit, plan_extracts, run_in_parallel, text_budget
 from services.anthropic_response import extract_text
 from services.model_registry import cost_cents as model_cost_cents, resolve as resolve_model
 from services import jev_assessment
@@ -144,6 +148,7 @@ def is_cache_hit(
     current_context_hash: str,
     stored_file_sha256: Optional[str],
     current_prompt_version: str = PROMPT_VERSION,
+    stored_truncated: bool = False,
 ) -> bool:
     """True when a stored verdict can be reused instead of re-calling the model.
 
@@ -159,7 +164,13 @@ def is_cache_hit(
     with no recorded hash is a miss: reusing a verdict without being able to
     say what it was about is the thing this check exists to prevent, and the
     cost of getting it wrong is one extra assessment.
+
+    A verdict on a file that was cut short is never reused: it answered for
+    part of the file, and files are now assessed in full (see
+    services.assessment_budget), so the next run reads all of it.
     """
+    if stored_truncated:
+        return False
     if status not in CACHEABLE_STATUSES:
         return False
     if not prompt_hash:
@@ -286,11 +297,12 @@ def _call_llm(system_prompt: str, user_prompt: str, images=None) -> dict:
 @shared_task(
     bind=True,
     name="tasks_assessment.assess_evidence_task",
-    # 600/540 matches the platform's other model-calling tasks (recipe, vendor).
-    # 360/300 predates thinking models: an Opus 5 call that reasons over a dense
-    # document can legitimately run past 5 minutes without being stuck.
-    time_limit=600,
-    soft_time_limit=540,
+    # One call reasoning over a dense document can run past 5 minutes; a file
+    # longer than one call is several calls (four at a time) plus a combining
+    # call, so the limit is an hour. It must stay below the broker's
+    # visibility_timeout in celery_app.py (11400s).
+    time_limit=3600,
+    soft_time_limit=3300,
     autoretry_for=(Exception,),
     retry_backoff=True,
     retry_kwargs={"max_retries": MAX_RETRIES},
@@ -354,7 +366,7 @@ def assess_evidence_task(
         prior = session.execute(
             text("""
                 SELECT id, status, prompt_hash, prompt_version, control_context_hash,
-                       assessed_file_sha256, current_version_id, ao_findings
+                       assessed_file_sha256, current_version_id, ao_findings, truncated
                 FROM evidence_assessments
                 WHERE evidence_file_id = :file_id AND organization_id = :org_id
             """),
@@ -362,13 +374,38 @@ def assess_evidence_task(
         ).mappings().first()
 
         # Step 3: Assemble control context (needed to evaluate the cache gate)
-        control_context = assemble_control_context_sync(session, evidence_id)
+        control_context = assemble_control_context_sync(
+            session, evidence_id, organization_id=organization_id,
+        )
         if not control_context:
             _update_assessment_error(
                 session, evidence_file_id, organization_id, start_time,
                 "No catalog entry found for evidence ID — cannot assess without control context",
             )
             return {"status": "error", "message": "No control context"}
+
+        # No in-scope control asks for this evidence (deferred and not
+        # applicable controls are not assessed against): record that rather
+        # than assess the file against controls outside the organisation's scope.
+        if getattr(control_context, "scope_applied", False) and not control_context.controls:
+            _update_assessment_result(
+                session, evidence_file_id, organization_id, start_time,
+                status="unassessable",
+                relevance_score=None,
+                findings=[{
+                    "category": "error",
+                    "level": "info",
+                    "message": NO_CONTROLS_IN_SCOPE_REASON,
+                    "suggestion": (
+                        "Bring a control that asks for this evidence into scope, or stop "
+                        "tracking the evidence if nothing in scope needs it."
+                    ),
+                }],
+                summary="Not assessed: no in-scope control asks for this evidence.",
+                unassessable_reason=NO_CONTROLS_IN_SCOPE_REASON,
+                assessed_file_sha256=file_sha256,
+            )
+            return {"status": "unassessable", "message": NO_CONTROLS_IN_SCOPE_REASON}
 
         # Step 3b: Which engine this organisation has chosen in Settings. Read
         # per run, not per worker, so a change takes effect on the next file.
@@ -388,6 +425,7 @@ def assess_evidence_task(
             current_context_hash=control_context.context_hash,
             stored_file_sha256=prior["assessed_file_sha256"],
             current_prompt_version=current_prompt_version,
+            stored_truncated=bool(prior.get("truncated")),
         ):
             logger.info(
                 "assess_evidence_task[%s] cache hit for file=%s (status=%s) — skipping model call",
@@ -436,10 +474,20 @@ def assess_evidence_task(
         # Jev reads text: for an organisation on that engine pictures are
         # described and counted, not prepared for a model that will never
         # be shown them.
-        extracted = extract_text_from_bytes(
-            file_bytes, content_type, filename,
-            with_images=engine != jev_assessment.ENGINE_JEV,
-        )
+        # The LLM engine reads the whole file: every character and every
+        # picture. A file longer than one model call is split into extracts
+        # below and the answers combined (services.assessment_budget). Jev
+        # keeps the extractor's cut for now: its request has its own, smaller
+        # window and no combining step yet.
+        if engine == jev_assessment.ENGINE_JEV:
+            extracted = extract_text_from_bytes(
+                file_bytes, content_type, filename, with_images=False,
+            )
+        else:
+            extracted = extract_text_from_bytes(
+                file_bytes, content_type, filename,
+                max_length=None, picture_limit=None,
+            )
 
         # An extraction failure is not a compliance verdict. Images, xlsx, zip
         # and broken files used to be stored as 'insufficient' with score 0,
@@ -562,63 +610,72 @@ def assess_evidence_task(
                 "processing_time_ms": terminal.processing_time_ms,
             }
 
-        # Step 7: Build prompt
-        system_prompt, user_prompt = build_assessment_prompt(
-            control_context=control_context,
-            extracted_text=extracted.text,
-            filename=filename,
-            content_type=content_type,
-            assessment_date=assessment_date,
-            truncated=extracted.truncated,
-            picture_count=len(extracted.images),
-            visual_only=extracted.visual_only,
-            truncation_note=extracted.truncation_note,
-        )
-        prompt_hash_value = hash_prompt(system_prompt, user_prompt)
-
-        # Step 8: Log prompt for App Insights monitoring
-        logger.info(
-            "AI assessment prompt assembled",
-            extra={
-                "custom_dimensions": {
-                    "event_type": "ai_assessment_prompt",
-                    "evidence_file_id": evidence_file_id,
-                    "evidence_id": evidence_id,
-                    "organization_id": organization_id,
-                    "filename": filename,
-                    "content_type": content_type,
-                    "prompt_hash": prompt_hash_value,
-                    "control_context_hash": control_context.context_hash,
-                    "framework_version": control_context.framework_version,
-                    "control_count": len(control_context.controls),
-                    "objective_count": len(control_context.objectives),
-                    "objectives_capped": control_context.objectives_capped,
-                    "extracted_text_length": len(extracted.text),
-                    "extracted_text_truncated": extracted.truncated,
-                    "extraction_method": extracted.extraction_method,
-                    "picture_count": len(extracted.images),
-                    "model_id": resolve_model(MODEL_ROLE),
-                    "system_prompt": system_prompt,
-                    "user_prompt": user_prompt,
-                }
-            },
-        )
-
-        # Step 9: Call LLM. Failures raise from here — see LLMCallError /
-        # LLMUnavailableError and the handlers at the bottom of this task.
-        llm_result = (
-            _call_llm(system_prompt, user_prompt, images=extracted.images)
-            if extracted.images else _call_llm(system_prompt, user_prompt)
-        )
-
-        # Step 10: Parse. A response that does not satisfy the contract raises;
-        # nothing here manufactures a verdict the model did not give.
         prompted_ao_ids = [obj["ao_id"] for obj in control_context.objectives]
-        parsed = parse_assessment_v2(
-            llm_result["content"],
-            llm_result.get("stop_reason"),
-            prompted_ao_ids,
-        )
+        extracts = plan_extracts(extracted.text, extracted.images)
+        if len(extracts) > 1:
+            # Steps 7-10 per extract, then one combining call. Raises exactly
+            # as the single call does, so retries and error rows are the same.
+            parsed, llm_result, prompt_hash_value = _assess_in_extracts(
+                control_context, extracted, extracts, filename, content_type,
+                assessment_date, evidence_file_id, evidence_id, organization_id,
+            )
+        else:
+            # Step 7: Build prompt
+            system_prompt, user_prompt = build_assessment_prompt(
+                control_context=control_context,
+                extracted_text=extracted.text,
+                filename=filename,
+                content_type=content_type,
+                assessment_date=assessment_date,
+                truncated=extracted.truncated,
+                picture_count=len(extracted.images),
+                visual_only=extracted.visual_only,
+                truncation_note=extracted.truncation_note,
+            )
+            prompt_hash_value = hash_prompt(system_prompt, user_prompt)
+
+            # Step 8: Log prompt for App Insights monitoring
+            logger.info(
+                "AI assessment prompt assembled",
+                extra={
+                    "custom_dimensions": {
+                        "event_type": "ai_assessment_prompt",
+                        "evidence_file_id": evidence_file_id,
+                        "evidence_id": evidence_id,
+                        "organization_id": organization_id,
+                        "filename": filename,
+                        "content_type": content_type,
+                        "prompt_hash": prompt_hash_value,
+                        "control_context_hash": control_context.context_hash,
+                        "framework_version": control_context.framework_version,
+                        "control_count": len(control_context.controls),
+                        "objective_count": len(control_context.objectives),
+                        "objectives_capped": control_context.objectives_capped,
+                        "extracted_text_length": len(extracted.text),
+                        "extracted_text_truncated": extracted.truncated,
+                        "extraction_method": extracted.extraction_method,
+                        "picture_count": len(extracted.images),
+                        "model_id": resolve_model(MODEL_ROLE),
+                        "system_prompt": system_prompt,
+                        "user_prompt": user_prompt,
+                    }
+                },
+            )
+
+            # Step 9: Call LLM. Failures raise from here — see LLMCallError /
+            # LLMUnavailableError and the handlers at the bottom of this task.
+            llm_result = (
+                _call_llm(system_prompt, user_prompt, images=extracted.images)
+                if extracted.images else _call_llm(system_prompt, user_prompt)
+            )
+
+            # Step 10: Parse. A response that does not satisfy the contract raises;
+            # nothing here manufactures a verdict the model did not give.
+            parsed = parse_assessment_v2(
+                llm_result["content"],
+                llm_result.get("stop_reason"),
+                prompted_ao_ids,
+            )
 
         # Step 11: Derive the recorded status from the objective designations.
         # The model's own status is advisory and loses on disagreement — but
@@ -664,6 +721,8 @@ def assess_evidence_task(
             findings, extracted.truncated, len(extracted.text),
             note=extracted.truncation_note,
         )
+        if len(extracts) > 1:
+            findings.append(_extracts_finding(extracts, llm_result.get("call_count", 0)))
 
         # Price the model that ANSWERED — see services/model_registry.cost_cents.
         model_id = llm_result.get("model") or resolve_model(MODEL_ROLE)
@@ -847,6 +906,159 @@ def assess_evidence_task(
 
 TRUNCATION_FINDING_KEY = "truncated"
 TRUNCATION_CHARS_KEY = "truncated_at_chars"
+
+
+def _parsed_as_dict(parsed) -> dict:
+    """A parsed answer as the plain dict the combining prompt renders."""
+    effective = parsed.evidence_effective_date
+    return {
+        "summary": parsed.summary,
+        "relevance_score": parsed.relevance_score,
+        "evidence_effective_date": effective.isoformat() if effective else None,
+        "effective_date_source": parsed.effective_date_source,
+        "findings": parsed.findings,
+        "ao_findings": parsed.ao_findings,
+    }
+
+
+def _extract_range_label(first: int, last: int) -> str:
+    return f"Extract {first}" if first == last else f"Extracts {first} to {last}"
+
+
+def _assess_in_extracts(
+    control_context, extracted, extracts, filename: str, content_type: str,
+    assessment_date: str, evidence_file_id: str, evidence_id: str, organization_id: str,
+):
+    """Assess a file too long for one call: every extract, then one combined answer.
+
+    Each extract is assessed against every objective on its own, then a
+    combining call reads all the answers and gives the one the whole file
+    supports, in the same schema as a single call. When the answers do not
+    fit one combining call they are combined in consecutive groups first,
+    and the groups' answers combined again, until one remains.
+
+    Returns ``(parsed, llm_result, prompt_hash)``: the final parsed answer, a
+    result dict whose token counts are the totals over every call, and a hash
+    over every prompt sent. Raises as ``_call_llm`` and ``parse_assessment_v2``
+    do, so a failure anywhere is retried or recorded exactly as a single call's.
+    """
+    ao_ids = [obj["ao_id"] for obj in control_context.objectives]
+    hashes: list = []
+    totals = {"input_tokens": 0, "output_tokens": 0, "model": None, "stop_reason": None}
+
+    def call(system_prompt, user_prompt, images=None):
+        """One model call; the totals are added by ``tally`` in prompt order."""
+        result = (
+            _call_llm(system_prompt, user_prompt, images=images)
+            if images else _call_llm(system_prompt, user_prompt)
+        )
+        return hash_prompt(system_prompt, user_prompt), result
+
+    def tally(prompt_hash, result):
+        hashes.append(prompt_hash)
+        totals["input_tokens"] += result.get("input_tokens", 0) or 0
+        totals["output_tokens"] += result.get("output_tokens", 0) or 0
+        totals["model"] = result.get("model") or totals["model"]
+        totals["stop_reason"] = result.get("stop_reason")
+
+    logger.info(
+        "AI assessment in %d extracts: file=%s, %d characters, %d pictures",
+        len(extracts), evidence_file_id, len(extracted.text), len(extracted.images),
+        extra={"custom_dimensions": {
+            "event_type": "ai_assessment_extracts",
+            "evidence_file_id": evidence_file_id,
+            "evidence_id": evidence_id,
+            "organization_id": organization_id,
+            "extract_count": len(extracts),
+            "extracted_text_length": len(extracted.text),
+            "picture_count": len(extracted.images),
+            "text_budget": text_budget(),
+        }},
+    )
+
+    def assess_extract(extract):
+        system_prompt, user_prompt = build_assessment_prompt(
+            control_context=control_context,
+            extracted_text=extract.text,
+            filename=filename,
+            content_type=content_type,
+            assessment_date=assessment_date,
+            truncated=extracted.truncated,
+            picture_count=len(extract.images),
+            visual_only=extracted.visual_only,
+            truncation_note=extracted.truncation_note,
+            extract_label=extract.describe(),
+        )
+        prompt_hash, result = call(system_prompt, user_prompt, images=extract.images)
+        parsed = parse_assessment_v2(result["content"], result.get("stop_reason"), ao_ids)
+        return prompt_hash, result, parsed
+
+    # (first extract, last extract, answer) in document order. The extracts
+    # are assessed several at a time; a failure in any raises as before.
+    answers = []
+    for extract, (prompt_hash, result, parsed) in zip(
+        extracts, run_in_parallel(assess_extract, extracts),
+    ):
+        tally(prompt_hash, result)
+        answers.append((extract.index, extract.index, _parsed_as_dict(parsed)))
+
+    budget = text_budget()
+    while True:
+        sizes = [len(json.dumps(answer, default=str)) for _, _, answer in answers]
+        groups = group_to_fit(sizes, budget)
+        if len(groups) == 1 or len(groups) == len(answers):
+            # One combining call for everything. (When no two answers fit
+            # together, grouping cannot shrink the set; combining them all at
+            # once is the only step left, and each answer is far smaller than
+            # the extract it came from.)
+            groups = [list(range(len(answers)))]
+        combined = []
+        for group in groups:
+            first, last = answers[group[0]][0], answers[group[-1]][1]
+            parts = [
+                (_extract_range_label(answers[i][0], answers[i][1]), answers[i][2])
+                for i in group
+            ]
+            system_prompt, user_prompt = build_extract_synthesis_prompt(
+                control_context, filename, content_type, assessment_date, parts,
+                char_total=len(extracted.text), picture_total=len(extracted.images),
+            )
+            prompt_hash, result = call(system_prompt, user_prompt)
+            tally(prompt_hash, result)
+            parsed = parse_assessment_v2(result["content"], result.get("stop_reason"), ao_ids)
+            combined.append((first, last, parsed))
+        if len(combined) == 1:
+            final = combined[0][2]
+            break
+        answers = [(first, last, _parsed_as_dict(parsed)) for first, last, parsed in combined]
+
+    prompt_hash_value = hashlib.sha256("".join(hashes).encode()).hexdigest()
+    llm_result = {
+        "model": totals["model"],
+        "input_tokens": totals["input_tokens"],
+        "output_tokens": totals["output_tokens"],
+        "stop_reason": totals["stop_reason"],
+        "call_count": len(hashes),
+    }
+    return final, llm_result, prompt_hash_value
+
+
+def _extracts_finding(extracts, call_count: int) -> dict:
+    """Say plainly that a long file was read in full, and how."""
+    total_chars = extracts[0].char_total if extracts else 0
+    pictures = extracts[0].picture_total if extracts else 0
+    size = f"{total_chars:,} characters"
+    if pictures:
+        size += f" and {pictures} picture{'s' if pictures != 1 else ''}"
+    return {
+        "category": "completeness",
+        "level": "info",
+        "message": (
+            f"This document ({size}) is longer than one assessment call carries, so it was "
+            f"assessed in full as {len(extracts)} extracts and the answers combined "
+            f"({call_count} model calls)."
+        ),
+    }
 
 
 def _with_truncation_finding(

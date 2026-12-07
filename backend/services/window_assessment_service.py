@@ -22,7 +22,7 @@ import logging
 import os
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
@@ -35,7 +35,9 @@ from catalog_models import SCFCatalogControl, SCFCatalogEvidence
 from models import EvidenceFile, EvidenceTracking, EvidenceWindowAssessment
 from services.assessment_prompts import (
     assemble_control_context_sync,
+    NO_CONTROLS_IN_SCOPE_REASON,
     build_window_assessment_prompt,
+    build_window_synthesis_prompt,
     hash_prompt,
     WINDOW_PROMPT_VERSION,
     WINDOW_SCHEMA_VERSION,
@@ -51,6 +53,7 @@ from services.text_extraction_service import (
     download_evidence_bytes,
     extract_text_from_bytes,
 )
+from services.assessment_budget import MIN_TEXT_BUDGET, group_to_fit, run_in_parallel, split_text, text_budget
 from services.validation_service import STALENESS_THRESHOLDS
 from services.frequency_vocabulary import UI_OPTIONS, normalize as normalize_frequency
 from services.anthropic_response import extract_text
@@ -75,19 +78,23 @@ MAX_OUTPUT_TOKENS = 32000
 # corrupt every cost figure. Neither belongs at a call site.
 MODEL_ROLE = "evidence_assessment"
 
-# Upper bound on extracted text per file (characters) so the prompt stays
-# within a reasonable token budget when a window has many files.
-PER_FILE_TEXT_CAP = 20_000
-
-# Upper bound on extracted text across the whole window (characters). A
-# monthly window on a daily collector held 22 files in production (#569);
-# at the per-file cap alone that is 440k characters, past what one prompt
-# should carry. Identical payloads are collapsed first (see
-# _plan_prompt_content), then representatives are admitted newest-first
-# until this budget is spent, and whatever was not shown is disclosed on the
-# row. Roughly 40k tokens; comfortably inside the model's context beside a
-# 60-objective prompt and MAX_OUTPUT_TOKENS of thinking + answer.
-WINDOW_TEXT_BUDGET = int(os.getenv("WINDOW_ASSESSMENT_TEXT_BUDGET") or "150000")
+# Every file in a window is read in full. Identical payloads are collapsed
+# first (see _plan_prompt_content); the representatives' text is then packed
+# into batches of at most this many characters, a file longer than a batch
+# being split into parts at paragraph breaks. One batch is one model call
+# exactly as before; several are each assessed and the answers combined (see
+# _assess_in_batches). Nothing is left out to fit.
+#
+# WINDOW_ASSESSMENT_TEXT_BUDGET overrides the window's batch size; unset, it
+# is the evidence-wide EVIDENCE_ASSESSMENT_TEXT_BUDGET (services.assessment_budget).
+def window_text_budget() -> int:
+    raw = (os.getenv("WINDOW_ASSESSMENT_TEXT_BUDGET") or "").strip()
+    if raw:
+        try:
+            return max(MIN_TEXT_BUDGET, int(raw.replace("_", "").replace(",", "")))
+        except ValueError:
+            logger.warning("WINDOW_ASSESSMENT_TEXT_BUDGET=%r is not a number; ignored", raw)
+    return text_budget()
 
 # Self-hosted installs ship the catalog with `required_artifact_types` empty:
 # the shipped catalog data carries no artifact-type extraction, and the
@@ -280,21 +287,30 @@ def _fetch_webhook_sources_for_files(session: Session, file_ids: list[UUID]) -> 
     return out
 
 
-def _build_expected_artifact_types(session: Session, evidence_id: str) -> list[dict]:
-    """Union required_artifact_types across all controls mapped to the evidence.
+def _build_expected_artifact_types(
+    session: Session,
+    evidence_id: str,
+    control_ids: Optional[list[str]] = None,
+) -> list[dict]:
+    """Union required_artifact_types across the controls assessed for the evidence.
+
+    ``control_ids`` are the controls the assessment runs against (the
+    organisation's assessed in-scope controls). When omitted, the catalogue's
+    global mapping for the evidence is used, which only scope-free callers
+    should rely on.
 
     Controls whose artifact types were never extracted are extracted lazily
     here and cached on the control row (see _artifact_types_for_control).
     Deduplicates by `type`. If a type appears in multiple controls, the
     most-demanding metadata wins (mandatory=True sticks, highest weight sticks).
     """
-    catalog = session.execute(
-        select(SCFCatalogEvidence).where(SCFCatalogEvidence.evidence_id == evidence_id)
-    ).scalar_one_or_none()
-    if catalog is None:
-        return []
-
-    control_ids = catalog.control_mappings or []
+    if control_ids is None:
+        catalog = session.execute(
+            select(SCFCatalogEvidence).where(SCFCatalogEvidence.evidence_id == evidence_id)
+        ).scalar_one_or_none()
+        if catalog is None:
+            return []
+        control_ids = catalog.control_mappings or []
     if not control_ids:
         return []
 
@@ -491,8 +507,13 @@ def _compute_window_hash(
     window_start: datetime,
     window_end: datetime,
     files: list[_FileInWindow],
+    control_context_hash: Optional[str] = None,
 ) -> str:
     """SHA-256 fingerprint of the window's file set for cache invalidation.
+
+    ``control_context_hash`` covers the controls the window is assessed
+    against, which follow the organisation's scope; with it in the hash, a
+    scope change misses the cache and the window is assessed afresh.
 
     Salted with WINDOW_PROMPT_VERSION (not the per-file PROMPT_VERSION) so a
     window prompt change re-assesses windows without disturbing per-file
@@ -500,6 +521,8 @@ def _compute_window_hash(
     the same file selected for a different reason is rendered differently.
     """
     parts = [evidence_id, window_start.isoformat(), window_end.isoformat(), WINDOW_PROMPT_VERSION]
+    if control_context_hash:
+        parts.append(f"ctx:{control_context_hash}")
     for f in sorted(files, key=lambda x: str(x.id)):
         parts.append(f"{f.sha256_hash or f.id}:{f.membership_rule}")
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
@@ -629,12 +652,39 @@ def _window_text(extracted) -> str:
     return text
 
 
-def _apply_text_budget(f: _FileInWindow, text_value: str, budget_left: int) -> tuple[str, int]:
-    """Cut one file's text to the per-file cap and the remaining budget."""
-    allowed = min(PER_FILE_TEXT_CAP, max(budget_left, 0))
-    cut = text_value[:allowed]
-    f.truncated = len(text_value) > len(cut)
-    return cut, budget_left - len(cut)
+def _plan_batches(files: list[_FileInWindow], budget: int) -> list[list[tuple[_FileInWindow, int, int]]]:
+    """Pack the shown files' text into batches of at most ``budget`` characters.
+
+    Each entry is ``(file, start, end)``: a span of that file's text. A file
+    that fits in the room left joins the current batch whole; a longer one
+    starts a fresh batch and is split into parts at paragraph breaks
+    (``split_text``), every part assessed. Files keep their newest-first
+    order, and every character of every file is in exactly one batch.
+    """
+    batches: list[list[tuple[_FileInWindow, int, int]]] = []
+    current: list[tuple[_FileInWindow, int, int]] = []
+    used = 0
+    for f in files:
+        size = len(f.extracted_text or "")
+        if size <= budget - used or (not current and size <= budget):
+            current.append((f, 0, size))
+            used += size
+            continue
+        if size <= budget:
+            batches.append(current)
+            current, used = [(f, 0, size)], size
+            continue
+        if current:
+            batches.append(current)
+            current, used = [], 0
+        spans = split_text(f.extracted_text, budget)
+        for start, end in spans[:-1]:
+            batches.append([(f, start, end)])
+        start, end = spans[-1]
+        current, used = [(f, start, end)], end - start
+    if current or not batches:
+        batches.append(current)
+    return batches
 
 
 def _text_budget_finding(files: list[_FileInWindow]) -> Optional[dict]:
@@ -654,7 +704,7 @@ def _text_budget_finding(files: list[_FileInWindow]) -> Optional[dict]:
         parts.append(
             f"{len(omitted)} file(s) were counted for coverage but their content was not "
             f"sent to the model because the window exceeded the text budget of "
-            f"{WINDOW_TEXT_BUDGET:,} characters: {', '.join(str(f.id) for f in omitted)}."
+            f"{window_text_budget():,} characters: {', '.join(str(f.id) for f in omitted)}."
         )
     return {
         "category": "coverage",
@@ -667,6 +717,14 @@ def _text_budget_finding(files: list[_FileInWindow]) -> Optional[dict]:
         "duplicate_file_ids": [str(f.id) for f in duplicates],
         "omitted_file_ids": [str(f.id) for f in omitted],
     }
+
+
+def _membership_was_partial(membership) -> bool:
+    """True when a stored window verdict saw only part of its files' text."""
+    for entry in (membership or {}).values():
+        if isinstance(entry, dict) and (entry.get("truncated") or entry.get("omitted_reason")):
+            return True
+    return False
 
 
 def _membership_snapshot(files: list[_FileInWindow]) -> dict:
@@ -834,6 +892,171 @@ def _call_llm(system_prompt: str, user_prompt: str) -> Optional[dict]:
         return None
 
 
+@dataclass
+class _WindowOutcome:
+    """What one or more model calls for a window came to."""
+    parsed: Optional[ParsedWindowAssessment] = None
+    error: Optional[str] = None
+    model: Optional[str] = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    calls: int = 0
+    prompt_hash: Optional[str] = None
+    hashes: list = field(default_factory=list)
+
+    def add(self, llm: dict) -> None:
+        self.calls += 1
+        self.model = llm.get("model") or self.model
+        self.input_tokens += llm.get("input_tokens", 0) or 0
+        self.output_tokens += llm.get("output_tokens", 0) or 0
+
+    def absorb(self, other: "_WindowOutcome") -> None:
+        """Add another outcome's calls, tokens and prompt hashes to this one."""
+        self.calls += other.calls
+        self.model = other.model or self.model
+        self.input_tokens += other.input_tokens
+        self.output_tokens += other.output_tokens
+        self.hashes.extend(other.hashes)
+
+
+def _assess_once(system_prompt, user_prompt, ao_ids, file_ids, outcome: Optional[_WindowOutcome] = None) -> _WindowOutcome:
+    """One window call and its parse; failures come back as ``error``."""
+    outcome = outcome or _WindowOutcome()
+    outcome.hashes.append(hash_prompt(system_prompt, user_prompt))
+    llm = _call_llm(system_prompt, user_prompt)
+    if llm is None:
+        outcome.error = "LLM call failed — AI window assessment unavailable"
+        return outcome
+    outcome.add(llm)
+    try:
+        outcome.parsed = parse_window_assessment_v2(
+            llm.get("content") or "", llm.get("stop_reason"), ao_ids, file_ids,
+        )
+    except AssessmentParseError as exc:
+        # An answer that cannot be read is recorded as exactly that. The row
+        # says error and why; it does not carry a status the model never gave.
+        outcome.error = f"AI response could not be used: {exc.reason}"
+    return outcome
+
+
+def _window_answer_dict(parsed: ParsedWindowAssessment) -> dict:
+    return {
+        "summary": parsed.summary,
+        "relevance_score": parsed.relevance_score,
+        "findings": parsed.findings,
+        "ao_findings": parsed.ao_findings,
+        "file_effective_dates": parsed.file_effective_dates,
+    }
+
+
+def _batches_finding(files: list[_FileInWindow], batches: list) -> dict:
+    split = sorted({str(f.id) for batch in batches for f, start, end in batch
+                    if end - start < len(f.extracted_text or "")})
+    message = (
+        f"The {len(files)} file(s) shown in this window hold "
+        f"{sum(len(f.extracted_text or '') for f in files):,} characters, more than one "
+        f"assessment call carries, so they were assessed in full in {len(batches)} batches "
+        "and the answers combined."
+    )
+    if split:
+        message += f" Split across batches: {', '.join(split)}."
+    return {"category": "completeness", "level": "info", "message": message}
+
+
+def _assess_in_batches(
+    batches, file_entry, prompt_args: dict, shown_files: list[_FileInWindow],
+    ao_ids: list, organization_id, evidence_id: str,
+) -> _WindowOutcome:
+    """Assess a window too long for one call: each batch, then one combined answer.
+
+    Each batch is a window prompt over its files (or parts of files), told
+    it is one of several. The combining call reads every batch's answer and
+    returns one in the window schema, citing any shown file. When the answers
+    do not fit one combining call they are combined in groups first.
+    """
+    outcome = _WindowOutcome()
+    total = len(batches)
+    logger.info(
+        "Window assessment in %d batches org=%s evidence=%s files=%d",
+        total, organization_id, evidence_id, len(shown_files),
+    )
+    sizes = {f.id: len(f.extracted_text or "") for f in shown_files}
+    where: dict = {}
+    prompts = []
+    for k, batch in enumerate(batches, start=1):
+        entries = []
+        for f, start, end in batch:
+            where.setdefault(f.id, []).append(k)
+            part = None
+            if end - start < sizes[f.id]:
+                part = f"characters {start + 1:,} to {end:,} of {sizes[f.id]:,}"
+            entries.append(file_entry(f, start, end, part))
+        label = f"batch {k} of {total} ({len(entries)} file part(s))"
+        system_prompt, user_prompt = build_window_assessment_prompt(
+            files=entries, batch_label=label,
+            window_file_count=len(prompt_args.get("omitted_files") or []) + len(shown_files),
+            **prompt_args,
+        )
+        prompts.append((system_prompt, user_prompt, [e["file_id"] for e in entries]))
+
+    # Batches are assessed several at a time, each into its own outcome, and
+    # folded together in batch order so totals and the prompt hash are stable.
+    results = run_in_parallel(lambda p: _assess_once(p[0], p[1], ao_ids, p[2]), prompts)
+    answers = []  # (first batch, last batch, answer dict)
+    for k, result in enumerate(results, start=1):
+        outcome.absorb(result)
+        if result.error is not None:
+            outcome.error = f"{result.error} (batch {k} of {total})"
+            return outcome
+        answers.append((k, k, _window_answer_dict(result.parsed)))
+
+    def batches_text(fid) -> str:
+        ks = where.get(fid, [])
+        return "batch " + ", ".join(str(k) for k in ks) if len(ks) == 1 else "batches " + ", ".join(str(k) for k in ks)
+
+    file_list = [
+        {
+            "file_id": str(f.id),
+            "filename": f.filename,
+            "source": f.source_label,
+            "uploaded_at": f.uploaded_at.isoformat() if f.uploaded_at else "",
+            "batches": batches_text(f.id),
+        }
+        for f in shown_files
+    ]
+    shown_ids = [str(f.id) for f in shown_files]
+    budget = window_text_budget()
+    while True:
+        groups = group_to_fit([len(json.dumps(a, default=str)) for _, _, a in answers], budget)
+        if len(groups) == 1 or len(groups) == len(answers):
+            groups = [list(range(len(answers)))]
+        combined = []
+        for group in groups:
+            first, last = answers[group[0]][0], answers[group[-1]][1]
+            parts = [
+                (f"Batch {answers[i][0]}" if answers[i][0] == answers[i][1]
+                 else f"Batches {answers[i][0]} to {answers[i][1]}", answers[i][2])
+                for i in group
+            ]
+            system_prompt, user_prompt = build_window_synthesis_prompt(
+                prompt_args["control_context"], prompt_args["window_start"],
+                prompt_args["window_end"], prompt_args["frequency_used"], file_list,
+                prompt_args["expected_artifact_types"], prompt_args["artifact_type_coverage"],
+                prompt_args["assessment_date"], parts,
+            )
+            _assess_once(system_prompt, user_prompt, ao_ids, shown_ids, outcome)
+            if outcome.error is not None:
+                outcome.error = f"{outcome.error} (combining step)"
+                return outcome
+            combined.append((first, last, outcome.parsed))
+        if len(combined) == 1:
+            outcome.parsed = combined[0][2]
+            break
+        answers = [(first, last, _window_answer_dict(p)) for first, last, p in combined]
+    outcome.prompt_hash = hashlib.sha256("".join(outcome.hashes).encode()).hexdigest()
+    return outcome
+
+
 def _derive_window_status(
     parsed: ParsedWindowAssessment,
     sample_insufficient: bool,
@@ -900,8 +1123,22 @@ def assess_window(
         session, organization_id, evidence_id, window_start, window_end,
     )
 
-    # Expected artifact types (union across mapped controls)
-    expected_types = _build_expected_artifact_types(session, evidence_id)
+    # The controls this window is assessed against: the organisation's
+    # in-scope controls that ask for this evidence, less deferred and not
+    # applicable ones. Everything control-shaped below comes from this one
+    # list, never from the catalogue's global mapping.
+    control_context = assemble_control_context_sync(
+        session, evidence_id, organization_id=organization_id,
+    )
+
+    # Expected artifact types (union across the assessed controls)
+    expected_types = (
+        _build_expected_artifact_types(
+            session, evidence_id,
+            control_ids=[c["scf_id"] for c in control_context.controls],
+        )
+        if control_context is not None else []
+    )
 
     # Look up webhook-payload sources in one batch
     webhook_sources = _fetch_webhook_sources_for_files(
@@ -946,15 +1183,12 @@ def assess_window(
             content_hash=getattr(f, "computed_sha256", None) or f.sha256_hash,
         ))
 
-    # Collapse identical payloads before touching storage, then extract text
-    # for the representatives until the window's text budget is spent.
+    # Collapse identical payloads before touching storage, then extract the
+    # whole text of every representative. Nothing is cut or left out here;
+    # a window longer than one call is assessed in batches below.
     _plan_prompt_content(files_in_window)
-    budget_left = WINDOW_TEXT_BUDGET
     for f in files_in_window:
         if f.represented_by is not None:
-            continue
-        if budget_left <= 0:
-            f.omitted_reason = "text_budget"
             continue
         raw = download_evidence_bytes(
             f.s3_key,
@@ -966,16 +1200,20 @@ def assess_window(
             # Text only: this view never sends pictures, so none are prepared.
             extracted = extract_text_from_bytes(
                 data=raw, content_type=f.content_type, filename=f.filename,
-                with_images=False,
+                max_length=None, with_images=False,
             )
             extracted_text = _window_text(extracted)
-        f.extracted_text, budget_left = _apply_text_budget(f, extracted_text, budget_left)
+            f.truncated = bool(getattr(extracted, "truncated", False))
+        f.extracted_text = extracted_text
 
     # Coverage counts every member file, shown or not.
     source_coverage, artifact_type_coverage = _compute_coverage(files_in_window, expected_types)
 
     # Compute window hash for cache lookup
-    window_hash = _compute_window_hash(evidence_id, window_start, window_end, files_in_window)
+    window_hash = _compute_window_hash(
+        evidence_id, window_start, window_end, files_in_window,
+        control_context_hash=control_context.context_hash if control_context is not None else None,
+    )
 
     # Upsert skeleton record (status=processing)
     assessment = session.execute(
@@ -992,6 +1230,9 @@ def assess_window(
         assessment
         and assessment.window_hash == window_hash
         and assessment.status in ("sufficient", "partial", "insufficient", "insufficient_sample", "unassessable")
+        # A verdict on a window that was cut or left files out answered for
+        # part of it; windows are now read in full, so it is assessed again.
+        and not _membership_was_partial(assessment.file_membership)
     ):
         logger.info(
             "Window assessment cache hit for org=%s evidence=%s hash=%s",
@@ -1089,13 +1330,46 @@ def assess_window(
     if budget_note is not None:
         pre_findings.append(budget_note)
 
-    # Build control context & prompt
-    control_context = assemble_control_context_sync(session, evidence_id)
+    # Control context was assembled above, before the artifact types
     if control_context is None:
         _finalise_error(
             session, assessment, start_time,
             "No catalog entry found for evidence ID — cannot assess without control context",
         )
+        return assessment
+
+    # No in-scope control asks for this evidence: there is nothing to assess
+    # it against, and assessing it against the catalogue's mapping instead
+    # is exactly what scope exists to prevent. Recorded, not modelled.
+    if getattr(control_context, "scope_applied", False) and not control_context.controls:
+        assessment.status = "unassessable"
+        assessment.unassessable_reason = NO_CONTROLS_IN_SCOPE_REASON
+        assessment.relevance_score = None
+        assessment.findings = _compose_findings(
+            [{
+                "category": "coverage",
+                "level": "info",
+                "message": NO_CONTROLS_IN_SCOPE_REASON,
+                "suggestion": (
+                    "Bring a control that asks for this evidence into scope, or stop "
+                    "tracking the evidence if nothing in scope needs it."
+                ),
+            }],
+            prior_review_note,
+            [],
+        )
+        assessment.summary = "Not assessed: no in-scope control asks for this evidence."
+        assessment.prompt_hash = None
+        assessment.prompt_version = WINDOW_PROMPT_VERSION
+        assessment.control_context_hash = control_context.context_hash
+        assessment.framework_version = control_context.framework_version
+        assessment.model_id = None
+        assessment.input_token_count = 0
+        assessment.output_token_count = 0
+        assessment.cost_cents = Decimal("0.0000")
+        assessment.processing_time_ms = int((time.monotonic() - start_time) * 1000)
+        assessment.assessed_at = datetime.utcnow()
+        _write_window_terminal_verdict(session, assessment)
         return assessment
 
     shown_files = [
@@ -1108,31 +1382,33 @@ def assess_window(
             represented.setdefault(f.represented_by, []).append(str(f.id))
 
     assessment_date = datetime.utcnow().strftime("%Y-%m-%d")
-    system_prompt, user_prompt = build_window_assessment_prompt(
+
+    def file_entry(f: _FileInWindow, start: int = 0, end: Optional[int] = None, part: Optional[str] = None) -> dict:
+        text_value = f.extracted_text or ""
+        return {
+            "file_id": str(f.id),
+            "filename": f.filename,
+            "content_type": f.content_type,
+            "source": f.source_label,
+            "uploaded_at": f.uploaded_at.isoformat() if f.uploaded_at else "",
+            "text": text_value[start:end] if end is not None else text_value,
+            "truncated": f.truncated,
+            "effective_period_start": (
+                f.effective_period_start.isoformat() if f.effective_period_start else None
+            ),
+            "effective_period_end": (
+                f.effective_period_end.isoformat() if f.effective_period_end else None
+            ),
+            "membership_rule": f.membership_rule,
+            "represents": represented.get(f.id, []),
+            "part": part,
+        }
+
+    prompt_args = dict(
         control_context=control_context,
         window_start=window_start.isoformat(),
         window_end=window_end.isoformat(),
         frequency_used=frequency_used,
-        files=[
-            {
-                "file_id": str(f.id),
-                "filename": f.filename,
-                "content_type": f.content_type,
-                "source": f.source_label,
-                "uploaded_at": f.uploaded_at.isoformat() if f.uploaded_at else "",
-                "text": f.extracted_text,
-                "truncated": f.truncated,
-                "effective_period_start": (
-                    f.effective_period_start.isoformat() if f.effective_period_start else None
-                ),
-                "effective_period_end": (
-                    f.effective_period_end.isoformat() if f.effective_period_end else None
-                ),
-                "membership_rule": f.membership_rule,
-                "represents": represented.get(f.id, []),
-            }
-            for f in shown_files
-        ],
         expected_artifact_types=expected_types,
         source_coverage=source_coverage,
         artifact_type_coverage=artifact_type_coverage,
@@ -1148,6 +1424,13 @@ def assess_window(
             for f in files_in_window
             if f.omitted_reason is not None
         ],
+    )
+    batches = _plan_batches(shown_files, window_text_budget())
+    if len(batches) > 1:
+        pre_findings.append(_batches_finding(shown_files, batches))
+    # The single-batch prompt is the window prompt exactly as it always was.
+    system_prompt, user_prompt = build_window_assessment_prompt(
+        files=[file_entry(f) for f in shown_files], **prompt_args,
     )
     prompt_hash_value = hash_prompt(system_prompt, user_prompt)
 
@@ -1180,39 +1463,34 @@ def assess_window(
         _write_window_terminal_verdict(session, assessment)
         return assessment
 
-    llm = _call_llm(system_prompt, user_prompt)
-    if llm is None:
-        _finalise_error(
-            session, assessment, start_time,
-            "LLM call failed — AI window assessment unavailable",
-            prompt_hash=prompt_hash_value,
-            control_context_hash=control_context.context_hash,
-            framework_version=control_context.framework_version,
-        )
-        return assessment
-
     prompted_ao_ids = [obj["ao_id"] for obj in control_context.objectives]
-    try:
-        parsed = parse_window_assessment_v2(
-            llm.get("content") or "",
-            llm.get("stop_reason"),
-            prompted_ao_ids,
-            [str(f.id) for f in shown_files],
+    shown_ids = [str(f.id) for f in shown_files]
+    if len(batches) > 1:
+        outcome = _assess_in_batches(
+            batches, file_entry, prompt_args, shown_files, prompted_ao_ids,
+            organization_id, evidence_id,
         )
-    except AssessmentParseError as exc:
-        # An answer that cannot be read is recorded as exactly that. The row
-        # says error and why; it does not carry a status the model never gave.
+    else:
+        outcome = _assess_once(system_prompt, user_prompt, prompted_ao_ids, shown_ids)
+    if len(batches) > 1:
+        prompt_hash_value = outcome.prompt_hash or prompt_hash_value
+    if outcome.error is not None:
         _finalise_error(
-            session, assessment, start_time,
-            f"AI response could not be used: {exc.reason}",
+            session, assessment, start_time, outcome.error,
             prompt_hash=prompt_hash_value,
             control_context_hash=control_context.context_hash,
             framework_version=control_context.framework_version,
-            model_id=llm.get("model"),
-            input_tokens=llm.get("input_tokens"),
-            output_tokens=llm.get("output_tokens"),
+            model_id=outcome.model,
+            input_tokens=outcome.input_tokens if outcome.calls else None,
+            output_tokens=outcome.output_tokens if outcome.calls else None,
         )
         return assessment
+    parsed = outcome.parsed
+    llm = {
+        "model": outcome.model,
+        "input_tokens": outcome.input_tokens,
+        "output_tokens": outcome.output_tokens,
+    }
 
     status, unassessable_reason, coercion_note = _derive_window_status(parsed, sample_insufficient)
 

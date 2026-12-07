@@ -30,6 +30,7 @@ import OutlineCount from './OutlineCount'
 import SectionDecision from './SectionDecision'
 import { sliceSections } from './sectionText'
 import { useResolveSection } from './useResolveSection'
+import { docVersionLabel } from './docVersion'
 
 interface Props {
   organizationId: string
@@ -215,7 +216,7 @@ export default function DocumentEditor({
         <div className="doc-editor-title">
           <h1>{doc.title}</h1>
           <span className="doc-editor-meta">
-            v{doc.generation_version}
+            v{docVersionLabel(doc.generation_version)}
             {doc.catalog_version && ` · SCF ${doc.catalog_version}`}
           </span>
         </div>
@@ -328,7 +329,7 @@ export default function DocumentEditor({
                   {v.created_at ? new Date(v.created_at).toLocaleString('en-GB') : '—'}
                 </span>
                 <span>
-                  v{v.version}
+                  v{docVersionLabel(v.version)}
                   {v.model_id && ` · ${v.model_id}`}
                 </span>
               </li>

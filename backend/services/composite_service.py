@@ -760,7 +760,9 @@ def recompute_control_composite_task(
 
         if payload["composite_status"] == "insufficient" and prior_status != "insufficient":
             _raise_composite_deficiency(session, org_uuid, scf_id)
-            create_composite_insufficient_notifications_sync(session, org_uuid, scf_id)
+            create_composite_insufficient_notifications_sync(
+                session, org_uuid, scf_id, payload.get("mandatory_gaps"),
+            )
 
         # Structured per-compute log line (§7) — JSON for easy grep.
         logger.info(
@@ -986,9 +988,35 @@ def _after_commit_handler(session: Session) -> None:
         for ev_id, mappings in rows:
             evidence_to_scf[ev_id] = list(mappings or [])
 
+        # Only the organisation's assessed in-scope controls get a composite:
+        # selected, active in the current catalogue, and not deferred or not
+        # applicable. Retired catalogue rows keep their old links, so a
+        # retired evidence item can still name a retired control. The same rule decides
+        # which controls an assessment is made against, so a roll-up is never
+        # queued for a control the verdict did not consider.
+        org_ids = list({str(k[0]) for k in by_evidence})
+        assessed: Dict[str, set] = {}
+        for org_id, scf_id in resolver_session.execute(
+            text(
+                """
+                SELECT sc.organization_id, sc.scf_id
+                  FROM scoped_controls sc
+                  JOIN scf_catalog_controls cc
+                    ON cc.scf_id = sc.scf_id AND cc.status = 'active'
+                 WHERE sc.organization_id::text = ANY(:org_ids)
+                   AND sc.selected = true
+                   AND (sc.implementation_status IS NULL
+                        OR sc.implementation_status NOT IN ('deferred', 'not_applicable'))
+                """
+            ),
+            {"org_ids": org_ids},
+        ).all():
+            assessed.setdefault(str(org_id), set()).add(scf_id)
+
         now_ts = time.time()
         for (org_id, evidence_id) in by_evidence:
-            scf_ids = evidence_to_scf.get(evidence_id, [])
+            in_scope = assessed.get(str(org_id), set())
+            scf_ids = [s for s in evidence_to_scf.get(evidence_id, []) if s in in_scope]
             for scf_id in scf_ids:
                 if _should_debounce(org_id, scf_id, now_ts):
                     logger.debug(

@@ -65,8 +65,10 @@ NIGHTLY_REFRESH_CAP = int(os.getenv("WINDOW_ASSESSMENT_NIGHTLY_CAP", "100"))
 @shared_task(
     bind=True,
     name="tasks_window_assessment.assess_window_task",
-    time_limit=600,
-    soft_time_limit=540,
+    # A window longer than one call is several calls (four at a time) plus a
+    # combining call. Must stay below the broker's visibility_timeout (11400s).
+    time_limit=3600,
+    soft_time_limit=3300,
     autoretry_for=(Exception,),
     retry_backoff=True,
     retry_kwargs={"max_retries": 2},
@@ -112,6 +114,61 @@ def assess_window_task(
 # Nightly refresh — queue window assessments for stale evidence
 # ---------------------------------------------------------------------------
 
+def _scope_changed_windows(session, already_queued, limit: int) -> list[dict]:
+    """Evidence whose latest window was assessed against a different control set.
+
+    The control context hash on a window covers the controls, objectives and
+    catalogue version it was assessed against. When the organisation's scope
+    changes (a control brought in or taken out, or set to deferred or not
+    applicable), the hash the context builder produces today no longer
+    matches the stored one, and the window is re-assessed on this run rather
+    than waiting for new evidence. A window with no stored hash is left alone,
+    so this never re-runs history it cannot compare.
+    """
+    from services.assessment_prompts import assemble_control_context_sync
+
+    latest = session.execute(
+        text(
+            """
+            SELECT DISTINCT ON (ewa.organization_id, ewa.evidence_id)
+                   ewa.organization_id::text AS org_id,
+                   ewa.evidence_id,
+                   ewa.control_context_hash
+              FROM evidence_window_assessments ewa
+              JOIN evidence_tracking et
+                ON et.organization_id = ewa.organization_id
+               AND et.evidence_id = ewa.evidence_id
+             WHERE ewa.status <> 'processing'
+             ORDER BY ewa.organization_id, ewa.evidence_id,
+                      ewa.assessed_at DESC NULLS LAST
+            """
+        )
+    ).mappings().all()
+
+    out: list[dict] = []
+    for row in latest:
+        if len(out) >= limit:
+            break
+        key = (row["org_id"], row["evidence_id"])
+        if key in already_queued or not row["control_context_hash"]:
+            continue
+        try:
+            context = assemble_control_context_sync(
+                session, row["evidence_id"], organization_id=row["org_id"],
+            )
+        except Exception as exc:  # noqa: BLE001 — one bad row must not stop the sweep
+            logger.warning(
+                "Scope check failed for org=%s evidence=%s: %s",
+                row["org_id"], row["evidence_id"], exc,
+            )
+            continue
+        if context is not None and context.context_hash != row["control_context_hash"]:
+            out.append({"org_id": row["org_id"], "evidence_id": row["evidence_id"]})
+    if out:
+        logger.info("nightly_window_refresh: %d window(s) queued for a scope change", len(out))
+    return out
+
+
 @shared_task(
     bind=True,
     name="tasks_window_assessment.nightly_window_refresh_task",
@@ -120,7 +177,8 @@ def assess_window_task(
 )
 def nightly_window_refresh_task(self) -> Dict[str, Any]:
     """Find evidence where new files have landed since the last window
-    assessment and queue fresh window assessments for each.
+    assessment, or whose assessed controls no longer match the organisation's
+    scope, and queue fresh window assessments for each.
 
     Cap is NIGHTLY_REFRESH_CAP to avoid cost spikes from big backlogs.
     """
@@ -134,9 +192,8 @@ def nightly_window_refresh_task(self) -> Dict[str, Any]:
                 WITH per_evidence_latest AS (
                     SELECT ef.organization_id,
                            ef.evidence_id,
-                           MAX(ef.uploaded_at) AS latest_file_at
+                           MAX(ef.uploaded_at) FILTER (WHERE ef.is_deleted = false) AS latest_file_at
                       FROM evidence_files ef
-                     WHERE ef.is_deleted = false
                      GROUP BY ef.organization_id, ef.evidence_id
                 ),
                 per_window_latest AS (
@@ -145,6 +202,21 @@ def nightly_window_refresh_task(self) -> Dict[str, Any]:
                            MAX(ewa.assessed_at) AS latest_assessed_at
                       FROM evidence_window_assessments ewa
                      GROUP BY ewa.organization_id, ewa.evidence_id
+                ),
+                -- A window is also stale when its latest verdict was formed from a
+                -- file that has since been soft-deleted: a delete adds no newer
+                -- upload, so without this the withdrawn file's influence stands.
+                latest_window_has_deleted AS (
+                    SELECT DISTINCT w.organization_id, w.evidence_id
+                      FROM evidence_window_assessments w
+                      JOIN per_window_latest pw
+                        ON pw.organization_id = w.organization_id
+                       AND pw.evidence_id = w.evidence_id
+                       AND pw.latest_assessed_at = w.assessed_at
+                     CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(w.file_ids, '[]'::jsonb)) AS fid(id)
+                      JOIN evidence_files d
+                        ON d.id::text = fid.id
+                       AND d.is_deleted = true
                 )
                 SELECT pe.organization_id::text AS org_id,
                        pe.evidence_id,
@@ -154,14 +226,25 @@ def nightly_window_refresh_task(self) -> Dict[str, Any]:
              LEFT JOIN per_window_latest pw
                     ON pw.organization_id = pe.organization_id
                    AND pw.evidence_id = pe.evidence_id
-                 WHERE pw.latest_assessed_at IS NULL
-                    OR pe.latest_file_at > pw.latest_assessed_at
-                 ORDER BY pe.latest_file_at ASC
+             LEFT JOIN latest_window_has_deleted x
+                    ON x.organization_id = pe.organization_id
+                   AND x.evidence_id = pe.evidence_id
+                 WHERE (pe.latest_file_at IS NOT NULL
+                        AND (pw.latest_assessed_at IS NULL
+                             OR pe.latest_file_at > pw.latest_assessed_at))
+                    OR x.evidence_id IS NOT NULL
+                 ORDER BY pe.latest_file_at ASC NULLS FIRST
                  LIMIT :cap
                 """
             ),
             {"cap": NIGHTLY_REFRESH_CAP},
         ).mappings().all()
+
+        rows = list(rows)
+        seen = {(r["org_id"], r["evidence_id"]) for r in rows}
+        room = max(0, NIGHTLY_REFRESH_CAP - len(rows))
+        if room:
+            rows.extend(_scope_changed_windows(session, seen, room))
 
         queued = 0
         for row in rows:

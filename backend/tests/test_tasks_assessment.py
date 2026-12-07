@@ -288,7 +288,7 @@ def _run(monkeypatch, session, extracted=None, llm=None, force=False, context=No
     monkeypatch.setattr(ta, "_get_sync_session", lambda: session)
     monkeypatch.setattr(
         ta, "assemble_control_context_sync",
-        lambda s, eid: _context() if context is None else context,
+        lambda s, eid, **kw: _context() if context is None else context,
     )
     # The task now resolves the store per file rather than per organisation,
     # so the stub has to accept the resolution it passes (ISC 48).
@@ -1322,7 +1322,7 @@ class TestJevShadow:
         monkeypatch.setattr(jc, "ask", ask)
         session = FakeSession(org_settings=_engine("jev_shadow"), prior_row=_prior_row())
         monkeypatch.setattr(ta, "_get_sync_session", lambda: session)
-        monkeypatch.setattr(ta, "assemble_control_context_sync", lambda s, eid: _context())
+        monkeypatch.setattr(ta, "assemble_control_context_sync", lambda s, eid, **kw: _context())
         monkeypatch.setattr(
             ta, "download_evidence_bytes", lambda key, org_id=None, storage_config_id=None: None,
         )
@@ -1719,13 +1719,19 @@ class TestPicturesAndTheTextOnlyEngine:
         [finding] = verdict.findings
         assert "big.log" in finding["message"] and "pictures or scanned pages" in finding["message"]
 
-    @pytest.mark.parametrize("engine,with_images", [("jev", False), ("llm", True), ("jev_shadow", True)])
-    def test_pictures_are_prepared_only_for_an_engine_that_looks_at_them(self, monkeypatch, engine, with_images):
+    @pytest.mark.parametrize("engine,kwargs", [
+        ("jev", {"with_images": False}),
+        # An engine that looks at pictures reads the whole file: all its text
+        # and every picture (split over extracts when it is long).
+        ("llm", {"max_length": None, "picture_limit": None}),
+        ("jev_shadow", {"max_length": None, "picture_limit": None}),
+    ])
+    def test_pictures_are_prepared_only_for_an_engine_that_looks_at_them(self, monkeypatch, engine, kwargs):
         monkeypatch.setattr(jc, "ask", _jev_ok())
         _EXTRACT_KWARGS.clear()
         session = FakeSession(org_settings=_engine(engine))
         _run(monkeypatch, session, llm=MagicMock(return_value=_llm_ok()) if engine != "jev" else MagicMock())
-        assert _EXTRACT_KWARGS[0] == {"with_images": with_images}
+        assert _EXTRACT_KWARGS[0] == kwargs
 
     def test_the_shadow_does_not_run_on_a_picture(self, monkeypatch):
         ask = _jev_ok()
