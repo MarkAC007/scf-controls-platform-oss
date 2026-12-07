@@ -1323,6 +1323,20 @@ PUBLISHER_CONTROL_TAGS = (
 # change with different operands, so the tag is normalised and the operands are
 # read from the READ THIS deprecation block instead, where they are columns.
 _TAG_MERGED_RE = re.compile(r'^merged\b', re.I)
+# 2026.4 names the source of each new control ('New control - NERC CIP -
+# IA-13(03)', 'New control - community derived'); the source is detail, the
+# change is still a new control.
+_TAG_NEW_CONTROL_RE = re.compile(r'^new\s+control\b', re.I)
+# 2026.4 also folds the merge into the survivor's other tag as a trailing note
+# ('Wordsmithed (merged CHG-04.4)') where 2026.3 wrote 'merged old <id>' on its
+# own line. Same fact: the survivor absorbed a deprecated control.
+_TAG_TRAILING_MERGED_RE = re.compile(r'\s*\(\s*merged\b[^)]*\)\s*$', re.I)
+
+# 2026.3 and 2026.4 prefix every mapping-erratum identifier with the STRM PDF
+# file stem ('scf-strm-general-iso-27002-2022'), while the added/removed rows
+# and the Focal Documents sheet use the bare identifier. Strip it so one focal
+# document has one identifier everywhere.
+_ERRATA_FDI_PREFIX_RE = re.compile(r'^scf-strm-', re.I)
 
 
 def empty_publisher_changes() -> dict:
@@ -1422,7 +1436,7 @@ def parse_strm_errata(df) -> dict:
         return out
 
     for _, row in df.iterrows():
-        fdi = _cell(row.get(fdi_col))
+        fdi = _ERRATA_FDI_PREFIX_RE.sub('', _cell(row.get(fdi_col)))
         note = _cell(row.get(errata_col))
         if not fdi or not note:
             continue
@@ -1444,10 +1458,28 @@ def normalize_change_tag(text: str) -> str:
     'moved domains' -> 'moved_domains'; every 'merged old <id>' variant ->
     'merged'.
     """
+    tags = normalize_change_tags(text)
+    return tags[0] if tags else ''
+
+
+def normalize_change_tags(text: str) -> list:
+    """One Change Overview errata line -> every normalised tag it carries.
+
+    Usually one. 'Wordsmithed (merged CHG-04.4)' carries two: the edit and the
+    merge the survivor absorbed. 'New control - <source>' is 'new_control'.
+    """
     stripped = text.strip().lstrip('-').strip()
+    if not stripped:
+        return []
     if _TAG_MERGED_RE.match(stripped):
-        return 'merged'
-    return re.sub(r'\s+', '_', stripped.casefold())
+        return ['merged']
+    if _TAG_NEW_CONTROL_RE.match(stripped):
+        return ['new_control']
+    base, merged = _TAG_TRAILING_MERGED_RE.subn('', stripped)
+    tags = [re.sub(r'\s+', '_', base.strip().casefold())] if base.strip() else []
+    if merged:
+        tags.append('merged')
+    return tags
 
 
 def parse_change_overview(df) -> dict:
@@ -1481,12 +1513,10 @@ def parse_change_overview(df) -> dict:
             continue
         tags = []
         for line in note.split('\n'):
-            tag = normalize_change_tag(line)
-            if not tag:
-                continue
-            out['counts'][tag] = out['counts'].get(tag, 0) + 1
-            if tag not in tags:
-                tags.append(tag)
+            for tag in normalize_change_tags(line):
+                out['counts'][tag] = out['counts'].get(tag, 0) + 1
+                if tag not in tags:
+                    tags.append(tag)
         if tags:
             out['tags'][scf_id] = tags
     return out
@@ -1522,14 +1552,23 @@ def parse_read_this(df) -> dict:
     if header_row is None:
         return out
 
-    header = [_cell(v).casefold() for v in df.iloc[header_row].tolist()]
+    # Header cells wrap ('Deprecated\nSCF #'), so whitespace is collapsed first.
+    header = [
+        re.sub(r'\s+', ' ', _cell(v)).casefold() for v in df.iloc[header_row].tolist()
+    ]
     name_idx = next(
         (i for i, c in enumerate(header) if 'deprecated scf control name' in c), None
     )
     if name_idx is None:
         return out
+    # 2026.3 heads the id column 'Legacy SCF #'; 2026.4 renamed it 'Deprecated
+    # SCF #'. Both mean the id of the control that was retired.
     legacy_idx = next(
-        (i for i in range(name_idx + 1, len(header)) if 'legacy scf #' in header[i]),
+        (
+            i
+            for i in range(name_idx + 1, len(header))
+            if 'legacy scf #' in header[i] or 'deprecated scf #' in header[i]
+        ),
         None,
     )
     merged_idx = next(
@@ -1544,6 +1583,12 @@ def parse_read_this(df) -> dict:
         legacy_name = _cell(row[name_idx]) if name_idx < len(row) else ''
         legacy_id = _cell(row[legacy_idx]) if legacy_idx < len(row) else ''
         merged_into = _cell(row[merged_idx]) if merged_idx < len(row) else ''
+        # 2026.4 stacks further blocks in the same columns ('Risk Catalog - New
+        # Risk(s) | Risk #', then 'Threat Catalog - New Threat(s) | Threat #').
+        # A sub-header's id cell is a column label ending '#', never a control
+        # id; the deprecation block ends there.
+        if legacy_id.endswith('#'):
+            break
         if not legacy_id and not legacy_name:
             continue
         out['merged'].append(

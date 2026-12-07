@@ -1154,12 +1154,15 @@ def build_legacy_crosswalk(extracted: ExtractedCatalog) -> Dict[str, str]:
     Pre-2026.3 workbooks carry no such column, so the crosswalk is empty and
     every caller falls back to its prior behaviour.
 
-    A predecessor claimed by more than one successor would be a split, which
-    the format does not express unambiguously; first-in-workbook-order wins
-    and the ambiguity surfaces as a sanity-check detail rather than a silent
-    pick.
+    A predecessor claimed by more than one successor is a split, which the
+    column does not express unambiguously. When the publisher's READ THIS merge
+    list names one of the claimants as the survivor, that claimant wins: 2026.4
+    lists CHG-04.4 under both CHG-04.2 and CHG-04.3 and declares the merge into
+    CHG-04.3. Otherwise first-in-workbook-order wins. An unambiguous crosswalk
+    entry is never overridden; where both sources speak to one successor they
+    have always agreed.
     """
-    crosswalk: Dict[str, str] = {}
+    claimants: Dict[str, List[str]] = {}
     for ctrl in extracted.controls:
         successor = str(ctrl.get("scf_id") or "").strip()
         if not successor:
@@ -1168,7 +1171,18 @@ def build_legacy_crosswalk(extracted: ExtractedCatalog) -> Dict[str, str]:
             legacy_key = str(legacy).strip()
             if not legacy_key or legacy_key == successor:
                 continue
-            crosswalk.setdefault(legacy_key, successor)
+            claimed = claimants.setdefault(legacy_key, [])
+            if successor not in claimed:
+                claimed.append(successor)
+
+    merges = build_publisher_merges(extracted)
+    crosswalk: Dict[str, str] = {}
+    for legacy_key, claimed in claimants.items():
+        declared = (merges.get(legacy_key) or (None, None))[0]
+        if len(claimed) > 1 and declared in claimed:
+            crosswalk[legacy_key] = declared
+        else:
+            crosswalk[legacy_key] = claimed[0]
     return crosswalk
 
 
