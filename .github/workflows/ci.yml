@@ -375,11 +375,20 @@ jobs:
 
           verdict true "${OLD_V} -> ${NEW_V}, version strings and release notes only; heavy jobs will skip"
 
+  # The backend suite runs in three shards on three runners. A private
+  # repository gets 2-core runners, so one job ran the ~280 test files almost
+  # one at a time (~6.5 min of pytest). The required check is still called
+  # "Python Backend": it is the python-gate job below, which passes only when
+  # every shard passed.
   python:
-    name: Python Backend
+    name: Python Tests (${{ matrix.shard }}/3)
     needs: detect
     if: needs.detect.outputs.has_python == 'true' && needs.detect.outputs.version_bump_only != 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # A throwaway PostgreSQL for the backup/restore round-trip tests, which
     # exercise cascade + constraint behaviour a mocked session cannot express
     # (test_database_backup_restore.py). Wired via TEST_RESTORE_DATABASE_URL
@@ -445,10 +454,36 @@ jobs:
           echo "$heads"
           test "$(printf '%s\n' "$heads" | grep -c '(head)')" -eq 1
 
+      # Same command as the unsharded run, from the same directory, so pytest
+      # finds the same rootdir and configuration. Each shard ignores the test
+      # files the other shards own. Files are dealt out largest first to the
+      # lightest shard (by size), the same split on every runner.
       - name: Run tests with pytest
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: 3
         run: |
+          set -euo pipefail
           if [ -d "tests" ] || [ -d "backend/tests" ]; then
-            pytest --cov --cov-report=xml --cov-report=term
+            mapfile -t ignores < <(python3 - <<'PY'
+          import os, pathlib
+          shard, shards = int(os.environ["SHARD"]), int(os.environ["SHARDS"])
+          files = sorted(
+              str(p) for p in pathlib.Path(".").rglob("test_*.py")
+              if "node_modules" not in p.parts and ".git" not in p.parts
+          )
+          loads, owner = [0] * shards, {}
+          for f in sorted(files, key=lambda f: (-os.path.getsize(f), f)):
+              i = loads.index(min(loads))
+              loads[i] += os.path.getsize(f)
+              owner[f] = i + 1
+          for f in files:
+              if owner[f] != shard:
+                  print(f"--ignore={f}")
+          PY
+            )
+            echo "shard ${SHARD}/${SHARDS}: ignoring ${#ignores[@]} test files owned by other shards"
+            pytest --cov --cov-report=xml --cov-report=term "${ignores[@]}"
           else
             echo "No tests directory found, skipping tests"
           fi
@@ -459,7 +494,7 @@ jobs:
       # explicitly against the Postgres service so the cross-tenant write guard
       # (#870) and the blast-radius regressions cannot silently rot.
       - name: Backup/restore security tests (Postgres)
-        if: hashFiles('backend/tests/test_database_backup_restore.py') != ''
+        if: matrix.shard == 1 && hashFiles('backend/tests/test_database_backup_restore.py') != ''
         working-directory: backend
         env:
           DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/scftest
@@ -476,11 +511,36 @@ jobs:
           flags: python
           fail_ci_if_error: false
 
+  # The required "Python Backend" check. Fails unless every shard passed, or
+  # the shards were skipped because the change has no Python in it.
+  python-gate:
+    name: Python Backend
+    needs: [detect, python]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All backend shards passed
+        env:
+          DETECT: ${{ needs.detect.result }}
+          SHARDS: ${{ needs.python.result }}
+        run: |
+          echo "detect=${DETECT} shards=${SHARDS}"
+          [ "$DETECT" = "success" ] || exit 1
+          [ "$SHARDS" = "success" ] || [ "$SHARDS" = "skipped" ]
+
+  # Three shards for the same reason as the backend. vitest reads the shard
+  # from VITEST_SHARD (webclient/vitest.config.ts); type-check and build run
+  # in every shard, they take under a minute. The required check is the
+  # typescript-gate job below.
   typescript:
-    name: TypeScript Frontend
+    name: TypeScript Tests (${{ matrix.shard }}/3)
     needs: detect
     if: needs.detect.outputs.has_typescript == 'true' && needs.detect.outputs.version_bump_only != 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: ./webclient
@@ -512,17 +572,36 @@ jobs:
         run: npm run build
 
       - name: Test
+        env:
+          VITEST_SHARD: ${{ matrix.shard }}/3
         run: npm test
 
+  # The required "TypeScript Frontend" check, as python-gate above.
+  typescript-gate:
+    name: TypeScript Frontend
+    needs: [detect, typescript]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All frontend shards passed
+        env:
+          DETECT: ${{ needs.detect.result }}
+          SHARDS: ${{ needs.typescript.result }}
+        run: |
+          echo "detect=${DETECT} shards=${SHARDS}"
+          [ "$DETECT" = "success" ] || exit 1
+          [ "$SHARDS" = "success" ] || [ "$SHARDS" = "skipped" ]
+
+  # Runs alongside the tests rather than after them: it used to wait for both
+  # test jobs, which put ~7 minutes of build, boot and ZAP scan on the end of
+  # every run. Each check is still required on its own, so a merge still needs
+  # the tests and this build to pass.
   docker:
     name: Docker Build
-    needs: [detect, python, typescript]
+    needs: detect
     if: |
-      always() &&
       needs.detect.outputs.has_docker == 'true' &&
-      needs.detect.outputs.version_bump_only != 'true' &&
-      (needs.python.result == 'success' || needs.python.result == 'skipped') &&
-      (needs.typescript.result == 'success' || needs.typescript.result == 'skipped')
+      needs.detect.outputs.version_bump_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -563,20 +642,15 @@ jobs:
 
       - name: Free disk space
         # The runner's default ~14GB writable disk has overflowed on this job
-        # before. The build step below already builds one service per unique
-        # Dockerfile; this cleanup of preinstalled toolchains reclaims ~30GB on
-        # top of that so the backend + frontend builds have headroom.
+        # before. Removing the largest preinstalled toolchains is quick and
+        # leaves ample room (46 GB free on the 72 GB runner, December 2026,
+        # against ~3 GB used by the build). The apt purge of browsers and
+        # databases that used to follow took ~2.5 minutes for ~1 GB and is gone.
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/PyPy \
             /opt/hostedtoolcache/go /opt/hostedtoolcache/Ruby \
             /usr/share/swift /usr/local/share/boost || true
-          sudo apt-get -y remove --purge azure-cli google-cloud-cli \
-            microsoft-edge-stable google-chrome-stable firefox \
-            'mongodb-*' 'mysql-*' 'postgresql-*' 'temurin-*-jdk' || true
-          sudo apt-get -y autoremove --purge || true
-          sudo apt-get -y clean || true
-          sudo docker image prune --all --force || true
           df -h /
 
       - name: Set up Docker Buildx

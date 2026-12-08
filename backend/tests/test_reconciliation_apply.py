@@ -60,6 +60,8 @@ from models import (  # noqa: E402
     OrganizationFrameworkSelection,
     OrganizationReconciliationRun,
     ScopedControl,
+    AuditEngagement,
+    UserScopePreferences,
 )
 from services import catalog_apply as ca  # noqa: E402
 from services import reconciliation_service as rs  # noqa: E402
@@ -80,6 +82,8 @@ TABLES = (
     EvidenceTracking,
     EngagementControlScope,
     EvidenceCollectionTask,
+    AuditEngagement,
+    UserScopePreferences,
 )
 
 

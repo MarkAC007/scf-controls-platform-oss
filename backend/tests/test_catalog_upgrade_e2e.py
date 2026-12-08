@@ -75,6 +75,8 @@ from models import (  # noqa: E402
     OrganizationReconciliationRun,
     ScopedControl,
     User,
+    AuditEngagement,
+    UserScopePreferences,
 )
 from schemas_catalog_upgrade import (  # noqa: E402
     CatalogEntityType,
@@ -119,6 +121,8 @@ TABLES = (
     OrganizationMember,
     User,
     Notification,
+    AuditEngagement,
+    UserScopePreferences,
 )
 
 
