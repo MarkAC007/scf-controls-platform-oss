@@ -21,5 +21,9 @@ export default defineConfig({
     setupFiles: ['./src/setup-tests.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     css: false,
+    // CI splits the suite across runners: VITEST_SHARD="<index>/<count>" (see
+    // the typescript job in .github/workflows/ci.yml). Unset locally, so a
+    // plain `npm test` still runs everything.
+    ...(process.env.VITEST_SHARD ? { shard: process.env.VITEST_SHARD } : {}),
   },
 })

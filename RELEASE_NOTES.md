@@ -1,12 +1,12 @@
-# v1.12.1
+# v1.12.2
 
 .
 
 ## Fixes and improvements
 
-- Read the SCF 2026.4 publisher change sheets (PR 1383)
-- Pin codeql-action/analyze to v4.39.5 to match init (PR 1382)
+- Carry framework renames into engagements and saved filters on reconcile (PR 1385)
+- Shard backend and frontend tests, build Docker alongside them (PR 1386)
 
 ## Upgrading
 
-- Run `scripts/upgrade.sh v1.12.1` (read `UPGRADING.md` first).
+- Run `scripts/upgrade.sh v1.12.2` (read `UPGRADING.md` first).

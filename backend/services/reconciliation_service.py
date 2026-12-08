@@ -49,6 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalog_models import SCFCatalogControl, SCFCatalogEvidence
 from models import (
+    AuditEngagement,
     CatalogImportRun,
     ControlAssessmentComposite,
     EngagementControlScope,
@@ -58,6 +59,7 @@ from models import (
     OrganizationFrameworkSelection,
     OrganizationReconciliationRun,
     ScopedControl,
+    UserScopePreferences,
 )
 from schemas_catalog_upgrade import (
     AddedEntity,
@@ -1268,7 +1270,73 @@ _SNAPSHOT_TABLES: Dict[str, Tuple[type, Tuple[str, ...]]] = {
     "scoped_controls": (ScopedControl, ("organization_id", "scf_id")),
     "evidence_tracking": (EvidenceTracking, ("organization_id", "evidence_id")),
     "organization_catalog_state": (OrganizationCatalogState, ("organization_id",)),
+    "organization_framework_selections": (
+        OrganizationFrameworkSelection,
+        ("organization_id", "framework_id"),
+    ),
+    "audit_engagements": (AuditEngagement, ("id",)),
+    "user_scope_preferences": (UserScopePreferences, ("id",)),
 }
+
+
+async def _framework_reference_rows(
+    session: AsyncSession, org_id: UUID
+) -> List[Tuple[str, Any]]:
+    """The org's rows that store framework ids, keyed by snapshot table.
+
+    A framework MIGRATE renames the id in all of them: the selection (in
+    _execute_framework_action), each engagement's framework list and each
+    user's saved framework filter (_rename_framework_references). They are
+    pre-imaged with the rest so a rollback puts the old ids back.
+    """
+    rows: List[Tuple[str, Any]] = []
+    for row in await _org_rows(session, OrganizationFrameworkSelection, org_id):
+        rows.append(("organization_framework_selections", row))
+    result = await session.execute(
+        select(AuditEngagement).where(AuditEngagement.organization_id == org_id)
+    )
+    rows.extend(("audit_engagements", r) for r in result.scalars().all())
+    result = await session.execute(
+        select(UserScopePreferences).where(UserScopePreferences.org_id == org_id)
+    )
+    rows.extend(("user_scope_preferences", r) for r in result.scalars().all())
+    return rows
+
+
+def _renamed_framework_ids(ids: Optional[List[str]], renames: Dict[str, str]) -> List[str]:
+    """``ids`` with each migrated framework replaced by its successor, order kept,
+    duplicates dropped (an engagement may already list the successor)."""
+    out: List[str] = []
+    for framework_id in ids or []:
+        new_id = renames.get(framework_id, framework_id)
+        if new_id not in out:
+            out.append(new_id)
+    return out
+
+
+def _rename_framework_references(
+    reference_rows: List[Tuple[str, Any]], renames: Dict[str, str]
+) -> int:
+    """Point engagements and saved filters at the successor of each migrated
+    framework. Without this an engagement keeps the retired id: its
+    framework view finds no clauses and the successor id is refused as
+    out of scope. Returns the number of rows changed."""
+    if not renames:
+        return 0
+    changed = 0
+    for table, row in reference_rows:
+        column = {
+            "audit_engagements": "frameworks",
+            "user_scope_preferences": "active_frameworks",
+        }.get(table)
+        if column is None:
+            continue
+        current = list(getattr(row, column) or [])
+        renamed = _renamed_framework_ids(current, renames)
+        if renamed != current:
+            setattr(row, column, renamed)
+            changed += 1
+    return changed
 
 
 def _jsonable(value: Any) -> Any:
@@ -1377,6 +1445,7 @@ class OrgReconcileReport:
     demoted: int = 0
     frameworks_migrated: int = 0
     frameworks_retired: int = 0
+    framework_references_renamed: int = 0
 
     def as_dict(self) -> dict:
         return vars(self).copy()
@@ -1730,6 +1799,11 @@ async def apply_reconciliation_run(
         state_image = (
             _row_image(OrganizationCatalogState, state) if state is not None else {}
         )
+        for table, row in await _framework_reference_rows(session, org_id):
+            model, key_cols = _SNAPSHOT_TABLES[table]
+            pre_images[(table, _natural_key(model, key_cols, row))] = _row_image(
+                model, row
+            )
 
         # --- planned actions (validated up front, then executed) ----------
         actions = [
@@ -1768,6 +1842,16 @@ async def apply_reconciliation_run(
                 _execute_framework_action(
                     session, org_id, action, selections_by_id, now, report
                 )
+        framework_renames = {
+            a.key: a.successor_scf_id
+            for a in actions
+            if a.entity == CatalogEntityType.FRAMEWORKS
+            and a.action == PlannedActionType.MIGRATE
+            and a.successor_scf_id
+        }
+        report.framework_references_renamed = _rename_framework_references(
+            await _framework_reference_rows(session, org_id), framework_renames
+        )
 
         # --- scope re-materialisation (plan §4.3: the WP2a primitive) -----
         await session.flush()
@@ -1831,6 +1915,25 @@ async def apply_reconciliation_run(
                         row=pre,
                     )
                 )
+        for table, row in await _framework_reference_rows(session, org_id):
+            model, key_cols = _SNAPSHOT_TABLES[table]
+            key = _natural_key(model, key_cols, row)
+            pre = pre_images.get((table, key))
+            if pre is None:
+                # Created by this apply (a successor selection): {} = delete
+                # on rollback.
+                image: Optional[Dict[str, Any]] = {}
+            elif _row_image(model, row) != pre:
+                image = pre
+            else:
+                continue
+            snapshot_rows.append(
+                OrgSnapshotRow(
+                    table=table,
+                    primary_key=dict(zip(key_cols, key)),
+                    row=image,
+                )
+            )
         # Org state is always touched: pre-image (or {} when the org had no
         # state row and this apply creates one).
         snapshot_rows.append(
@@ -1872,6 +1975,9 @@ async def apply_reconciliation_run(
                 "scope_added": report.scope_added,
                 "scope_updated": report.scope_updated,
                 "snapshot_rows": report.snapshot_rows,
+                "frameworks_migrated": report.frameworks_migrated,
+                "frameworks_retired": report.frameworks_retired,
+                "framework_references_renamed": report.framework_references_renamed,
             }
         ]
 
@@ -1996,6 +2102,9 @@ async def rollback_reconciliation_run(
             live_by_key[
                 ("organization_catalog_state", (str(org_id),))
             ] = states[0]
+        for table, row in await _framework_reference_rows(session, org_id):
+            model, key_cols = _SNAPSHOT_TABLES[table]
+            live_by_key[(table, _natural_key(model, key_cols, row))] = row
 
         # --- partition the snapshot ---------------------------------------
         restores: List[Tuple[OrgSnapshotRow, Any]] = []
@@ -2013,8 +2122,8 @@ async def rollback_reconciliation_run(
                 elif snap.table == "evidence_tracking":
                     created_tracking.append(live)
                 else:
-                    # organization_catalog_state created by the apply: the org
-                    # had no state row before — remove it again.
+                    # organization_catalog_state or a successor framework
+                    # selection created by the apply — remove it again.
                     await session.delete(live)
                     report.deleted += 1
 
