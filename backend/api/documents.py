@@ -2332,6 +2332,14 @@ async def export_document(
     # Which copy: an asked-for publication, else the live one for a viewer
     # while a draft is open, else the working copy.
     pub = await _requested_publication(db, membership, document, publication)
+    if pub is None and document.lifecycle_status == lifecycle.STATUS_PUBLISHED:
+        # A published document with no draft open IS its live publication
+        # (publishing snapshots merged_content; any edit leaves Published).
+        # Exporting it as such is what puts the sign-off record in the PDF
+        # and Word files; without this only an export of the published copy
+        # while a draft was open carried it. A document published before
+        # sign-off records existed has no publication row and is unchanged.
+        pub = await signoff.live_publication(db, document)
     record = (
         await signoff.describe_publication(db, pub)
         if pub is not None and format in ("pdf", "docx") else None

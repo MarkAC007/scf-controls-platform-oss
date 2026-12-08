@@ -517,11 +517,18 @@ async def _client(session, document=None):
     async def _load(db, document_id, organization_id, **kwargs):
         return loaded
 
+    async def _no_publication(db, document):
+        # A published document with no publication row (published before
+        # sign-off records): the export uses the working copy. Stubbed so the
+        # sessions below see only the organisation lookup they are about.
+        return None
+
     originals = (auth_mod.require_auth, auth_mod.verify_org_membership,
-                 documents_api._load_document)
+                 documents_api._load_document, documents_api.signoff.live_publication)
     auth_mod.require_auth = _require_auth
     auth_mod.verify_org_membership = _verify
     documents_api._load_document = _load
+    documents_api.signoff.live_publication = _no_publication
     main.app.dependency_overrides[get_db] = _override_db
     try:
         async with httpx.AsyncClient(
@@ -532,7 +539,7 @@ async def _client(session, document=None):
             yield client, org_id, loaded
     finally:
         (auth_mod.require_auth, auth_mod.verify_org_membership,
-         documents_api._load_document) = originals
+         documents_api._load_document, documents_api.signoff.live_publication) = originals
         main.app.dependency_overrides.pop(get_db, None)
 
 

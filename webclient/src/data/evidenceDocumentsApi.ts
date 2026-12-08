@@ -98,7 +98,7 @@ export interface SuggestedEvidence {
 export interface DocumentEvidenceSuggestions {
   document_id: string
   /** Why the document is never suggested: no scope key, or built from over half the scope. */
-  excluded_reason: 'no_scope_key' | 'too_broad' | null
+  excluded_reason: 'no_scope_key' | 'superseded' | 'too_broad' | null
   control_count: number
   suggestions: SuggestedEvidence[]
 }
