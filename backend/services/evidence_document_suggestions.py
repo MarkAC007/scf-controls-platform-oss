@@ -7,6 +7,10 @@ A document is suggested for an evidence item when all of these hold:
   organisation-wide documents such as the ISMS Manual are never suggested;
 * it was not built from more than half of the organisation's scoped controls
   (``selected``); a document that wide counts as organisation-wide too;
+* it is not superseded: its scope is one the organisation's document structure
+  still produces (``scopes.is_current``, the test the Documents page uses), so a
+  document a structure switch replaced is never offered in place of its
+  successor;
 * its ``input_components.control_ids`` include a control the catalogue maps the
   evidence item to;
 * the item is tracked in this organisation (``is_tracked``), and the document
@@ -31,7 +35,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalog_models import SCFCatalogControl, SCFCatalogEvidence
-from models import EvidenceDocumentLink, EvidenceTracking, GeneratedDocument, ScopedControl
+from models import (
+    DocGenSettings, EvidenceDocumentLink, EvidenceTracking, GeneratedDocument, ScopedControl,
+)
+from services.doc_gen import scopes
 
 #: A document built from more than this share of the scoped controls is
 #: treated as organisation-wide and never suggested.
@@ -39,6 +46,7 @@ BROAD_SHARE = 0.5
 
 REASON_NO_SCOPE_KEY = "no_scope_key"
 REASON_TOO_BROAD = "too_broad"
+REASON_SUPERSEDED = "superseded"
 
 
 @dataclass
@@ -79,12 +87,28 @@ async def scoped_control_count(db: AsyncSession, org_id: UUID) -> int:
     )).scalar_one()
 
 
-def document_scope(document: GeneratedDocument, scoped_count: int) -> DocumentScope:
+async def document_profile(db: AsyncSession, org_id: UUID) -> scopes.Profile:
+    """The organisation's document structure, as the Documents page reads it."""
+    name = (await db.execute(
+        select(DocGenSettings.document_profile).where(DocGenSettings.organization_id == org_id)
+    )).scalar_one_or_none()
+    return scopes.get_profile(name)
+
+
+def document_scope(
+    document: GeneratedDocument,
+    scoped_count: int,
+    profile: Optional[scopes.Profile] = None,
+) -> DocumentScope:
     """The document's controls, and why it is excluded if it is."""
     controls = _control_ids(document)
     reason: Optional[str] = None
     if not (document.domain_id or "").strip():
         reason = REASON_NO_SCOPE_KEY
+    elif profile is not None and not scopes.is_current(
+        profile, document.generator_name, document.domain_id or "",
+    ):
+        reason = REASON_SUPERSEDED
     elif len(controls) > scoped_count * BROAD_SHARE:
         reason = REASON_TOO_BROAD
     return DocumentScope(document=document, control_ids=controls, excluded_reason=reason)
@@ -122,7 +146,9 @@ async def suggestions_for_document(
     db: AsyncSession, org_id: UUID, document: GeneratedDocument,
 ) -> tuple[DocumentScope, List[EvidenceMatch]]:
     """Tracked evidence items the document matches and is not yet linked to."""
-    scope = document_scope(document, await scoped_control_count(db, org_id))
+    scope = document_scope(
+        document, await scoped_control_count(db, org_id), await document_profile(db, org_id),
+    )
     if scope.excluded_reason is not None or not scope.control_ids:
         return scope, []
 
@@ -180,6 +206,7 @@ async def suggestions_for_evidence(
         )
     )).scalars().all())
     scoped_count = await scoped_control_count(db, org_id)
+    profile = await document_profile(db, org_id)
     documents = (await db.execute(
         select(GeneratedDocument).where(
             GeneratedDocument.organization_id == org_id,
@@ -191,7 +218,7 @@ async def suggestions_for_evidence(
     for document in documents:
         if document.id in linked:
             continue
-        scope = document_scope(document, scoped_count)
+        scope = document_scope(document, scoped_count, profile)
         if scope.excluded_reason is not None:
             continue
         shared = scope.control_ids & mapped

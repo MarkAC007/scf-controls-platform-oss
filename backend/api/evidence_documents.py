@@ -140,7 +140,8 @@ class SuggestedEvidence(BaseModel):
 
 class DocumentEvidenceSuggestionsResponse(BaseModel):
     document_id: UUID
-    #: ``no_scope_key`` or ``too_broad`` when the document is never suggested.
+    #: ``no_scope_key``, ``superseded`` or ``too_broad`` when the document is
+    #: never suggested.
     excluded_reason: Optional[str] = None
     control_count: int = 0
     suggestions: List[SuggestedEvidence] = []
