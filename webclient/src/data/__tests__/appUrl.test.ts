@@ -175,6 +175,8 @@ describe('writers', () => {
       taskItem: null,
       taskList: DEFAULT_TASK_LIST_STATE,
       capabilityTestItem: null,
+      deficiencyItem: null,
+      detailFull: false,
       deficiencyView: null,
       analyticsView: 'isms-metrics',
       ismsSection: null,

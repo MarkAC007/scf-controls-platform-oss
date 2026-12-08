@@ -141,6 +141,10 @@ TENANT_SCOPED_EXCLUDED_TABLES: Dict[str, str] = {
     # excluded above, so a carried link would point at no document on the
     # destination; links are re-made there once the documents are regenerated.
     "evidence_document_links": "references generated_documents, which are not exported",
+    # Sign-off requests and published copies hang off a generated document;
+    # with the documents excluded they would point at nothing on the destination.
+    "document_approval_requests": "references generated_documents, which are not exported",
+    "document_publications": "references generated_documents, which are not exported",
     # Derived / recomputable analytics — rebuilt from the primary tables.
     "control_assessment_composites": "derived from control + evidence state",
     "evidence_assessments": "derived assessment output; recomputable",

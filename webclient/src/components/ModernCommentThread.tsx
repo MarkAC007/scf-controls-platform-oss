@@ -61,7 +61,7 @@ interface Comment {
 }
 
 interface ModernCommentThreadProps {
-  commentableType: 'control' | 'evidence' | 'task';
+  commentableType: 'control' | 'evidence' | 'task' | 'deficiency';
   commentableId: string;
   organizationId: string;
   readOnly?: boolean;

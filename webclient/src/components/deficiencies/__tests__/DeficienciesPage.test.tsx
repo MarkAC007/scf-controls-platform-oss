@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import DeficienciesPage from '../DeficienciesPage'
@@ -15,6 +16,13 @@ const api = vi.hoisted(() => ({
   getOrgMembers: vi.fn(),
   getRiskAssessments: vi.fn(),
   fetchScopedControlsPage: vi.fn(),
+  // The sheet's Activity: the audit log and the comments, both empty here.
+  apiClient: {
+    get: vi.fn(async (url: string) => (url.includes('/audit-log') ? { entries: [], total: 0, offset: 0, limit: 50 } : [])),
+    post: vi.fn(),
+    patch: vi.fn(),
+    delete: vi.fn(),
+  },
 }))
 
 vi.mock('../../../data/apiClient', () => api)
@@ -52,16 +60,24 @@ const SUMMARY = {
   ],
 }
 
+/** The page with the open deficiency held as App holds it, so a click on a row opens its sheet. */
+function Harness() {
+  const [item, setItem] = useState<string | null>(null)
+  return <DeficienciesPage organizationId="org-one" deficiencyItem={item} onDeficiencyItemChange={setItem} />
+}
+
 function renderPage(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const view = render(
     <QueryClientProvider client={client}>
-      <DeficienciesPage organizationId="org-one" />
+      <Harness />
     </QueryClientProvider>,
   )
   return { client, unmount: view.unmount }
 }
 
 const stat = (testId: string) => screen.getByTestId(testId)
+// The Status filter: a select on the kit's filter bar (it was a radio group in the sidebar).
+const chooseStatus = (value: string) => fireEvent.change(screen.getByLabelText('Status'), { target: { value } })
 
 describe('DeficienciesPage (PIG R8)', () => {
   beforeEach(() => {
@@ -89,7 +105,9 @@ describe('DeficienciesPage (PIG R8)', () => {
     expect(stat('deficiency-stat-material')).toHaveTextContent('1')
     expect(stat('deficiency-stat-completed')).toHaveTextContent('1')
     expect(stat('deficiency-stat-cancelled')).toHaveTextContent('1')
-    expect(screen.getAllByRole('listitem')).toHaveLength(5)
+    // Completed and Cancelled are folded groups until asked for; the filter bar says how many.
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByText(/2 closed hidden/)).toBeInTheDocument()
     // The server counts any open one without a control, not only a risk's.
     expect(screen.getByText(/1 open deficiency is not raised against a control/)).toBeInTheDocument()
   })
@@ -98,19 +116,19 @@ describe('DeficienciesPage (PIG R8)', () => {
     renderPage()
     await screen.findByText('Overdue gap')
     // Status is applied to the one query both views read (#1155), never sent.
-    fireEvent.click(screen.getByRole('radio', { name: 'Completed' }))
+    chooseStatus('completed')
     expect(await screen.findByText('Fixed gap')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText('Overdue gap')).not.toBeInTheDocument())
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Open or in progress' }))
+    chooseStatus('active')
     await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(3))
     expect(screen.queryByText('Fixed gap')).not.toBeInTheDocument()
     expect(screen.queryByText('Raised in error')).not.toBeInTheDocument()
     expect(api.listDeficiencies).not.toHaveBeenCalledWith('org-one', expect.objectContaining({ status: expect.anything() }))
     expect(api.listDeficiencies).not.toHaveBeenCalledWith('org-one', expect.objectContaining({ open_only: true }))
 
-    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
+    chooseStatus('all')
     fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'OTHERCTL' } })
     await waitFor(() => expect(api.listDeficiencies).toHaveBeenCalledWith('org-one', { domain: 'OTHERCTL' }))
 
@@ -168,7 +186,7 @@ describe('DeficienciesPage (PIG R8)', () => {
     api.listDeficiencies.mockResolvedValue(ALL.filter((d) => d.status !== 'cancelled'))
     renderPage()
     await screen.findByText('Overdue gap')
-    fireEvent.click(screen.getByRole('radio', { name: 'Cancelled' }))
+    chooseStatus('cancelled')
     expect(await screen.findByText('No deficiencies match these filters.')).toBeInTheDocument()
     expect(screen.queryByText(/No deficiencies recorded/)).not.toBeInTheDocument()
   })
@@ -196,7 +214,9 @@ describe('DeficienciesPage (PIG R8)', () => {
   it('keeps a half-written completion, and the list, when a refresh fails (review MED-2)', async () => {
     const { client } = renderPage()
     await screen.findByText('Overdue gap')
-    fireEvent.click(screen.getByRole('button', { name: 'Complete "Overdue gap"' }))
+    // Completing is done from the deficiency's sheet now: open it from its row.
+    fireEvent.click(screen.getByRole('button', { name: 'Overdue gap' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Overdue gap' })).getByRole('button', { name: 'Complete' }))
     fireEvent.change(screen.getByLabelText('Retest note'), { target: { value: 'Retested on Friday' } })
 
     api.listDeficiencies.mockRejectedValue(new Error('gateway timeout'))
@@ -211,17 +231,19 @@ describe('DeficienciesPage (PIG R8)', () => {
   it('keeps an open edit when a refresh drops its row from the filter (review MED-2)', async () => {
     const { client } = renderPage()
     await screen.findByText('Overdue gap')
-    fireEvent.click(screen.getByRole('radio', { name: 'Open' }))
+    chooseStatus('open')
     await waitFor(() => expect(screen.queryByText('Fixed gap')).not.toBeInTheDocument())
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit "Overdue gap"' }))
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Overdue gap, renamed' } })
+    // Edited in place in the deficiency's sheet.
+    fireEvent.click(await screen.findByRole('button', { name: 'Overdue gap' }))
+    const form = await screen.findByRole('form', { name: 'Edit deficiency' })
+    fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'Overdue gap, renamed' } })
 
     // Completed elsewhere: the Open list comes back without it.
     api.listDeficiencies.mockResolvedValue([])
     await client.refetchQueries({ queryKey: ['deficiencies', 'org-one'] })
 
     expect(await screen.findByText('No deficiencies match these filters.')).toBeInTheDocument()
-    expect(screen.getByRole('dialog', { name: 'Edit deficiency' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Title')).toHaveValue('Overdue gap, renamed')
+    const kept = screen.getByRole('form', { name: 'Edit deficiency' })
+    expect(within(kept).getByLabelText('Title')).toHaveValue('Overdue gap, renamed')
   })
 })

@@ -134,7 +134,7 @@ function renderPage(query = '/?tab=tasks&view=board') {
 
 const column = (name: string) => screen.getByRole('region', { name })
 const cardTitles = (name: string) =>
-  [...column(name).querySelectorAll('.tasks-card-title')].map(el => el.textContent)
+  [...column(name).querySelectorAll('.work-card-title')].map(el => el.textContent)
 const card = (title: string) => screen.getByRole('article', { name: title })
 const live = () => document.querySelector('.tasks-sr-only[aria-live]') as HTMLElement
 
@@ -175,7 +175,7 @@ describe('TasksPage board — the view switch', () => {
     const views = screen.getByRole('group', { name: 'View' })
     expect(within(views).getByRole('button', { name: 'Board' })).toHaveAttribute('aria-pressed', 'true')
     expect(within(views).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'false')
-    expect(document.querySelector('.tasks-row')).toBeNull()
+    expect(document.querySelector('.work-list-row')).toBeNull()
   })
 
   it('switches between list and board, and keeps the choice in the address', async () => {
@@ -192,7 +192,7 @@ describe('TasksPage board — the view switch', () => {
     await user.click(screen.getByRole('button', { name: 'List' }))
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('view')).toBeNull())
     expect(screen.queryByRole('region', { name: 'Not started' })).toBeNull()
-    expect(document.querySelectorAll('.tasks-row').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.work-list-row').length).toBeGreaterThan(0)
   })
 })
 
@@ -203,7 +203,7 @@ describe('TasksPage board — columns and cards', () => {
     expect(cardTitles('Not started')).toEqual(['Late firewall review'])
     expect(cardTitles('In progress')).toEqual(['Access review'])
     expect(cardTitles('Completed')).toEqual(['Restore test'])
-    expect(within(column('In progress')).getByText('1', { selector: '.tasks-board-count' })).toBeInTheDocument()
+    expect(within(column('In progress')).getByText('1', { selector: '.work-board-count' })).toBeInTheDocument()
 
     const rail = screen.getByRole('button', { name: /Won’t do, 1 task/ })
     expect(rail).toHaveAttribute('aria-expanded', 'false')
@@ -228,11 +228,11 @@ describe('TasksPage board — columns and cards', () => {
   it('marks an overdue card, and says how late it is', async () => {
     renderPage()
     await boardLoaded()
-    expect(card('Late firewall review')).toHaveClass('tasks-card--overdue')
+    expect(card('Late firewall review')).toHaveClass('work-card--overdue')
     expect(within(card('Late firewall review')).getByText('3 days overdue')).toBeInTheDocument()
-    expect(card('Access review')).not.toHaveClass('tasks-card--overdue')
+    expect(card('Access review')).not.toHaveClass('work-card--overdue')
     // A completed task is not overdue, whatever its date.
-    expect(card('Restore test')).not.toHaveClass('tasks-card--overdue')
+    expect(card('Restore test')).not.toHaveClass('work-card--overdue')
   })
 
   it('names the person doing the task on its card, and nobody on a card with no assignee', async () => {
@@ -270,7 +270,7 @@ describe('TasksPage board — columns and cards', () => {
     const user = userEvent.setup()
     renderPage()
     await boardLoaded()
-    await user.click(card('Access review').querySelector('.tasks-card-top')!)
+    await user.click(card('Access review').querySelector('.work-card-top')!)
     expect(onTaskItemChange).toHaveBeenCalledWith('2')
   })
 
@@ -451,7 +451,7 @@ describe('TasksPage board — dragging a card', () => {
     fireEvent.pointerDown(from, { pointerId: 7, pointerType: 'mouse', button: 0, clientX: 40, clientY: 40 })
     pointerOver(column('In progress'))
     fireEvent.pointerMove(window, { pointerId: 7, clientX: 300, clientY: 60 })
-    expect(column('In progress')).toHaveClass('tasks-board-col--drop')
+    expect(column('In progress')).toHaveClass('work-board-col--drop')
     fireEvent.pointerUp(window, { pointerId: 7, clientX: 300, clientY: 60 })
     expect(mockApi.patch).toHaveBeenCalledWith('/evidence-tasks/1', { status: 'in_progress' })
     await waitFor(() => expect(cardTitles('In progress')).toContain('Late firewall review'))
@@ -476,7 +476,7 @@ describe('TasksPage board — dragging a card', () => {
     pointerOver(column('Not started'))
     fireEvent.pointerMove(window, { pointerId: 3, clientX: 40, clientY: 90 })
     fireEvent.pointerUp(window, { pointerId: 3, clientX: 40, clientY: 90 })
-    fireEvent.click(from.querySelector('.tasks-card-top')!)
+    fireEvent.click(from.querySelector('.work-card-top')!)
     expect(mockApi.patch).not.toHaveBeenCalled()
     expect(onTaskItemChange).not.toHaveBeenCalled()
   })
@@ -490,7 +490,7 @@ describe('TasksPage board — dragging a card', () => {
     fireEvent.pointerMove(window, { pointerId: 4, clientX: 43, clientY: 41 })
     fireEvent.pointerUp(window, { pointerId: 4, clientX: 43, clientY: 41 })
     expect(mockApi.patch).not.toHaveBeenCalled()
-    expect(column('In progress')).not.toHaveClass('tasks-board-col--drop')
+    expect(column('In progress')).not.toHaveClass('work-board-col--drop')
   })
 
   it('cancels a drag on Escape', async () => {
@@ -502,7 +502,7 @@ describe('TasksPage board — dragging a card', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     fireEvent.pointerUp(window, { pointerId: 5, clientX: 600, clientY: 60 })
     expect(mockApi.patch).not.toHaveBeenCalled()
-    expect(column('Completed')).not.toHaveClass('tasks-board-col--drop')
+    expect(column('Completed')).not.toHaveClass('work-board-col--drop')
   })
 
   it('on a touch screen drags only from the handle, so a finger on a card still scrolls', async () => {
@@ -511,10 +511,10 @@ describe('TasksPage board — dragging a card', () => {
     const from = card('Late firewall review')
     pointerOver(column('In progress'))
     // A finger on the card itself (not on any of its controls) scrolls; it does not drag.
-    fireEvent.pointerDown(from.querySelector('.tasks-card-top')!, { pointerId: 6, pointerType: 'touch', clientX: 40, clientY: 40 })
+    fireEvent.pointerDown(from.querySelector('.work-card-top')!, { pointerId: 6, pointerType: 'touch', clientX: 40, clientY: 40 })
     fireEvent.pointerMove(window, { pointerId: 6, clientX: 300, clientY: 60 })
     fireEvent.pointerUp(window, { pointerId: 6, clientX: 300, clientY: 60 })
-    expect(from).not.toHaveClass('tasks-card--lifted')
+    expect(from).not.toHaveClass('work-card--lifted')
     expect(mockApi.patch).not.toHaveBeenCalled()
 
     const handle = within(from).getByRole('button', { name: 'Move Late firewall review' })
@@ -536,7 +536,7 @@ describe('TasksPage board — who may move what', () => {
     fireEvent.pointerMove(window, { pointerId: 9, clientX: 300, clientY: 60 })
     fireEvent.pointerUp(window, { pointerId: 9, clientX: 300, clientY: 60 })
     expect(mockApi.patch).not.toHaveBeenCalled()
-    expect(column('In progress')).not.toHaveClass('tasks-board-col--drop')
+    expect(column('In progress')).not.toHaveClass('work-board-col--drop')
   })
 
   it('never moves a measurement task, and keeps its Log value', async () => {

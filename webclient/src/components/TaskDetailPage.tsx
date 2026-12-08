@@ -42,12 +42,20 @@
  *
  * Keyboard: ArrowLeft → previous, ArrowRight → next, Escape → back to the list.
  * Suppressed while focus is in a field or a dialog is open.
+ *
+ * Two variants of one component, so the task's logic lives once:
+ *   - 'page' (the default): the full page described above, reached with `full=1`.
+ *   - 'sheet': the same parts in the kit's DetailSheet, slid in over the list or board.
+ *     The sheet's header carries the id, status, pager, ⤢ and ✕, and owns the keys;
+ *     the actions sit on its second line. Every field, the checklist and the activity
+ *     work exactly as on the page, and `onTaskUpdated` keeps the row behind in step.
  */
 import { useState, useEffect, useMemo, useCallback, useRef, type ReactNode } from 'react'
 import { toast } from 'react-hot-toast'
 import { apiClient } from '../data/apiClient'
-import { ModernCommentThread } from './ModernCommentThread'
 import type { ThreadPerson } from './ModernCommentThread'
+import ActivityFeed from './kit/ActivityFeed'
+import DetailSheet, { type DetailSheetProps } from './kit/DetailSheet'
 import RichText from './RichText'
 import TaskOwningTeamBadge from './TaskOwningTeamBadge'
 import TaskOwningTeamField from './TaskOwningTeamField'
@@ -55,7 +63,7 @@ import TaskAssigneeField from './tasks/TaskAssigneeField'
 import TaskChecklist from './tasks/TaskChecklist'
 import CompleteWithOpenStepsDialog from './tasks/CompleteWithOpenStepsDialog'
 import { EvidenceFileUpload } from './evidence/EvidenceFileUpload'
-import { priorityClass, typeClass } from './tasks/taskClasses'
+import { priorityClass, taskStatusTone, typeClass } from './tasks/taskClasses'
 import Avatar from './kit/Avatar'
 import { frequencyLabel } from '../data/frequencyVocabulary'
 import { useIsOrgAdmin } from '../hooks/useIsOrgAdmin'
@@ -139,6 +147,15 @@ export interface TaskDetailPageProps {
   onTaskDeleted?: (id: string) => void
   /** Fired after a successful change so the list's row agrees with this page. */
   onTaskUpdated?: (task: TaskForDetail) => void
+  /** 'page' (default): the full page. 'sheet': the slide-over over the list or board. */
+  variant?: 'page' | 'sheet'
+  /**
+   * Switch between the two: on the sheet it is ⤢ (to the full page), on the page the
+   * "Side panel" button (back to the sheet). Absent: neither is offered.
+   */
+  onToggleFull?: () => void
+  /** Sheet only: where focus goes when the sheet closes (the card or row of this task). */
+  returnFocusTo?: () => HTMLElement | null
 }
 
 /** The fields a PATCH may carry from this page. */
@@ -227,7 +244,11 @@ export default function TaskDetailPage({
   onNavigateToEvidence,
   onTaskDeleted,
   onTaskUpdated,
+  variant = 'page',
+  onToggleFull,
+  returnFocusTo,
 }: TaskDetailPageProps) {
+  const inSheet = variant === 'sheet'
   const [task, setTask] = useState<TaskForDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -315,6 +336,8 @@ export default function TaskDetailPage({
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
 
   useEffect(() => {
+    // In the sheet the keys are DetailSheet's: it steps, closes and stands down for fields itself.
+    if (inSheet) return
     const handler = (e: KeyboardEvent) => {
       if (isSuppressed(e)) return
       if (e.key === 'ArrowRight') handleNext()
@@ -323,7 +346,7 @@ export default function TaskDetailPage({
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [handleNext, handlePrev, handleBack])
+  }, [handleNext, handlePrev, handleBack, inSheet])
 
   // ── Data loading ──────────────────────────────────────────────────────────
 
@@ -618,15 +641,37 @@ export default function TaskDetailPage({
 
   // ── Render states ─────────────────────────────────────────────────────────
 
+  /** The sheet around whatever state the task is in. One element throughout, so it is never remounted. */
+  const sheetFrame = (parts: Partial<DetailSheetProps>) => (
+    <DetailSheet
+      label="Task"
+      onClose={handleBack}
+      position={position}
+      onPrev={prevDisabled ? undefined : handlePrev}
+      onNext={nextDisabled ? undefined : handleNext}
+      onExpand={onToggleFull}
+      className="task-detail-page task-detail-page--sheet"
+      returnFocusTo={returnFocusTo}
+      {...parts}
+    />
+  )
+
   if (loading) {
+    const placeholder = <div className="task-detail-page-loading">Loading task…</div>
+    if (inSheet) return sheetFrame({ placeholder })
     return (
       <div className="task-detail-page">
-        <div className="task-detail-page-loading">Loading task…</div>
+        {placeholder}
       </div>
     )
   }
 
   if (error || !task) {
+    if (inSheet) {
+      return sheetFrame({
+        placeholder: <p className="task-detail-page-error" role="alert">{error || 'Task not found'}</p>,
+      })
+    }
     return (
       <div className="task-detail-page">
         <div className="task-detail-breadcrumb-strip">
@@ -692,482 +737,426 @@ export default function TaskDetailPage({
     setConfirmingDelete(true)
   }
 
-  return (
-    <div className="task-detail-page">
+  // ── The parts, shared by the page and the sheet ──────────────────────────
 
-      {/* ── Top bar: back, pager, actions ──────────────────────────────── */}
-      <div className="task-detail-breadcrumb-strip">
-        <button
-          onClick={handleBack}
-          className="task-detail-breadcrumb-back"
-          type="button"
-          aria-label="Task Management"
-        >
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-            <path d="M9 2L4 7l5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-          Task Management
-        </button>
-        <span className="task-detail-breadcrumb-sep" aria-hidden="true">/</span>
-        {/* The task's short id. One made before ids were kept shows its name here, never its database id. */}
-        {task.display_id
-          ? <span className="task-detail-breadcrumb-id">{task.display_id}</span>
-          : <span className="task-detail-breadcrumb-current" aria-hidden="true">{title}</span>}
-
-        <div className="task-detail-topbar-end">
-          <div className="task-detail-pager">
-            <span className="task-detail-pager-count">{pagerText}</span>
-            <div className="task-detail-pager-buttons">
-              <button
-                onClick={handlePrev}
-                disabled={prevDisabled}
-                aria-label="previous"
-                className="task-detail-pager-btn"
-                type="button"
-              >
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <path d="M9 2L4 7l5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
+  const ctas = (canEdit || isAdmin) && (
+    <div className="task-detail-page-ctas">
+      {isAdmin && (
+        <div className="task-detail-more" ref={moreWrapRef}>
+          <button
+            ref={moreButtonRef}
+            type="button"
+            className="task-detail-more-btn"
+            aria-label="More actions"
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen(open => !open)}
+            disabled={busy}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="3.5" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="12.5" cy="8" r="1.4" />
+            </svg>
+          </button>
+          {moreOpen && (
+            <div
+              className="task-detail-more-menu"
+              role="menu"
+              aria-label="More actions"
+              onKeyDown={e => {
+                // Keys pressed in the menu are the menu's: not the pager's arrows or the page's Escape.
+                e.stopPropagation()
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setMoreOpen(false)
+                  moreButtonRef.current?.focus()
+                } else if (e.key === 'Tab') {
+                  setMoreOpen(false)
+                }
+              }}
+            >
+              <button type="button" role="menuitem" className="task-detail-more-item task-detail-more-item--danger" onClick={chooseDelete}>
+                Delete task…
               </button>
-              <button
-                onClick={handleNext}
-                disabled={nextDisabled}
-                aria-label="next"
-                className="task-detail-pager-btn"
-                type="button"
-              >
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <path d="M5 2l5 5-5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-
-          {(canEdit || isAdmin) && (
-            <div className="task-detail-page-ctas">
-              {isAdmin && (
-                <div className="task-detail-more" ref={moreWrapRef}>
-                  <button
-                    ref={moreButtonRef}
-                    type="button"
-                    className="task-detail-more-btn"
-                    aria-label="More actions"
-                    aria-haspopup="menu"
-                    aria-expanded={moreOpen}
-                    onClick={() => setMoreOpen(open => !open)}
-                    disabled={busy}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                      <circle cx="3.5" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="12.5" cy="8" r="1.4" />
-                    </svg>
-                  </button>
-                  {moreOpen && (
-                    <div
-                      className="task-detail-more-menu"
-                      role="menu"
-                      aria-label="More actions"
-                      onKeyDown={e => {
-                        // Keys pressed in the menu are the menu's: not the pager's arrows or the page's Escape.
-                        e.stopPropagation()
-                        if (e.key === 'Escape') {
-                          e.preventDefault()
-                          setMoreOpen(false)
-                          moreButtonRef.current?.focus()
-                        } else if (e.key === 'Tab') {
-                          setMoreOpen(false)
-                        }
-                      }}
-                    >
-                      <button type="button" role="menuitem" className="task-detail-more-item task-detail-more-item--danger" onClick={chooseDelete}>
-                        Delete task…
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-              {canEdit && !closed && (
-                <>
-                  <button
-                    onClick={openWontDo}
-                    disabled={busy}
-                    className="task-detail-wont-do-btn"
-                    type="button"
-                    aria-label="Mark won't do"
-                    title="Close this task without doing it. You will be asked why."
-                  >
-                    Won&rsquo;t do&hellip;
-                  </button>
-                  <button
-                    onClick={requestComplete}
-                    disabled={busy}
-                    className="task-detail-complete-btn"
-                    type="button"
-                  >
-                    Mark completed
-                  </button>
-                </>
-              )}
-              {canEdit && closed && (
-                <button
-                  onClick={() => void changeStatus(reopenedStatus(task.status), 'Task reopened')}
-                  disabled={busy}
-                  className="task-detail-reopen-btn"
-                  type="button"
-                  title={task.status === 'completed' ? 'Put this task back in progress' : 'Put this task back to not started'}
-                >
-                  Reopen
-                </button>
-              )}
             </div>
           )}
         </div>
+      )}
+      {canEdit && !closed && (
+        <>
+          <button
+            onClick={openWontDo}
+            disabled={busy}
+            className="task-detail-wont-do-btn"
+            type="button"
+            aria-label="Mark won't do"
+            title="Close this task without doing it. You will be asked why."
+          >
+            Won&rsquo;t do&hellip;
+          </button>
+          <button
+            onClick={requestComplete}
+            disabled={busy}
+            className="task-detail-complete-btn"
+            type="button"
+          >
+            Mark completed
+          </button>
+        </>
+      )}
+      {canEdit && closed && (
+        <button
+          onClick={() => void changeStatus(reopenedStatus(task.status), 'Task reopened')}
+          disabled={busy}
+          className="task-detail-reopen-btn"
+          type="button"
+          title={task.status === 'completed' ? 'Put this task back in progress' : 'Put this task back to not started'}
+        >
+          Reopen
+        </button>
+      )}
+    </div>
+  )
+
+  const lead = (
+    <div className="task-detail-page-header">
+      <div className="task-detail-page-chips-row">
+        {/* On a phone the top bar has no room for the id beside the pager, so it leads this row instead */}
+        {task.display_id && <span className="task-detail-header-id">{task.display_id}</span>}
+        <span className={`task-detail-page-chip ${typeClass(task.task_type)}`}>{typeLabel}</span>
+        {due.text && (
+          <span className={`task-detail-page-chip task-detail-due-chip task-detail-due-chip--${due.tone}`}>
+            {due.text}
+          </span>
+        )}
+        {closed && (
+          <span className={`task-detail-page-chip task-detail-status-chip task-detail-status-chip--${task.status}`}>
+            {statusLabel}
+          </span>
+        )}
       </div>
 
-      {/* ── Page body: the task on the left, its properties on the right ── */}
-      <div className="task-detail-page-body">
-
-        <div className="task-detail-page-header">
-          <div className="task-detail-page-chips-row">
-            {/* On a phone the top bar has no room for the id beside the pager, so it leads this row instead */}
-            {task.display_id && <span className="task-detail-header-id">{task.display_id}</span>}
-            <span className={`task-detail-page-chip ${typeClass(task.task_type)}`}>{typeLabel}</span>
-            {due.text && (
-              <span className={`task-detail-page-chip task-detail-due-chip task-detail-due-chip--${due.tone}`}>
-                {due.text}
-              </span>
-            )}
-            {closed && (
-              <span className={`task-detail-page-chip task-detail-status-chip task-detail-status-chip--${task.status}`}>
-                {statusLabel}
-              </span>
-            )}
+      {editing === 'title' ? (
+        <div className="task-detail-title-edit">
+          <input
+            id="task-detail-title-input"
+            className="task-detail-title-input"
+            type="text"
+            value={draft}
+            maxLength={TASK_TITLE_MAX}
+            onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') { e.preventDefault(); void saveDraft() }
+              if (e.key === 'Escape') { e.stopPropagation(); cancelDraft() }
+            }}
+            aria-label="Task title"
+            aria-describedby="task-detail-title-count"
+            autoFocus
+            disabled={savingText}
+          />
+          <div className="task-detail-title-edit-foot">
+            {draftActions}
+            <span
+              id="task-detail-title-count"
+              className={`task-detail-count${draft.length >= TASK_TITLE_MAX ? ' task-detail-count--full' : ''}`}
+            >
+              {draft.length} / {TASK_TITLE_MAX}
+            </span>
           </div>
+          {fieldState.title?.kind === 'error' && <FieldFeedback state={fieldState.title} />}
+        </div>
+      ) : (
+        <div className="task-detail-title-row">
+          <h1 className="task-detail-page-title" id="task-detail-title">{title}</h1>
+          {canEdit && editButton('title', 'Edit title')}
+          {fieldState.title?.kind === 'saved' && <FieldFeedback state={fieldState.title} />}
+        </div>
+      )}
 
-          {editing === 'title' ? (
-            <div className="task-detail-title-edit">
-              <input
-                id="task-detail-title-input"
-                className="task-detail-title-input"
-                type="text"
+      {actionError && (
+        <div className="task-detail-action-error" role="alert">{actionError}</div>
+      )}
+
+      {!canEdit && roleResolved && (
+        <p className="task-detail-readonly-note">
+          You have view-only access to tasks in this organisation.
+        </p>
+      )}
+    </div>
+  )
+
+  const properties = (
+    <aside className="task-detail-props" aria-labelledby="task-detail-props-title">
+      <h2 className="task-detail-props-title" id="task-detail-props-title">Task properties</h2>
+      <DetailRow label="Status" htmlFor={canEdit ? 'task-detail-status' : undefined}>
+        {canEdit ? (
+          <select
+            id="task-detail-status"
+            className={`task-detail-select task-detail-select--status task-detail-select--${task.status}`}
+            value={task.status}
+            onChange={e => onStatusSelected(e.target.value)}
+            disabled={busy}
+          >
+            {TASK_STATUSES.map(status => (
+              <option key={status} value={status}>{STATUS_LABELS[status]}</option>
+            ))}
+          </select>
+        ) : (
+          <span className={`task-detail-status-text task-detail-status-text--${task.status}`}>{statusLabel}</span>
+        )}
+      </DetailRow>
+
+      {/* Who is doing it. The team below stays the owner, and has the task when nobody is named. */}
+      <DetailRow label="Assignee" htmlFor={canEdit ? 'task-detail-assignee' : undefined} state={fieldState.assigned_user_id}>
+        {canEdit ? (
+          <TaskAssigneeField
+            id="task-detail-assignee"
+            organizationId={organizationId}
+            value={task.assigned_user_id ?? null}
+            stored={task.assigned_user}
+            onChange={userId => void saveField('assigned_user_id', { assigned_user_id: userId }, 'The assignee could not be changed.')}
+            disabled={busy || fieldState.assigned_user_id?.kind === 'saving'}
+          />
+        ) : assigneeName ? (
+          <span className="task-assignee">
+            <Avatar name={assigneeName} />
+            <span className="task-assignee-name">{assigneeName}</span>
+          </span>
+        ) : (
+          <span className="task-detail-prop-none">Unassigned</span>
+        )}
+        {!task.assigned_user_id && (
+          <span className="task-assignee-note">With the owning team until someone is named.</span>
+        )}
+      </DetailRow>
+
+      <div className="task-detail-prop task-detail-prop--team">
+        {canEdit ? (
+          <>
+            <TaskOwningTeamField
+              organizationId={organizationId}
+              evidenceTrackingId={task.evidence_tracking_id}
+              value={task.owning_team_id ?? null}
+              onChange={teamId => void saveField('owning_team_id', { owning_team_id: teamId }, 'The owning team could not be changed.')}
+              disabled={busy || fieldState.owning_team_id?.kind === 'saving'}
+              idPrefix="task-detail"
+            />
+            <FieldFeedback state={fieldState.owning_team_id} />
+          </>
+        ) : (
+          <>
+            <div className="task-detail-prop-head">
+              <span className="task-detail-prop-label">Owning team</span>
+            </div>
+            <div className="task-detail-prop-value">
+              {/* The same resolution the list uses, so the two cannot name different owners. */}
+              <TaskOwningTeamBadge
+                ownership={ownership}
+                memberType={memberTypeOf(ownership.team?.person_user_id)}
+                resolved={ownershipResolved}
+              />
+            </div>
+          </>
+        )}
+      </div>
+
+      <DetailRow label="Due date" htmlFor={canEdit ? 'task-detail-due' : undefined} state={fieldState.due_date}>
+        {canEdit ? (
+          <input
+            id="task-detail-due"
+            className={`task-detail-input task-detail-input--due task-detail-input--${due.tone}`}
+            type="date"
+            value={dueDraft ?? (task.due_date || '').slice(0, 10)}
+            onChange={e => changeDueDraft(e.target.value)}
+            onBlur={() => { if (dueDraft !== null) commitDue(dueDraft) }}
+            onKeyDown={e => { if (e.key === 'Enter' && dueDraft !== null) { e.preventDefault(); commitDue(dueDraft) } }}
+            required
+            disabled={busy}
+          />
+        ) : (
+          <span className={`task-detail-due-text task-detail-due-text--${due.tone}`}>{formatTaskDate(task.due_date)}</span>
+        )}
+        {due.text && (
+          <span className={`task-detail-due-note task-detail-due-note--${due.tone}`}>{due.text}</span>
+        )}
+      </DetailRow>
+
+      <DetailRow label="Priority" htmlFor={canEdit ? 'task-detail-priority' : undefined} state={fieldState.priority}>
+        {canEdit ? (
+          <select
+            id="task-detail-priority"
+            className={`task-detail-select task-detail-select--priority ${priorityClass(task.priority)}`}
+            value={task.priority}
+            onChange={e => void saveField('priority', { priority: e.target.value }, 'The priority could not be changed.')}
+            disabled={busy || fieldState.priority?.kind === 'saving'}
+          >
+            {TASK_PRIORITIES.map(priority => (
+              <option key={priority} value={priority}>{PRIORITY_LABELS[priority]}</option>
+            ))}
+          </select>
+        ) : (
+          <span className={priorityClass(task.priority)}>{priorityLabel}</span>
+        )}
+      </DetailRow>
+
+      <DetailRow label="Type" htmlFor={canEdit ? 'task-detail-type' : undefined} state={fieldState.task_type}>
+        {canEdit ? (
+          <select
+            id="task-detail-type"
+            className="task-detail-select"
+            value={task.task_type}
+            onChange={e => void saveField('task_type', { task_type: e.target.value }, 'The type could not be changed.')}
+            disabled={busy || fieldState.task_type?.kind === 'saving'}
+          >
+            {TASK_TYPES.map(type => (
+              <option key={type} value={type}>{TASK_TYPE_LABELS[type]}</option>
+            ))}
+          </select>
+        ) : (
+          <span>{typeLabel}</span>
+        )}
+      </DetailRow>
+
+      {/* The evidence item's accountable person: who the work is for, not who the task is assigned to. */}
+      <DetailRow label="Evidence owner">
+        {task.owner
+          ? <span>{task.owner}</span>
+          : <span className="task-detail-prop-none">No owner set on {task.evidence_id || 'the evidence item'}</span>}
+      </DetailRow>
+
+      {closedOn && (
+        <DetailRow label={task.status === 'wont_do' ? 'Closed' : 'Completed'}>
+          <span>{closedOn}</span>
+        </DetailRow>
+      )}
+
+      <div className="task-detail-props-foot">
+        {task.created_at && (
+          <p className="task-detail-props-note">
+            Created {formatTaskMoment(task.created_at)}
+            {createdBy ? ` by ${createdBy}` : ''}
+            {task.auto_generated ? ` from the collection schedule of ${task.evidence_id || 'its evidence item'}` : ''}.
+          </p>
+        )}
+      </div>
+    </aside>
+  )
+
+  const main = (
+    <div className="task-detail-main">
+
+      {(task.description || canEdit || checklist.items.length > 0) && (
+        <section className="task-detail-section" aria-labelledby="task-detail-description-label">
+          <div className="task-detail-section-head">
+            <h2 className="task-detail-page-card-label" id="task-detail-description-label">Description</h2>
+            {canEdit && editing !== 'description' && editButton('description', 'Edit description')}
+            {fieldState.description?.kind === 'saved' && <FieldFeedback state={fieldState.description} />}
+          </div>
+          {editing === 'description' ? (
+            <>
+              <textarea
+                className="task-detail-textarea"
                 value={draft}
-                maxLength={TASK_TITLE_MAX}
                 onChange={e => setDraft(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') { e.preventDefault(); void saveDraft() }
-                  if (e.key === 'Escape') { e.stopPropagation(); cancelDraft() }
-                }}
-                aria-label="Task title"
-                aria-describedby="task-detail-title-count"
+                onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cancelDraft() } }}
+                aria-label="Description"
+                rows={6}
                 autoFocus
                 disabled={savingText}
               />
-              <div className="task-detail-title-edit-foot">
-                {draftActions}
-                <span
-                  id="task-detail-title-count"
-                  className={`task-detail-count${draft.length >= TASK_TITLE_MAX ? ' task-detail-count--full' : ''}`}
-                >
-                  {draft.length} / {TASK_TITLE_MAX}
-                </span>
-              </div>
-              {fieldState.title?.kind === 'error' && <FieldFeedback state={fieldState.title} />}
-            </div>
+              {draftActions}
+              {fieldState.description?.kind === 'error' && <FieldFeedback state={fieldState.description} />}
+            </>
+          ) : task.description ? (
+            <RichText text={task.description} className="task-detail-description-text" />
           ) : (
-            <div className="task-detail-title-row">
-              <h1 className="task-detail-page-title">{title}</h1>
-              {canEdit && editButton('title', 'Edit title')}
-              {fieldState.title?.kind === 'saved' && <FieldFeedback state={fieldState.title} />}
-            </div>
+            <p className="task-detail-empty">No description yet.</p>
           )}
+          <TaskChecklist taskId={task.id} checklist={checklist} canEdit={canEdit} />
+        </section>
+      )}
 
-          {actionError && (
-            <div className="task-detail-action-error" role="alert">{actionError}</div>
+      {showNotes && (
+        <section className="task-detail-section" aria-labelledby="task-detail-notes-label">
+          <div className="task-detail-section-head">
+            <h2 className="task-detail-page-card-label" id="task-detail-notes-label">{notesLabel}</h2>
+            {canEdit && editing !== 'completion_notes' && editButton('completion_notes', `Edit ${notesLabel.toLowerCase()}`)}
+            {fieldState.completion_notes?.kind === 'saved' && <FieldFeedback state={fieldState.completion_notes} />}
+          </div>
+          {editing === 'completion_notes' ? (
+            <>
+              <textarea
+                className="task-detail-textarea"
+                value={draft}
+                onChange={e => setDraft(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cancelDraft() } }}
+                aria-label={notesLabel}
+                rows={4}
+                autoFocus
+                disabled={savingText}
+              />
+              {draftActions}
+              {fieldState.completion_notes?.kind === 'error' && <FieldFeedback state={fieldState.completion_notes} />}
+            </>
+          ) : task.completion_notes ? (
+            <p className="task-detail-notes-text">{task.completion_notes}</p>
+          ) : (
+            <p className="task-detail-empty">None yet.</p>
           )}
+        </section>
+      )}
 
-          {!canEdit && roleResolved && (
-            <p className="task-detail-readonly-note">
-              You have view-only access to tasks in this organisation.
-            </p>
+      <section className="task-detail-section task-detail-evidence-section" aria-labelledby="task-detail-evidence-label">
+        <div className="task-detail-section-head">
+          <h2 className="task-detail-page-card-label" id="task-detail-evidence-label">Evidence for this task</h2>
+          {task.evidence_id && <span className="task-detail-linked-chip">{task.evidence_id}</span>}
+          {task.evidence_id && (
+            <button
+              onClick={() => onNavigateToEvidence(task.evidence_id)}
+              className="task-detail-view-evidence-btn"
+              type="button"
+            >
+              Open evidence item
+            </button>
           )}
         </div>
-
-        {/* ── Its properties ───────────────────────────────────────────── */}
-        <aside className="task-detail-props" aria-labelledby="task-detail-props-title">
-          <h2 className="task-detail-props-title" id="task-detail-props-title">Task properties</h2>
-          <DetailRow label="Status" htmlFor={canEdit ? 'task-detail-status' : undefined}>
-            {canEdit ? (
-              <select
-                id="task-detail-status"
-                className={`task-detail-select task-detail-select--status task-detail-select--${task.status}`}
-                value={task.status}
-                onChange={e => onStatusSelected(e.target.value)}
-                disabled={busy}
-              >
-                {TASK_STATUSES.map(status => (
-                  <option key={status} value={status}>{STATUS_LABELS[status]}</option>
-                ))}
-              </select>
-            ) : (
-              <span className={`task-detail-status-text task-detail-status-text--${task.status}`}>{statusLabel}</span>
-            )}
-          </DetailRow>
-
-          {/* Who is doing it. The team below stays the owner, and has the task when nobody is named. */}
-          <DetailRow label="Assignee" htmlFor={canEdit ? 'task-detail-assignee' : undefined} state={fieldState.assigned_user_id}>
-            {canEdit ? (
-              <TaskAssigneeField
-                id="task-detail-assignee"
-                organizationId={organizationId}
-                value={task.assigned_user_id ?? null}
-                stored={task.assigned_user}
-                onChange={userId => void saveField('assigned_user_id', { assigned_user_id: userId }, 'The assignee could not be changed.')}
-                disabled={busy || fieldState.assigned_user_id?.kind === 'saving'}
-              />
-            ) : assigneeName ? (
-              <span className="task-assignee">
-                <Avatar name={assigneeName} />
-                <span className="task-assignee-name">{assigneeName}</span>
-              </span>
-            ) : (
-              <span className="task-detail-prop-none">Unassigned</span>
-            )}
-            {!task.assigned_user_id && (
-              <span className="task-assignee-note">With the owning team until someone is named.</span>
-            )}
-          </DetailRow>
-
-          <div className="task-detail-prop task-detail-prop--team">
-            {canEdit ? (
-              <>
-                <TaskOwningTeamField
-                  organizationId={organizationId}
-                  evidenceTrackingId={task.evidence_tracking_id}
-                  value={task.owning_team_id ?? null}
-                  onChange={teamId => void saveField('owning_team_id', { owning_team_id: teamId }, 'The owning team could not be changed.')}
-                  disabled={busy || fieldState.owning_team_id?.kind === 'saving'}
-                  idPrefix="task-detail"
-                />
-                <FieldFeedback state={fieldState.owning_team_id} />
-              </>
-            ) : (
-              <>
-                <div className="task-detail-prop-head">
-                  <span className="task-detail-prop-label">Owning team</span>
-                </div>
-                <div className="task-detail-prop-value">
-                  {/* The same resolution the list uses, so the two cannot name different owners. */}
-                  <TaskOwningTeamBadge
-                    ownership={ownership}
-                    memberType={memberTypeOf(ownership.team?.person_user_id)}
-                    resolved={ownershipResolved}
-                  />
-                </div>
-              </>
-            )}
-          </div>
-
-          <DetailRow label="Due date" htmlFor={canEdit ? 'task-detail-due' : undefined} state={fieldState.due_date}>
-            {canEdit ? (
-              <input
-                id="task-detail-due"
-                className={`task-detail-input task-detail-input--due task-detail-input--${due.tone}`}
-                type="date"
-                value={dueDraft ?? (task.due_date || '').slice(0, 10)}
-                onChange={e => changeDueDraft(e.target.value)}
-                onBlur={() => { if (dueDraft !== null) commitDue(dueDraft) }}
-                onKeyDown={e => { if (e.key === 'Enter' && dueDraft !== null) { e.preventDefault(); commitDue(dueDraft) } }}
-                required
-                disabled={busy}
-              />
-            ) : (
-              <span className={`task-detail-due-text task-detail-due-text--${due.tone}`}>{formatTaskDate(task.due_date)}</span>
-            )}
-            {due.text && (
-              <span className={`task-detail-due-note task-detail-due-note--${due.tone}`}>{due.text}</span>
-            )}
-          </DetailRow>
-
-          <DetailRow label="Priority" htmlFor={canEdit ? 'task-detail-priority' : undefined} state={fieldState.priority}>
-            {canEdit ? (
-              <select
-                id="task-detail-priority"
-                className={`task-detail-select task-detail-select--priority ${priorityClass(task.priority)}`}
-                value={task.priority}
-                onChange={e => void saveField('priority', { priority: e.target.value }, 'The priority could not be changed.')}
-                disabled={busy || fieldState.priority?.kind === 'saving'}
-              >
-                {TASK_PRIORITIES.map(priority => (
-                  <option key={priority} value={priority}>{PRIORITY_LABELS[priority]}</option>
-                ))}
-              </select>
-            ) : (
-              <span className={priorityClass(task.priority)}>{priorityLabel}</span>
-            )}
-          </DetailRow>
-
-          <DetailRow label="Type" htmlFor={canEdit ? 'task-detail-type' : undefined} state={fieldState.task_type}>
-            {canEdit ? (
-              <select
-                id="task-detail-type"
-                className="task-detail-select"
-                value={task.task_type}
-                onChange={e => void saveField('task_type', { task_type: e.target.value }, 'The type could not be changed.')}
-                disabled={busy || fieldState.task_type?.kind === 'saving'}
-              >
-                {TASK_TYPES.map(type => (
-                  <option key={type} value={type}>{TASK_TYPE_LABELS[type]}</option>
-                ))}
-              </select>
-            ) : (
-              <span>{typeLabel}</span>
-            )}
-          </DetailRow>
-
-          {/* The evidence item's accountable person: who the work is for, not who the task is assigned to. */}
-          <DetailRow label="Evidence owner">
-            {task.owner
-              ? <span>{task.owner}</span>
-              : <span className="task-detail-prop-none">No owner set on {task.evidence_id || 'the evidence item'}</span>}
-          </DetailRow>
-
-          {closedOn && (
-            <DetailRow label={task.status === 'wont_do' ? 'Closed' : 'Completed'}>
-              <span>{closedOn}</span>
-            </DetailRow>
-          )}
-
-          <div className="task-detail-props-foot">
-            {task.created_at && (
-              <p className="task-detail-props-note">
-                Created {formatTaskMoment(task.created_at)}
-                {createdBy ? ` by ${createdBy}` : ''}
-                {task.auto_generated ? ` from the collection schedule of ${task.evidence_id || 'its evidence item'}` : ''}.
-              </p>
-            )}
-          </div>
-        </aside>
-
-        {/* ── What the task is ─────────────────────────────────────────── */}
-        <div className="task-detail-main">
-
-          {(task.description || canEdit || checklist.items.length > 0) && (
-            <section className="task-detail-section" aria-labelledby="task-detail-description-label">
-              <div className="task-detail-section-head">
-                <h2 className="task-detail-page-card-label" id="task-detail-description-label">Description</h2>
-                {canEdit && editing !== 'description' && editButton('description', 'Edit description')}
-                {fieldState.description?.kind === 'saved' && <FieldFeedback state={fieldState.description} />}
-              </div>
-              {editing === 'description' ? (
-                <>
-                  <textarea
-                    className="task-detail-textarea"
-                    value={draft}
-                    onChange={e => setDraft(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cancelDraft() } }}
-                    aria-label="Description"
-                    rows={6}
-                    autoFocus
-                    disabled={savingText}
-                  />
-                  {draftActions}
-                  {fieldState.description?.kind === 'error' && <FieldFeedback state={fieldState.description} />}
-                </>
-              ) : task.description ? (
-                <RichText text={task.description} className="task-detail-description-text" />
-              ) : (
-                <p className="task-detail-empty">No description yet.</p>
-              )}
-              <TaskChecklist taskId={task.id} checklist={checklist} canEdit={canEdit} />
-            </section>
-          )}
-
-          {showNotes && (
-            <section className="task-detail-section" aria-labelledby="task-detail-notes-label">
-              <div className="task-detail-section-head">
-                <h2 className="task-detail-page-card-label" id="task-detail-notes-label">{notesLabel}</h2>
-                {canEdit && editing !== 'completion_notes' && editButton('completion_notes', `Edit ${notesLabel.toLowerCase()}`)}
-                {fieldState.completion_notes?.kind === 'saved' && <FieldFeedback state={fieldState.completion_notes} />}
-              </div>
-              {editing === 'completion_notes' ? (
-                <>
-                  <textarea
-                    className="task-detail-textarea"
-                    value={draft}
-                    onChange={e => setDraft(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cancelDraft() } }}
-                    aria-label={notesLabel}
-                    rows={4}
-                    autoFocus
-                    disabled={savingText}
-                  />
-                  {draftActions}
-                  {fieldState.completion_notes?.kind === 'error' && <FieldFeedback state={fieldState.completion_notes} />}
-                </>
-              ) : task.completion_notes ? (
-                <p className="task-detail-notes-text">{task.completion_notes}</p>
-              ) : (
-                <p className="task-detail-empty">None yet.</p>
-              )}
-            </section>
-          )}
-
-          <section className="task-detail-section task-detail-evidence-section" aria-labelledby="task-detail-evidence-label">
-            <div className="task-detail-section-head">
-              <h2 className="task-detail-page-card-label" id="task-detail-evidence-label">Evidence for this task</h2>
-              {task.evidence_id && <span className="task-detail-linked-chip">{task.evidence_id}</span>}
-              {task.evidence_id && (
-                <button
-                  onClick={() => onNavigateToEvidence(task.evidence_id)}
-                  className="task-detail-view-evidence-btn"
-                  type="button"
-                >
-                  Open evidence item
-                </button>
-              )}
-            </div>
-            {(task.frequency || task.method_of_collection || task.collecting_system) && (
-              <p className="task-detail-evidence-meta">
-                {[
-                  task.frequency ? `Collected ${frequencyLabel(task.frequency).toLowerCase()}` : '',
-                  task.method_of_collection ?? '',
-                  task.collecting_system ?? '',
-                ].filter(Boolean).join(' · ')}
-              </p>
-            )}
-            {/* The evidence item's own upload, unchanged: the same file types, size limit,
-                preparer statements and storage checks as on the evidence page. Editors only,
-                as there; the API refuses anyone below. */}
-            {canEdit && task.evidence_id && (
-              <div className="task-detail-upload">
-                <EvidenceFileUpload
-                  orgId={organizationId}
-                  evidenceId={task.evidence_id}
-                  onUploadComplete={() => { toast.success(`File added to ${task.evidence_id}`, BELOW_THE_ACTIONS) }}
-                />
-              </div>
-            )}
-          </section>
-
-          <section className="task-detail-section task-detail-activity-section" aria-labelledby="task-detail-activity-label">
-            <div className="task-detail-section-head">
-              <h2 className="task-detail-page-card-label" id="task-detail-activity-label">Activity</h2>
-            </div>
-            {historyFailed && (
-              <p className="task-detail-history-note" role="status">
-                The history of changes could not be loaded. Comments are shown below.
-              </p>
-            )}
-            <ModernCommentThread
-              commentableType="task"
-              commentableId={task.id}
-              organizationId={organizationId}
-              events={history}
-              onPeopleLoaded={setPeople}
+        {(task.frequency || task.method_of_collection || task.collecting_system) && (
+          <p className="task-detail-evidence-meta">
+            {[
+              task.frequency ? `Collected ${frequencyLabel(task.frequency).toLowerCase()}` : '',
+              task.method_of_collection ?? '',
+              task.collecting_system ?? '',
+            ].filter(Boolean).join(' · ')}
+          </p>
+        )}
+        {/* The evidence item's own upload, unchanged: the same file types, size limit,
+            preparer statements and storage checks as on the evidence page. Editors only,
+            as there; the API refuses anyone below. */}
+        {canEdit && task.evidence_id && (
+          <div className="task-detail-upload">
+            <EvidenceFileUpload
+              orgId={organizationId}
+              evidenceId={task.evidence_id}
+              onUploadComplete={() => { toast.success(`File added to ${task.evidence_id}`, BELOW_THE_ACTIONS) }}
             />
-          </section>
-        </div>
-      </div>
+          </div>
+        )}
+      </section>
 
+      <ActivityFeed
+        className="task-detail-section task-detail-activity-section"
+        headingId="task-detail-activity-label"
+        organizationId={organizationId}
+        entity="task"
+        entityId={task.id}
+        events={history}
+        historyFailed={historyFailed}
+        onPeopleLoaded={setPeople}
+      />
+    </div>
+  )
+
+  const dialogs = (
+    <>
       {wontDoOpen && (
         <div className="modal-overlay" onClick={acting ? undefined : () => setWontDoOpen(false)}>
           <div
@@ -1274,6 +1263,94 @@ export default function TaskDetailPage({
           </div>
         </div>
       )}
+    </>
+  )
+
+  if (inSheet) {
+    return sheetFrame({
+      titleId: 'task-detail-title',
+      recordId: task.display_id || undefined,
+      status: { tone: taskStatusTone(task.status), label: statusLabel },
+      actions: ctas,
+      lead,
+      main,
+      aside: properties,
+      children: dialogs,
+    })
+  }
+
+  return (
+    <div className="task-detail-page">
+
+      {/* ── Top bar: back, pager, actions ──────────────────────────────── */}
+      <div className="task-detail-breadcrumb-strip">
+        <button
+          onClick={handleBack}
+          className="task-detail-breadcrumb-back"
+          type="button"
+          aria-label="Task Management"
+        >
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M9 2L4 7l5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>
+          Task Management
+        </button>
+        <span className="task-detail-breadcrumb-sep" aria-hidden="true">/</span>
+        {/* The task's short id. One made before ids were kept shows its name here, never its database id. */}
+        {task.display_id
+          ? <span className="task-detail-breadcrumb-id">{task.display_id}</span>
+          : <span className="task-detail-breadcrumb-current" aria-hidden="true">{title}</span>}
+
+        <div className="task-detail-topbar-end">
+          {onToggleFull && (
+            <button
+              type="button"
+              className="task-detail-side-panel-btn"
+              onClick={onToggleFull}
+              title="Show this task in the side panel over the list"
+            >
+              Side panel
+            </button>
+          )}
+          <div className="task-detail-pager">
+            <span className="task-detail-pager-count">{pagerText}</span>
+            <div className="task-detail-pager-buttons">
+              <button
+                onClick={handlePrev}
+                disabled={prevDisabled}
+                aria-label="previous"
+                className="task-detail-pager-btn"
+                type="button"
+              >
+                <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                  <path d="M9 2L4 7l5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+              </button>
+              <button
+                onClick={handleNext}
+                disabled={nextDisabled}
+                aria-label="next"
+                className="task-detail-pager-btn"
+                type="button"
+              >
+                <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                  <path d="M5 2l5 5-5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+          {ctas}
+        </div>
+      </div>
+
+      {/* ── Page body: the task on the left, its properties on the right ── */}
+      <div className="task-detail-page-body">
+        {lead}
+        {properties}
+        {main}
+      </div>
+
+      {dialogs}
     </div>
   )
 }

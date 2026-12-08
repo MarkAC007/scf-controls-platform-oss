@@ -16,8 +16,9 @@
  *   - Keyboard suppressed in input/textarea/contentEditable targets
  *   - Position null: no position text, both buttons disabled
  *   - Position index null: "— of N" with both buttons disabled
- *   - Export action row: PDF / Word / Markdown each call downloadDocument
- *     with their own format token
+ *   - Export menu: PDF / Word / Markdown each call downloadDocument
+ *     with their own format token (#1401 moved them from three buttons into
+ *     one Export menu)
  */
 import { fireEvent, render, screen, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -257,7 +258,7 @@ describe('DocumentReader keyboard navigation', () => {
   })
 })
 
-describe('DocumentReader export buttons', () => {
+describe('DocumentReader export menu', () => {
   beforeEach(() => {
     // The action row only exists once the document query resolves, and the
     // fixture is a partial DocumentDetail — the masthead reads title and
@@ -269,14 +270,16 @@ describe('DocumentReader export buttons', () => {
   })
   afterEach(() => vi.resetAllMocks())
 
-  it('renders a Word button in the action row', async () => {
+  it('renders a Word item in the Export menu', async () => {
     renderReader()
-    expect(await screen.findByRole('button', { name: 'Word' })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Export' }))
+    expect(await screen.findByRole('menuitem', { name: 'Word' })).toBeInTheDocument()
   })
 
   it('requests the docx format when Word is clicked', async () => {
     renderReader()
-    fireEvent.click(await screen.findByRole('button', { name: 'Word' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Export' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Word' }))
     expect(downloadDocument).toHaveBeenCalledWith(
       'org-1',
       'doc-1',
@@ -287,7 +290,8 @@ describe('DocumentReader export buttons', () => {
 
   it('requests the pdf format when PDF is clicked', async () => {
     renderReader()
-    fireEvent.click(await screen.findByRole('button', { name: 'PDF' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Export' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'PDF' }))
     expect(downloadDocument).toHaveBeenCalledWith(
       'org-1',
       'doc-1',
@@ -298,7 +302,8 @@ describe('DocumentReader export buttons', () => {
 
   it('requests the md format when Markdown is clicked', async () => {
     renderReader()
-    fireEvent.click(await screen.findByRole('button', { name: 'Markdown' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Export' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Markdown' }))
     expect(downloadDocument).toHaveBeenCalledWith(
       'org-1',
       'doc-1',

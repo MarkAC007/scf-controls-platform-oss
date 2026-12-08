@@ -14,6 +14,7 @@ from uuid import UUID
 from database import get_db
 from models import (
     AuditLog,
+    CapabilityTest,
     Comment,
     EngagementAuditor,
     EngagementAuditorStatus,
@@ -24,6 +25,7 @@ from models import (
     System,
     User,
     Vendor,
+    VendorActionItem,
 )
 from schemas import AuditLogResponse, AuditLogListResponse, ChangeCursorResponse
 from auth import require_org_role, OrgMembership
@@ -70,6 +72,9 @@ _ENTITY_RESOLVERS = {
     "vendor": (Vendor, Vendor.name, Vendor.id),
     "system": (System, System.name, System.id),
     "evidence_collection_task": (EvidenceCollectionTask, EvidenceCollectionTask.title, EvidenceCollectionTask.id),
+    # A deficiency is a vendor_action_items row with no vendor; its slide-over opens by UUID.
+    "deficiency": (VendorActionItem, VendorActionItem.title, VendorActionItem.id),
+    "capability_test": (CapabilityTest, CapabilityTest.title, CapabilityTest.id),
 }
 
 

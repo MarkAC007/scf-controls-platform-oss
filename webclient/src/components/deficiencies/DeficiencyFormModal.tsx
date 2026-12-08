@@ -61,6 +61,12 @@ interface Props {
   /** Raise only: the form's starting values. Ignored when editing. */
   prefill?: DeficiencyPrefill
   onClose: () => void
+  /**
+   * 'modal' (the default): a dialog over the page. 'inline': the edit form laid in the page that
+   * shows the deficiency (its pop-out on the Deficiencies page), saved in place, with no overlay;
+   * Discard puts the fields back as they were. Inline is for editing only.
+   */
+  variant?: 'modal' | 'inline'
 }
 
 interface FormValues {
@@ -99,8 +105,12 @@ function changedFields(initial: FormValues, values: FormValues): DeficiencyUpdat
   return body
 }
 
-export default function DeficiencyFormModal({ organizationId, deficiency, fixedScfId, prefill, onClose }: Props): JSX.Element {
+export default function DeficiencyFormModal({
+  organizationId, deficiency, fixedScfId, prefill, onClose, variant = 'modal',
+}: Props): JSX.Element {
   const queryClient = useQueryClient()
+  const inline = variant === 'inline'
+  // Attached only to the dialog, so the inline form takes no focus and traps nothing.
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
   const id = useId()
@@ -153,7 +163,7 @@ export default function DeficiencyFormModal({ organizationId, deficiency, fixedS
     if (!dirty) dismiss()
   }
   // Stays registered while busy or dirty, so Escape cannot reach the page behind.
-  useModalDismiss(true, dismissIfClean)
+  useModalDismiss(!inline, dismissIfClean)
 
   const submit = async () => {
     setBusy(true)
@@ -176,6 +186,7 @@ export default function DeficiencyFormModal({ organizationId, deficiency, fixedS
         toast.success('Deficiency raised')
       }
       await invalidateDeficiencies(queryClient, organizationId)
+      // Inline, the saved values are the new starting point: the page re-keys the form on the save.
       onClose()
     } catch (err) {
       setError(errorText(err))
@@ -188,26 +199,10 @@ export default function DeficiencyFormModal({ organizationId, deficiency, fixedS
   // Editing a closed deficiency changes its details, never its status.
   const statusEditable = editing && isOpenDeficiency(deficiency)
 
-  return (
-    <div className="modal-overlay" onClick={dismissIfClean}>
-      <div
-        ref={dialogRef}
-        className="modal-content deficiency-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`${id}-heading`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <h2 id={`${id}-heading`}>{heading}</h2>
-          <button type="button" className="modal-close" onClick={dismiss} disabled={busy} aria-label="Close">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </div>
+  const form = (
         <form
+          className={inline ? 'deficiency-edit-inline' : undefined}
+          aria-label={inline ? 'Edit deficiency' : undefined}
           onSubmit={(e) => {
             e.preventDefault()
             if (canSubmit) void submit()
@@ -395,14 +390,44 @@ export default function DeficiencyFormModal({ organizationId, deficiency, fixedS
             )}
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>
-              Cancel
-            </button>
+            {inline ? (
+              <button type="button" className="btn-secondary" onClick={() => setValues(initial)} disabled={busy || !dirty}>
+                Discard changes
+              </button>
+            ) : (
+              <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>
+                Cancel
+              </button>
+            )}
             <button type="submit" className="btn-primary" disabled={!canSubmit}>
               {busy ? 'Saving…' : editing ? 'Save' : 'Raise deficiency'}
             </button>
           </div>
         </form>
+  )
+
+  if (inline) return form
+
+  return (
+    <div className="modal-overlay" onClick={dismissIfClean}>
+      <div
+        ref={dialogRef}
+        className="modal-content deficiency-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${id}-heading`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-header">
+          <h2 id={`${id}-heading`}>{heading}</h2>
+          <button type="button" className="modal-close" onClick={dismiss} disabled={busy} aria-label="Close">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        {form}
       </div>
     </div>
   )

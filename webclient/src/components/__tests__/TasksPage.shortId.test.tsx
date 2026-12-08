@@ -73,7 +73,7 @@ function renderPage(query: string) {
 }
 
 const idBeside = (title: string, container: string) =>
-  screen.getByText(title).closest(container)?.querySelector('.tasks-task-id')?.textContent ?? null
+  screen.getByText(title).closest(container)?.querySelector('.tasks-task-id, .work-card-id')?.textContent ?? null
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -110,8 +110,8 @@ describe('TasksPage — the short id on a board card', () => {
   it('shows the id the API sent on the card', async () => {
     const { container } = renderPage('/?tab=tasks&scope=all&view=board')
     await screen.findByText('Review third-party service reports')
-    expect(idBeside('Review third-party service reports', '.tasks-card')).toBe('TSK-0142')
-    expect(idBeside('A task from an older API', '.tasks-card')).toBeNull()
+    expect(idBeside('Review third-party service reports', '.work-card')).toBe('TSK-0142')
+    expect(idBeside('A task from an older API', '.work-card')).toBeNull()
     expect(container.textContent).not.toContain(NUMBERED)
   })
 })

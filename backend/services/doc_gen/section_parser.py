@@ -398,6 +398,65 @@ def heading_line_indices(markdown: str) -> List[int]:
     return [h.line_index for h in _extract_headings((markdown or "").split("\n"))]
 
 
+@dataclass
+class BodyLine:
+    """One line of a section body, numbered from 1 as an editor shows it."""
+
+    line: int
+    text: str
+
+
+def heading_lines_in_body(body: str) -> List[BodyLine]:
+    """The lines of a section *body* the parser would read as headings.
+
+    A section edit replaces a body; the heading comes from the outline. A
+    heading line inside the body is written into ``merged_content`` as text
+    and the next parse reads it back as a section of its own, which is how one
+    edit duplicated a section and shifted the numbering of every section after
+    it (#1406). This uses :func:`_extract_headings` itself rather than a second
+    pattern, so "what the guard refuses" and "what corrupts the document" are
+    the same set of lines by construction.
+    """
+    lines = (body or "").split("\n")
+    return [
+        BodyLine(line=h.line_index + 1, text=lines[h.line_index])
+        for h in _extract_headings(lines)
+    ]
+
+
+def unclosed_fence_in_body(body: str) -> Optional[BodyLine]:
+    """The fence line that opens a code block the body never closes, if any.
+
+    The parser toggles on every fence line, so a body that leaves a fence open
+    turns every heading after it, in the rest of the document, into code: the
+    sections disappear from the parse. Same defect class as a heading line, so
+    refused the same way.
+    """
+    open_at: Optional[BodyLine] = None
+    for index, line in enumerate((body or "").split("\n")):
+        if _FENCE_RE.match(line.lstrip()):
+            open_at = None if open_at else BodyLine(line=index + 1, text=line)
+    return open_at
+
+
+def demote_heading_lines(body: str) -> str:
+    """Turn every heading line of a body into a bold line, keeping its text.
+
+    ``### 5.1 Receipt`` becomes ``**5.1 Receipt**``. Lines inside fenced code
+    are left alone, as the parser leaves them alone. Used by the repair script
+    for edits saved before the guard existed; the editor's "Turn heading into
+    bold" button applies the same rule client-side.
+    """
+    lines = (body or "").split("\n")
+    for h in _extract_headings(lines):
+        text = h.text.strip()
+        # Already bold ("## **Scope**") must not become "****Scope****".
+        if not (text.startswith("**") and text.endswith("**") and len(text) > 4):
+            text = f"**{text}**"
+        lines[h.line_index] = text
+    return "\n".join(lines)
+
+
 def excise_section_block(markdown: str, position: int) -> str:
     """Remove the ``position``-th heading and the body attributed to it.
 

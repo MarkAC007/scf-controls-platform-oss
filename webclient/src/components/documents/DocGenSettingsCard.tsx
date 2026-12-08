@@ -346,6 +346,32 @@ export default function DocGenSettingsCard({ organizationId, canAdminister: canA
         </button>
       </div>
 
+      {/* #1405. Absent from an older backend, so the row is too. */}
+      {settings.allow_self_approval !== undefined && (
+        <div className="doc-toggle-row">
+          <div className="doc-toggle-copy">
+            <strong>Allow self-approval</strong>
+            <span>
+              For organisations with one admin. The author may approve and
+              publish their own document. Off by default; turning it on or off
+              is written to the audit log.
+            </span>
+          </div>
+          <button
+            type="button"
+            className={`toggle-switch ${settings.allow_self_approval ? 'is-on' : ''}`}
+            disabled={busy || !canAdminister}
+            onClick={() =>
+              mutation.mutate({ allow_self_approval: !settings.allow_self_approval })
+            }
+            aria-pressed={settings.allow_self_approval}
+            aria-label="Allow self-approval"
+          >
+            <span className="toggle-knob" />
+          </button>
+        </div>
+      )}
+
       {/* ── Document profile ─────────────────────────────────────────────── */}
       {settings.profiles && settings.profiles.length > 0 && (
         <fieldset className="doc-profile-block" disabled={busy || !canAdminister}>

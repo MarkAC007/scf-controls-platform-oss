@@ -21,11 +21,15 @@ import TaskBoard from './tasks/TaskBoard';
 import { DUE_TONE_CLASS, priorityClass, taskStatusTone, typeClass } from './tasks/taskClasses';
 import Avatar from './kit/Avatar';
 import StatusPill from './kit/StatusPill';
+import StatStrip from './kit/StatStrip';
+import WorkViewSwitch, { initialView } from './kit/WorkViewSwitch';
+import FilterBar, { FilterSearch, FilterSelect, ScopeToggle, SortSelect } from './kit/FilterBar';
+import WorkList, { useWorkListFold, type WorkListColumn, type WorkListGroup } from './kit/WorkList';
 import {
   readAppLocation,
   replaceSearch,
   withTaskList,
-  TASK_SORT_KEYS,
+  PARAM_TASK_VIEW,
   type TaskListState,
   type TaskSortKey,
   type TaskSortDir,
@@ -56,9 +60,7 @@ import {
   bulkSummary,
   groupByBoardColumn,
   groupByUrgency,
-  pageOf,
   runBulk,
-  type UrgencyGroup,
 } from '../data/taskViews';
 
 // The list's own tests, and the callers that sort or flag tasks elsewhere, import these from here.
@@ -104,10 +106,14 @@ interface Task {
 interface TasksPageProps {
   onNavigateToEvidence: (evidenceId: string) => void;
   organizationId: string;
-  /** The task id to show in detail, from ?task= URL param. null = list view. */
+  /** The open task, from ?task=: shown in the slide-over over the list or board. null = none open. */
   taskItem?: string | null;
+  /** From `full=1`: the open task as its own page instead of the slide-over. */
+  taskFull?: boolean;
   /** Called when user opens/closes/pages the detail. App owns push/replace decision. */
   onTaskItemChange?: (id: string | null) => void;
+  /** ⤢ on the sheet (true) and "Side panel" on the page (false). */
+  onTaskFullChange?: (full: boolean) => void;
 }
 
 // ── Column sorting ─────────────────────────────────────────────────────────
@@ -240,105 +246,44 @@ function MeasurementLogValue({ organizationId, task, onClose, onLogged }: {
   );
 }
 
-/** Opens a row from anywhere on it, except from a control of its own or while text is being selected. */
-function openRowFromClick(event: React.MouseEvent<HTMLElement>) {
-  const target = event.target as HTMLElement;
-  if (target.closest('button, a, input, select, textarea, label')) return;
-  if (window.getSelection()?.toString()) return;
-  event.currentTarget.querySelector<HTMLElement>('.tasks-row-title-btn')?.click();
+/**
+ * The list state an address asks for. Board or list comes from the address when it names one,
+ * else from the view last chosen on this screen (the switch remembers it).
+ */
+function taskListFrom(search: string): TaskListState {
+  const state = readAppLocation(search).taskList;
+  return { ...state, view: initialView('tasks', new URLSearchParams(search).get(PARAM_TASK_VIEW), state.view) };
 }
 
-/**
- * A measurement task's row. It lines up with the evidence rows' columns and has one action,
- * "Log value": no edit, status, select, assign or delete control. The row opens its metric.
- */
-function MeasurementTaskRow({ task, canLog, onLog }: { task: MeasurementTask; canLog: boolean; onLog: () => void }) {
+/** A measurement task's title cell: it opens its metric, and "Log value" is its one action. */
+function MeasurementTaskCell({ task, canLog, onLog }: { task: MeasurementTask; canLog: boolean; onLog: () => void }) {
   const done = task.status === 'completed';
-  const isOverdue = isTaskOverdue(task);
-  const due = dueText(getDaysUntilDue(task.due_date), done);
   return (
-    <div
-      className={`tasks-row tasks-row--measurement${isOverdue ? ' tasks-row--overdue' : ''}`}
-      role="listitem"
-      data-testid={`measurement-row-${task.id}`}
-    >
-      <div className="tasks-row-main" onClick={openRowFromClick}>
-        <div className="tasks-col-select" />
-        <div className="tasks-col-task">
-          <AppLink to={{ kind: 'isms-metric', id: task.objective_id }} className="tasks-row-title tasks-row-title-btn">
-            <span className="tasks-row-title-text">{task.title}</span>
-          </AppLink>
-          <div className="tasks-row-sub">
-            <span className="tasks-evidence-id">{task.ref}</span>
-            <span className={typeClass(MEASUREMENT_TYPE)}>{TASK_TYPE_LABELS[MEASUREMENT_TYPE]}</span>
-            <span className="tasks-measure-sub">
-              {task.metric_name}
-              {task.first && <> · <span className="tasks-measure-first">First measurement</span></>}
-            </span>
-            {done && task.value_text && (
-              <span className="tasks-measure-sub">
-                Logged {task.value_text}{task.completed_date ? ` on ${formatTaskDate(task.completed_date)}` : ''}
-              </span>
-            )}
-            {!done && canLog && (
-              <button type="button" className="btn-secondary tasks-measure-log" onClick={onLog}>
-                Log value
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="tasks-col-status">
-          <StatusPill tone={taskStatusTone(task.status)} label={STATUS_LABELS[task.status] || task.status} />
-        </div>
-        <div className="tasks-col-priority" />
-        <div className="tasks-col-due">
-          <div className="tasks-due-date">{formatTaskDate(task.due_date)}</div>
-          {due.text && <div className={`tasks-due-countdown ${DUE_TONE_CLASS[due.tone]}`}>{due.text}</div>}
-        </div>
-        <div className="tasks-col-created">
-          <span className="tasks-created-date tasks-created-date--missing">—</span>
-        </div>
-        <div className="tasks-col-team">
-          {task.owning_team_name || task.owner_name ? (
-            <span className="task-owning-team-name">
-              {task.owning_team_name ? 'Owning team: ' : 'Owner: '}
-              {task.owning_team_name || task.owner_name}
-            </span>
-          ) : '—'}
-        </div>
-        <div className="tasks-col-open" aria-hidden="true">{OPEN_CHEVRON}</div>
+    <>
+      <AppLink to={{ kind: 'isms-metric', id: task.objective_id }} className="tasks-row-title work-list-title-btn">
+        <span className="tasks-row-title-text">{task.title}</span>
+      </AppLink>
+      <div className="tasks-row-sub">
+        <span className="tasks-evidence-id">{task.ref}</span>
+        <span className={typeClass(MEASUREMENT_TYPE)}>{TASK_TYPE_LABELS[MEASUREMENT_TYPE]}</span>
+        <span className="tasks-measure-sub">
+          {task.metric_name}
+          {task.first && <> · <span className="tasks-measure-first">First measurement</span></>}
+        </span>
+        {done && task.value_text && (
+          <span className="tasks-measure-sub">
+            Logged {task.value_text}{task.completed_date ? ` on ${formatTaskDate(task.completed_date)}` : ''}
+          </span>
+        )}
+        {!done && canLog && (
+          <button type="button" className="btn-secondary tasks-measure-log" onClick={onLog}>
+            Log value
+          </button>
+        )}
       </div>
-    </div>
+    </>
   );
 }
-
-/** The row's last cell: says the row opens, for the eye only (the title is the way in for a keyboard). */
-const OPEN_CHEVRON = (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-    <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
-/** The view switch's icons: columns for the board, rows for the list. */
-const BOARD_ICON = (
-  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-    <rect x="1.5" y="2" width="3" height="10" rx="1" stroke="currentColor" strokeWidth="1.3" />
-    <rect x="5.5" y="2" width="3" height="7" rx="1" stroke="currentColor" strokeWidth="1.3" />
-    <rect x="9.5" y="2" width="3" height="8.5" rx="1" stroke="currentColor" strokeWidth="1.3" />
-  </svg>
-);
-const LIST_ICON = (
-  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-    <path d="M2 3.5h10M2 7h10M2 10.5h10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-  </svg>
-);
-
-/** The chevron drawn inside a filter or bulk select, which the browser's own arrow is hidden for. */
-const SELECT_ARROW = (className: string) => (
-  <svg className={className} width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-    <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
 
 const STATUS_FILTER_OPTIONS: { value: TaskListState['status']; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -363,7 +308,9 @@ export const TasksPage: React.FC<TasksPageProps> = ({
   onNavigateToEvidence,
   organizationId,
   taskItem = null,
+  taskFull = false,
   onTaskItemChange,
+  onTaskFullChange,
 }) => {
   /* -- What the list is showing lives in the URL ---------------------------
    *
@@ -372,7 +319,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({
    * sent to a colleague opens the same list. It is `replace`, not `push`: Back
    * leaves the screen, it does not unpick the filters one click at a time.
    * --------------------------------------------------------------------- */
-  const [list, setList] = useState<TaskListState>(() => readAppLocation(window.location.search).taskList);
+  const [list, setList] = useState<TaskListState>(() => taskListFrom(window.location.search));
   // The search box answers each keystroke; the address follows a moment later.
   const [searchInput, setSearchInput] = useState(list.search);
   const updateList = useCallback((patch: Partial<TaskListState>) => {
@@ -396,10 +343,11 @@ export const TasksPage: React.FC<TasksPageProps> = ({
 
   useEffect(() => {
     const onPopState = () => {
-      const location = readAppLocation(window.location.search);
-      if (location.tab !== 'tasks') return;
-      setList(location.taskList);
-      setSearchInput(location.taskList.search);
+      const search = window.location.search;
+      if (readAppLocation(search).tab !== 'tasks') return;
+      const next = taskListFrom(search);
+      setList(next);
+      setSearchInput(next.search);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -624,7 +572,6 @@ export const TasksPage: React.FC<TasksPageProps> = ({
    * about a list that is not on screen yet.
    */
   const stats = useMemo(() => (visibleRows && !loading ? countTasksByStatus(visibleRows) : null), [visibleRows, loading]);
-  const statValue = (value: number | undefined) => (value === undefined ? '—' : value);
 
   const teamOptions = useMemo(() => {
     const options = [
@@ -649,14 +596,15 @@ export const TasksPage: React.FC<TasksPageProps> = ({
    * under a Completed or Won't do filter. A new filter or search starts again
    * from the first page.
    * --------------------------------------------------------------------- */
-  const [groupLimits, setGroupLimits] = useState<Partial<Record<UrgencyGroup, number>>>({});
-  const [closedOpen, setClosedOpen] = useState<boolean | null>(null);
-  useEffect(() => {
-    setGroupLimits({});
-    setClosedOpen(null);
-  }, [list.scope, list.status, list.type, list.team, list.search, organizationId]);
-
+  const listResetKey = `${list.scope}|${list.status}|${list.type}|${list.team}|${list.search}|${organizationId}`;
   const groups = useMemo(() => (visibleRows ? groupByUrgency(visibleRows) : []), [visibleRows]);
+  const listGroups: WorkListGroup<ListRow>[] = useMemo(() => groups.map(g => ({
+    key: g.group,
+    label: URGENCY_LABELS[g.group],
+    rows: g.rows,
+    collapsible: g.group === 'closed',
+  })), [groups]);
+  const fold = useWorkListFold(listGroups, listResetKey);
   // The tasks as they read on screen: the list group after group, the board column after
   // column. The task page's pager counts and steps in this order, so Next from the last
   // overdue task is the first one due this week, and from a card the next card down.
@@ -676,8 +624,6 @@ export const TasksPage: React.FC<TasksPageProps> = ({
     revealed.current = createdId;
     drawn.scrollIntoView?.({ block: 'center' });
   }, [createdId, visibleRows, list.view]);
-  const onlyClosed = groups.length > 0 && groups.every(g => g.group === 'closed' || g.rows.length === 0);
-  const closedShown = closedOpen ?? onlyClosed;
 
   /* -- Saying what happened ------------------------------------------------
    *
@@ -887,175 +833,52 @@ export const TasksPage: React.FC<TasksPageProps> = ({
     }
   };
 
-  // ── Detail page (shown when taskItem is set) ──────────────────────────────
-  if (taskItem) {
-    const rowIndex = listOrder.findIndex(row => row.id === taskItem);
-    return (
-      <TaskDetailPage
-        organizationId={organizationId}
-        taskId={taskItem}
-        visibleTasks={pagerTasks}
-        // The pager counts the rows of the list as it is shown, measurement rows included,
-        // so "12 of 203" is the twelfth row of a list that says 203 tasks.
-        listPosition={visibleRows ? { index: rowIndex, total: listOrder.length } : null}
-        onTaskItemChange={onTaskItemChange ?? (() => {})}
-        onNavigateToEvidence={onNavigateToEvidence}
-        onTaskDeleted={handleTaskDeleted}
-        onTaskUpdated={handleTaskUpdated}
-      />
-    );
-  }
-
-  /**
-   * A sortable column header: click sorts, click again flips direction.
-   * The rows are a list, not a grid, so sort state lives on the button
-   * (aria-pressed + direction in the name) rather than on aria-sort.
-   */
-  const sortHeader = (key: SortKey, label: string, className: string) => {
-    const active = sortKey === key;
-    return (
-      <div
-        className={`${className} tasks-col-sortable${active ? ' tasks-col-sorted' : ''}`}
-        data-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
-      >
-        <button
-          type="button"
-          className="tasks-sort-btn"
-          onClick={() => handleSort(key)}
-          aria-pressed={active}
-          aria-label={`Sort by ${label.toLowerCase()}${active ? `, ${sortDir === 'asc' ? 'ascending' : 'descending'}` : ''}`}
-        >
-          {label}
-          <span className="tasks-sort-indicator" aria-hidden="true">
-            {active ? (sortDir === 'asc' ? '▲' : '▼') : '↕'}
-          </span>
-        </button>
-      </div>
-    );
-  };
-
-  /**
-   * The same sort, as a control that is there at every width. The column headers
-   * cover what has a column; type and evidence item sit under the title, and on a
-   * narrow screen there are no headers at all. Within the list it orders each
-   * urgency group; the groups themselves stay in their order.
-   */
-  const sortControl = (
-    <div className="tasks-sort">
-      <label className="tasks-sort-label" htmlFor="tasks-sort-select">Sort</label>
-      <div className="tasks-sort-field">
-        <select
-          id="tasks-sort-select"
-          className="tasks-sort-select"
-          value={sortKey ?? ''}
-          onChange={e => {
-            const key = TASK_SORT_KEYS.find(k => k === e.target.value);
-            if (!key) updateList({ sort: null, dir: 'asc' });
-            else if (key !== sortKey) handleSort(key);
-          }}
-        >
-          <option value="">Due date (default)</option>
-          {SORT_ORDER.map(key => (
-            <option key={key} value={key}>{SORT_LABELS[key]}</option>
-          ))}
-        </select>
-        {sortKey && (
-          <button
-            type="button"
-            className="tasks-sort-dir"
-            onClick={() => updateList({ dir: sortDir === 'asc' ? 'desc' : 'asc' })}
-            aria-label={`${sortDir === 'asc' ? 'Ascending' : 'Descending'} order. Switch to ${sortDir === 'asc' ? 'descending' : 'ascending'}.`}
-            title={sortDir === 'asc' ? 'Ascending' : 'Descending'}
-          >
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-              <path
-                d={sortDir === 'asc' ? 'M7 11V3M3.5 6.5L7 3l3.5 3.5' : 'M7 3v8M3.5 7.5L7 11l3.5-3.5'}
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-        )}
-      </div>
-    </div>
+  // ── The open task: in the slide-over over the list or board, or (full=1) as its own page ──
+  const taskDetail = (variant: 'page' | 'sheet', id: string) => (
+    <TaskDetailPage
+      variant={variant}
+      organizationId={organizationId}
+      taskId={id}
+      visibleTasks={pagerTasks}
+      // The pager counts the rows of the list as it is shown, measurement rows included,
+      // so "12 of 203" is the twelfth row of a list that says 203 tasks.
+      listPosition={visibleRows ? { index: listOrder.findIndex(row => row.id === id), total: listOrder.length } : null}
+      onTaskItemChange={onTaskItemChange ?? (() => {})}
+      onToggleFull={onTaskFullChange ? () => onTaskFullChange(variant === 'sheet') : undefined}
+      // Closing the sheet hands focus to the card or row of the task last shown in it.
+      returnFocusTo={() => document.querySelector<HTMLElement>(
+        `[data-card-id="${CSS.escape(id)}"] .work-card-title, [data-task-id="${CSS.escape(id)}"] .work-list-title-btn`,
+      )}
+      onNavigateToEvidence={onNavigateToEvidence}
+      onTaskDeleted={handleTaskDeleted}
+      onTaskUpdated={handleTaskUpdated}
+    />
   );
-
-  /** A filter drawn as "Label: value ▾", marked when it is narrowing the list. */
-  const filterSelect = (
-    id: string,
-    label: string,
-    value: string,
-    options: { value: string; label: string }[],
-    onChange: (value: string) => void,
-    ariaLabel?: string,
-  ) => (
-    <div className={`tasks-filter${value !== 'all' ? ' tasks-filter--active' : ''}`}>
-      <label className="tasks-filter-label" htmlFor={id}>{label}</label>
-      <select
-        id={id}
-        className="tasks-filter-select"
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        aria-label={ariaLabel}
-      >
-        {options.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-      </select>
-      {SELECT_ARROW('tasks-filter-arrow')}
-    </div>
-  );
+  if (taskItem && taskFull) return taskDetail('page', taskItem);
 
   const countText = visibleRows !== null && !loading
     ? `${visibleRows.length} task${visibleRows.length !== 1 ? 's' : ''}`
     : null;
-  const closedCount = groups.find(g => g.group === 'closed')?.rows.length ?? 0;
 
-  /** Every evidence task a group shows on screen, for its "select all" box. */
-  const selectableIn = (rows: ListRow[]) => (canEdit ? rows.filter(r => !r.measurement) : []);
-
-  const renderTaskRow = (task: ListRow) => {
-    if (task.measurement) {
-      const m = task.measurement;
-      return <MeasurementTaskRow key={task.id} task={m} canLog={canEdit} onLog={() => setLogging(m)} />;
-    }
-    const isClosed = isClosedStatus(task.status);
-    const isOverdue = isTaskOverdue(task);
-    const isSelected = selected.has(task.id);
-    const due = dueText(getDaysUntilDue(task.due_date), isClosed);
-    const ownership = ownershipFor(task);
-    const assignee = personName(task.assigned_user);
-    const title = task.title || 'Untitled Task';
-    const error = statusErrors[task.id];
-
-    return (
-      <div
-        key={task.id}
-        className={`tasks-row${isOverdue ? ' tasks-row--overdue' : ''}${isSelected ? ' tasks-row--selected' : ''}`}
-        role="listitem"
-        data-task-id={task.id}
-      >
-        <div className="tasks-row-main" onClick={openRowFromClick}>
-          <div className="tasks-col-select">
-            {/* The whole cell is the box's target, so a near miss selects rather than opens */}
-            {canEdit && (
-              <label className="tasks-check-hit">
-                <input
-                  type="checkbox"
-                  className="tasks-row-check"
-                  checked={isSelected}
-                  onChange={e => toggleSelected([task.id], e.target.checked)}
-                  aria-label={`Select ${title}`}
-                  disabled={bulkBusy}
-                />
-              </label>
-            )}
-          </div>
-
-          {/* Title first; under it the evidence item, the type and whether there are notes */}
-          <div className="tasks-col-task">
+  /* -- The list's columns ---------------------------------------------------
+   *
+   * Title first, with the evidence item, the type and whether there are notes under it; then
+   * status, priority, due, created and team. A measurement row lines up with the same columns
+   * and has one action, "Log value": no status control, no priority, no box to select.
+   * --------------------------------------------------------------------- */
+  const columns: WorkListColumn<ListRow, SortKey>[] = [
+    {
+      key: 'task', label: 'TASK', className: 'tasks-col-task', sortKey: 'title',
+      cell: task => {
+        if (task.measurement) {
+          const m = task.measurement;
+          return <MeasurementTaskCell task={m} canLog={canEdit} onLog={() => setLogging(m)} />;
+        }
+        const title = task.title || 'Untitled Task';
+        return (
+          <>
             <button
-              className="tasks-row-title tasks-row-title-btn"
+              className="tasks-row-title work-list-title-btn"
               onClick={() => onTaskItemChange?.(task.id)}
               type="button"
               aria-label={title}
@@ -1098,51 +921,76 @@ export const TasksPage: React.FC<TasksPageProps> = ({
                 </span>
               )}
             </div>
-          </div>
-
-          {/* Status: changed here by those who may; a plain badge for those who may not */}
-          <div className="tasks-col-status">
-            {canEdit ? (
-              <TaskStatusSelect
-                title={title}
-                status={task.status}
-                disabled={savingIds.has(task.id) || bulkBusy}
-                onChange={status => void requestStatus(task, status)}
-              />
-            ) : (
-              <StatusPill tone={taskStatusTone(task.status)} label={STATUS_LABELS[task.status] || task.status.replace('_', ' ')} />
-            )}
-          </div>
-
-          <div className="tasks-col-priority">
-            <span className={`tasks-priority-text ${priorityClass(task.priority)}`}>
-              {PRIORITY_LABELS[task.priority] || task.priority}
+          </>
+        );
+      },
+    },
+    {
+      // Changed here by those who may; a plain badge for those who may not, and for a measurement
+      key: 'status', label: 'STATUS', className: 'tasks-col-status', sortKey: 'status',
+      cell: task => (canEdit && !task.measurement ? (
+        <TaskStatusSelect
+          title={task.title || 'Untitled Task'}
+          status={task.status}
+          disabled={savingIds.has(task.id) || bulkBusy}
+          onChange={status => void requestStatus(task, status)}
+        />
+      ) : task.measurement ? (
+        <StatusPill tone={taskStatusTone(task.status)} label={STATUS_LABELS[task.status] || task.status} />
+      ) : (
+        <StatusPill tone={taskStatusTone(task.status)} label={STATUS_LABELS[task.status] || task.status.replace('_', ' ')} />
+      )),
+    },
+    {
+      key: 'priority', label: 'PRIORITY', className: 'tasks-col-priority', sortKey: 'priority',
+      cell: task => (task.measurement ? null : (
+        <span className={`tasks-priority-text ${priorityClass(task.priority)}`}>
+          {PRIORITY_LABELS[task.priority] || task.priority}
+        </span>
+      )),
+    },
+    {
+      key: 'due', label: 'DUE', className: 'tasks-col-due', sortKey: 'due',
+      cell: task => {
+        const source = task.measurement ?? task;
+        if (!task.measurement && !task.due_date) return null;
+        const closed = task.measurement ? task.measurement.status === 'completed' : isClosedStatus(task.status);
+        const due = dueText(getDaysUntilDue(source.due_date), closed);
+        return (
+          <>
+            <div className="tasks-due-date">{formatTaskDate(source.due_date)}</div>
+            {due.text && <div className={`tasks-due-countdown ${DUE_TONE_CLASS[due.tone]}`}>{due.text}</div>}
+          </>
+        );
+      },
+    },
+    {
+      key: 'created', label: 'CREATED', className: 'tasks-col-created', sortKey: 'created',
+      cell: task => (task.created_at ? (
+        <div className="tasks-created-date" title={new Date(task.created_at).toLocaleString()}>
+          {formatTaskMoment(task.created_at)}
+        </div>
+      ) : (
+        <span className="tasks-created-date tasks-created-date--missing">—</span>
+      )),
+    },
+    {
+      key: 'team', label: 'TEAM', className: 'tasks-col-team', sortKey: 'team',
+      cell: task => {
+        if (task.measurement) {
+          const m = task.measurement;
+          return m.owning_team_name || m.owner_name ? (
+            <span className="task-owning-team-name">
+              {m.owning_team_name ? 'Owning team: ' : 'Owner: '}
+              {m.owning_team_name || m.owner_name}
             </span>
-          </div>
-
-          <div className="tasks-col-due">
-            {task.due_date && (
-              <>
-                <div className="tasks-due-date">{formatTaskDate(task.due_date)}</div>
-                {due.text && (
-                  <div className={`tasks-due-countdown ${DUE_TONE_CLASS[due.tone]}`}>{due.text}</div>
-                )}
-              </>
-            )}
-          </div>
-
-          <div className="tasks-col-created">
-            {task.created_at ? (
-              <div className="tasks-created-date" title={new Date(task.created_at).toLocaleString()}>
-                {formatTaskMoment(task.created_at)}
-              </div>
-            ) : (
-              <span className="tasks-created-date tasks-created-date--missing">—</span>
-            )}
-          </div>
-
-          <div className="tasks-col-team">
-            {/* The person doing it, when one is named, over the team that owns it */}
+          ) : '—';
+        }
+        // The person doing it, when one is named, over the team that owns it
+        const ownership = ownershipFor(task);
+        const assignee = personName(task.assigned_user);
+        return (
+          <>
             {assignee && (
               <div className="task-assignee tasks-row-assignee">
                 <Avatar name={assignee} />
@@ -1155,101 +1003,11 @@ export const TasksPage: React.FC<TasksPageProps> = ({
               memberType={memberTypeOf(ownership.team?.person_user_id)}
               resolved={ownershipResolved}
             />
-          </div>
-
-          <div className="tasks-col-open" aria-hidden="true">{OPEN_CHEVRON}</div>
-        </div>
-
-        {/* A refused change is said in the row it was made in, after the status went back */}
-        {error && (
-          <div className="tasks-row-error" role="alert">
-            {error}
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const groupSection = ({ group, rows }: { group: UrgencyGroup; rows: ListRow[] }) => {
-    if (rows.length === 0) return null;
-    const collapsible = group === 'closed';
-    const open = !collapsible || closedShown;
-    const limit = groupLimits[group] ?? LIST_PAGE_SIZE;
-    const page = pageOf(rows, limit, row => row.id === createdId);
-    const headingId = `tasks-group-${group}`;
-    const selectable = selectableIn(page.rows);
-    const chosen = selectable.filter(r => selected.has(r.id)).length;
-    return (
-      <section
-        key={group}
-        className={`tasks-group tasks-group--${group}`}
-        aria-labelledby={headingId}
-        data-group={group}
-      >
-        <div className="tasks-group-head">
-          <span className="tasks-group-check-cell">
-            {selectable.length > 0 && open && (
-              <label className="tasks-check-hit">
-                <input
-                  type="checkbox"
-                  className="tasks-row-check"
-                  checked={chosen > 0 && chosen === selectable.length}
-                  ref={el => { if (el) el.indeterminate = chosen > 0 && chosen < selectable.length; }}
-                  onChange={e => toggleSelected(selectable.map(r => r.id), e.target.checked)}
-                  aria-label={`Select the ${selectable.length} shown in ${URGENCY_LABELS[group]}`}
-                  disabled={bulkBusy}
-                />
-              </label>
-            )}
-          </span>
-          <h2 className="tasks-group-title" id={headingId}>
-            {collapsible ? (
-              <button
-                type="button"
-                className="tasks-group-toggle"
-                aria-expanded={open}
-                onClick={() => setClosedOpen(!open)}
-              >
-                <svg className="tasks-group-toggle-icon" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M4 2.5L7.5 6 4 9.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                {URGENCY_LABELS[group]}
-              </button>
-            ) : URGENCY_LABELS[group]}
-          </h2>
-          <span className="tasks-group-count">{rows.length}</span>
-        </div>
-        {open && (
-          <>
-            <div className="tasks-row-list" role="list" aria-labelledby={headingId}>
-              {page.rows.map(renderTaskRow)}
-            </div>
-            {page.hidden > 0 && (
-              <div className="tasks-group-more">
-                <span className="tasks-group-more-text">
-                  Showing {page.rows.length} of {rows.length}
-                </span>
-                <button
-                  type="button"
-                  className="tasks-group-more-btn"
-                  onClick={() => setGroupLimits(prev => ({ ...prev, [group]: limit + LIST_PAGE_SIZE }))}
-                >
-                  Show {Math.min(LIST_PAGE_SIZE, page.hidden)} more
-                </button>
-                <button
-                  type="button"
-                  className="tasks-group-more-btn tasks-group-show-all"
-                  onClick={() => setGroupLimits(prev => ({ ...prev, [group]: Infinity }))}
-                >
-                  Show all {rows.length}
-                </button>
-              </div>
-            )}
           </>
-        )}
-      </section>
-    );
-  };
+        );
+      },
+    },
+  ];
 
   const onBoard = list.view === 'board';
 
@@ -1291,40 +1049,14 @@ export const TasksPage: React.FC<TasksPageProps> = ({
       <header className="tasks-ws-head">
         <div className="tasks-ws-titlebar">
           <h1 className="tasks-ws-title">Task Management</h1>
-          {/* Board or list, kept in the address with the filters */}
-          <div className="tasks-view-switch" role="group" aria-label="View">
-            {(['board', 'list'] as const).map(view => (
-              <button
-                key={view}
-                type="button"
-                className={`tasks-view-switch-btn${list.view === view ? ' tasks-view-switch-btn--active' : ''}`}
-                aria-pressed={list.view === view}
-                onClick={() => updateList({ view })}
-              >
-                {view === 'board' ? BOARD_ICON : LIST_ICON}
-                {view === 'board' ? 'Board' : 'List'}
-              </button>
-            ))}
-          </div>
+          {/* Board or list, kept in the address with the filters and remembered for this screen */}
+          <WorkViewSwitch screen="tasks" value={list.view} onChange={view => updateList({ view })} />
           {/* Said once, where a viewer would look for the controls they do not have */}
           {roleResolved && !canEdit && (
             <p className="tasks-readonly-note">You have view-only access to tasks in this organisation.</p>
           )}
           <div className="tasks-ws-titlebar-end">
-            <div className="tasks-search">
-              <svg className="tasks-search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-              <input
-                type="search"
-                className="tasks-search-input"
-                value={searchQuery}
-                onChange={e => setSearchInput(e.target.value)}
-                placeholder="Search by title, team, status…"
-                aria-label="Search by title, team, status…"
-              />
-            </div>
+            <FilterSearch value={searchQuery} onChange={setSearchInput} placeholder="Search by title, team, status…" />
             {canEdit && (
               <button type="button" className="tasks-new-btn" onClick={() => setCreating(true)}>
                 <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -1336,97 +1068,77 @@ export const TasksPage: React.FC<TasksPageProps> = ({
           </div>
         </div>
 
-        <div className="tasks-ws-filters" role="group" aria-label="Task filters">
-          {/* Whose tasks */}
-          <div className="task-view-toggle" role="group" aria-label="Whose tasks">
-            <button
-              onClick={() => updateList({ scope: 'mine' })}
-              className={`task-view-btn${mine ? ' task-view-btn--active' : ''}`}
-              type="button"
-              aria-pressed={mine}
-            >
-              My Tasks
-            </button>
-            <button
-              onClick={() => updateList({ scope: 'all' })}
-              className={`task-view-btn${!mine ? ' task-view-btn--active' : ''}`}
-              type="button"
-              aria-pressed={!mine}
-            >
-              All Tasks
-            </button>
-          </div>
+        <FilterBar
+          ariaLabel="Task filters"
+          count={countText}
+          countNote={!onBoard && fold.hiddenCount > 0 ? ` · ${fold.hiddenCount} closed hidden` : null}
+          end={(
+            <SortSelect
+              id="tasks-sort-select"
+              options={SORT_ORDER.map(key => ({ value: key, label: SORT_LABELS[key] }))}
+              value={sortKey}
+              dir={sortDir}
+              defaultLabel="Due date (default)"
+              onChange={key => {
+                if (!key) updateList({ sort: null, dir: 'asc' });
+                else if (key !== sortKey) handleSort(key);
+              }}
+              onToggleDir={() => updateList({ dir: sortDir === 'asc' ? 'desc' : 'asc' })}
+            />
+          )}
+        >
+          <ScopeToggle
+            label="Whose tasks"
+            value={list.scope}
+            options={[{ value: 'mine', label: 'My Tasks' }, { value: 'all', label: 'All Tasks' }]}
+            onChange={scope => updateList({ scope })}
+          />
 
-          {filterSelect('tasks-status-filter', 'Status', statusFilter, STATUS_FILTER_OPTIONS,
-            value => updateList({ status: value as TaskListState['status'] }))}
-          {filterSelect('tasks-type-filter', 'Type', taskTypeFilter, TYPE_FILTER_OPTIONS,
-            value => updateList({ type: value as TaskListState['type'] }))}
+          <FilterSelect
+            id="tasks-status-filter"
+            label="Status"
+            value={statusFilter}
+            options={STATUS_FILTER_OPTIONS}
+            onChange={status => updateList({ status })}
+          />
+          <FilterSelect
+            id="tasks-type-filter"
+            label="Type"
+            value={taskTypeFilter}
+            options={TYPE_FILTER_OPTIONS}
+            onChange={type => updateList({ type })}
+          />
 
           {/* Owning team (#822 phase 4). Includes tasks that INHERIT the team from their evidence
               item, which is most of them; the hint says so where the choice is made. */}
-          <div className={`tasks-filter${owningTeamFilter !== 'all' ? ' tasks-filter--active' : ''}`}>
-            <label className="tasks-filter-label" htmlFor="tasks-owning-team-filter">Team</label>
-            <select
-              id="tasks-owning-team-filter"
-              className="tasks-filter-select"
-              value={owningTeamFilter}
-              onChange={e => updateList({ team: e.target.value })}
-              aria-label="Filter tasks by owning team"
-              aria-describedby="tasks-team-filter-hint"
-            >
-              {teamOptions.map(opt => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-            {SELECT_ARROW('tasks-filter-arrow')}
-          </div>
+          <FilterSelect
+            id="tasks-owning-team-filter"
+            label="Team"
+            value={owningTeamFilter}
+            options={teamOptions}
+            onChange={team => updateList({ team })}
+            ariaLabel="Filter tasks by owning team"
+            describedBy="tasks-team-filter-hint"
+          />
           <span className="task-team-filter-hint" id="tasks-team-filter-hint">
             Includes tasks inheriting the team from their evidence item.
           </span>
-
-          <div className="tasks-ws-filters-end">
-            {countText && (
-              <span className="tasks-ws-count">
-                {countText}
-                {!onBoard && closedCount > 0 && !closedShown && !onlyClosed && (
-                  <span className="tasks-ws-count-note"> · {closedCount} closed hidden</span>
-                )}
-              </span>
-            )}
-            {sortControl}
-          </div>
-        </div>
+        </FilterBar>
       </header>
 
       {/* Stats strip. The four status counts add up to the total; overdue is a
           subset of the open ones, so it stands apart from the sum. */}
-      <div className="tasks-stats-strip" role="group" aria-label="Task counts for this list">
-        <div className="tasks-stat-item" data-testid="task-stat-total">
-          <span className="tasks-stat-value tasks-stat-total">{statValue(stats?.total)}</span>
-          <span className="tasks-stat-label">TOTAL</span>
-        </div>
-        <div className="tasks-stat-item" data-testid="task-stat-not-started">
-          <span className="tasks-stat-value tasks-stat-not-started">{statValue(stats?.not_started)}</span>
-          <span className="tasks-stat-label">NOT STARTED</span>
-        </div>
-        <div className="tasks-stat-item" data-testid="task-stat-in-progress">
-          <span className="tasks-stat-value tasks-stat-in-progress">{statValue(stats?.in_progress)}</span>
-          <span className="tasks-stat-label">IN PROGRESS</span>
-        </div>
-        <div className="tasks-stat-item" data-testid="task-stat-completed">
-          <span className="tasks-stat-value tasks-stat-completed">{statValue(stats?.completed)}</span>
-          <span className="tasks-stat-label">COMPLETED</span>
-        </div>
-        <div className="tasks-stat-item" data-testid="task-stat-wont-do">
-          <span className="tasks-stat-value tasks-stat-wont-do">{statValue(stats?.wont_do)}</span>
-          <span className="tasks-stat-label">WON&rsquo;T DO</span>
-        </div>
-        <div className="tasks-stat-divider" aria-hidden="true" />
-        <div className="tasks-stat-item" data-testid="task-stat-overdue">
-          <span className="tasks-stat-value tasks-stat-overdue">{statValue(stats?.overdue)}</span>
-          <span className="tasks-stat-label">OVERDUE</span>
-        </div>
-      </div>
+      <StatStrip
+        ariaLabel="Task counts for this list"
+        stats={[
+          { key: 'total', label: 'TOTAL', value: stats?.total, valueClassName: 'tasks-stat-total', testId: 'task-stat-total' },
+          { key: 'not_started', label: 'NOT STARTED', value: stats?.not_started, valueClassName: 'tasks-stat-not-started', testId: 'task-stat-not-started' },
+          { key: 'in_progress', label: 'IN PROGRESS', value: stats?.in_progress, valueClassName: 'tasks-stat-in-progress', testId: 'task-stat-in-progress' },
+          { key: 'completed', label: 'COMPLETED', value: stats?.completed, valueClassName: 'tasks-stat-completed', testId: 'task-stat-completed' },
+          { key: 'wont_do', label: 'WON’T DO', value: stats?.wont_do, valueClassName: 'tasks-stat-wont-do', testId: 'task-stat-wont-do' },
+          { key: 'overdue', label: 'OVERDUE', value: stats?.overdue, valueClassName: 'tasks-stat-overdue', testId: 'task-stat-overdue', divider: true },
+        ]}
+      />
 
       {/* The list did not load: said here, not left to look like an empty list */}
       {loadError && (
@@ -1442,43 +1154,6 @@ export const TasksPage: React.FC<TasksPageProps> = ({
         </div>
       )}
 
-      {!onBoard && canEdit && selected.size > 0 && (
-        <TaskBulkBar
-          count={selected.size}
-          busy={bulkBusy}
-          onSetStatus={status => requestBulkStatus(selectedTasks, status)}
-          onWontDo={() => { setWontDoError(null); setWontDo({ tasks: selectedTasks, bulk: true }); }}
-          onClear={() => { setSelected(new Set()); setBulkFailures(null); }}
-        />
-      )}
-
-      {/* What a bulk change could not do, task by task, in the API's words */}
-      {!onBoard && bulkFailures && (
-        <div className="tasks-bulk-failures" role="alert">
-          <div className="tasks-bulk-failures-head">
-            <strong>
-              {bulkFailures.length === 1 ? '1 task was not changed' : `${bulkFailures.length} tasks were not changed`}
-            </strong>
-            <span> and {bulkFailures.length === 1 ? 'is' : 'are'} still selected.</span>
-            <button
-              type="button"
-              className="tasks-bulk-failures-close"
-              onClick={() => setBulkFailures(null)}
-              aria-label="Dismiss"
-            >
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </button>
-          </div>
-          <ul className="tasks-bulk-failures-list">
-            {bulkFailures.map(f => (
-              <li key={f.id}><span className="tasks-bulk-failures-title">{f.title}</span>: {f.error}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       {onBoard ? (
         listState ? (
           // A failed load is said in the banner above; nothing stands in for the board.
@@ -1486,12 +1161,13 @@ export const TasksPage: React.FC<TasksPageProps> = ({
         ) : (
           <TaskBoard
             // A new filter, search or organisation starts the board again from its first page.
-            key={`${list.scope}|${list.status}|${list.type}|${list.team}|${list.search}|${organizationId}`}
+            key={listResetKey}
             rows={visibleRows ?? []}
             canEdit={canEdit}
             savingIds={savingIds}
             errors={statusErrors}
-            modalOpen={wontDo !== null || openSteps !== null || logging !== null || creating}
+            // The sheet counts: the board does not pull focus out of it after a move.
+            modalOpen={wontDo !== null || openSteps !== null || logging !== null || creating || taskItem !== null}
             onOpen={task => onTaskItemChange?.(task.id)}
             onMove={requestStatus}
             onOpenEvidence={onNavigateToEvidence}
@@ -1501,23 +1177,74 @@ export const TasksPage: React.FC<TasksPageProps> = ({
           />
         )
       ) : (
-        <div className={`tasks-list-frame${canEdit ? ' tasks-list-frame--selectable' : ''}`}>
-          {/* Column header row. Type and evidence item sit under the title and sort from the control above. */}
-          <div className="tasks-col-header">
-            <div className="tasks-col-select" aria-hidden="true" />
-            {sortHeader('title', 'TASK', 'tasks-col-task')}
-            {sortHeader('status', 'STATUS', 'tasks-col-status')}
-            {sortHeader('priority', 'PRIORITY', 'tasks-col-priority')}
-            {sortHeader('due', 'DUE', 'tasks-col-due')}
-            {sortHeader('created', 'CREATED', 'tasks-col-created')}
-            {sortHeader('team', 'TEAM', 'tasks-col-team')}
-            <div className="tasks-col-open" aria-hidden="true" />
+        <WorkList
+          idPrefix="tasks"
+          className="tasks-list"
+          columns={columns}
+          groups={listGroups}
+          fold={fold}
+          sort={{ key: sortKey, dir: sortDir }}
+          onSort={handleSort}
+          selection={canEdit ? {
+            selected,
+            canSelect: row => !row.measurement,
+            labelOf: row => `Select ${row.title || 'Untitled Task'}`,
+            onChange: toggleSelected,
+            disabled: bulkBusy,
+          } : undefined}
+          bulkBar={(
+            <TaskBulkBar
+              count={selected.size}
+              busy={bulkBusy}
+              onSetStatus={status => requestBulkStatus(selectedTasks, status)}
+              onWontDo={() => { setWontDoError(null); setWontDo({ tasks: selectedTasks, bulk: true }); }}
+              onClear={() => { setSelected(new Set()); setBulkFailures(null); }}
+            />
+          )}
+          // What a bulk change could not do, task by task, in the API's words
+          notice={bulkFailures && (
+            <div className="work-list-bulk-failures" role="alert">
+          <div className="work-list-bulk-failures-head">
+            <strong>
+              {bulkFailures.length === 1 ? '1 task was not changed' : `${bulkFailures.length} tasks were not changed`}
+            </strong>
+            <span> and {bulkFailures.length === 1 ? 'is' : 'are'} still selected.</span>
+            <button
+              type="button"
+              className="work-list-bulk-failures-close"
+              onClick={() => setBulkFailures(null)}
+              aria-label="Dismiss"
+            >
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
           </div>
-
-          <div className="tasks-list-body">
-            {listState ?? groups.map(groupSection)}
-          </div>
+          <ul className="work-list-bulk-failures-list">
+            {bulkFailures.map(f => (
+              <li key={f.id}><span className="work-list-bulk-failures-title">{f.title}</span>: {f.error}</li>
+            ))}
+          </ul>
         </div>
+          )}
+          placeholder={listState}
+          pageSize={LIST_PAGE_SIZE}
+          keepId={createdId}
+          resetKey={listResetKey}
+          rowClassName={row => [
+            row.measurement ? 'tasks-row--measurement' : '',
+            isTaskOverdue(row.measurement ?? row) ? 'work-list-row--overdue' : '',
+          ].filter(Boolean).join(' ')}
+          rowAttributes={(row): Record<string, string> => (row.measurement
+            ? { 'data-testid': `measurement-row-${row.id}` }
+            : { 'data-task-id': row.id })}
+          rowFooter={row => (statusErrors[row.id] ? (
+            // A refused change is said in the row it was made in, after the status went back
+            <div className="tasks-row-error" role="alert">
+              {statusErrors[row.id]}
+            </div>
+          ) : null)}
+        />
       )}
 
       {/* Status changes made here are said aloud as well as shown */}
@@ -1572,6 +1299,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({
           }}
         />
       )}
+      {taskItem && taskDetail('sheet', taskItem)}
     </div>
   );
 };

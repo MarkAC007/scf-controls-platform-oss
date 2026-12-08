@@ -151,6 +151,17 @@ export const PARAM_VENDOR_ITEM = 'vendor'
 export const PARAM_SYSTEM_ITEM = 'system'
 export const PARAM_TASK_ITEM = 'task'
 /**
+ * An open record shown as a full page rather than in the slide-over (`DetailSheet`).
+ *
+ * `?tab=tasks&task=<id>` opens the task in the sheet over the list or board it came from;
+ * `&full=1` opens the same task as its own page. The same literal serves `deficiency=<id>`
+ * and `test=<id>` on their tabs. It means something only beside its tab's open record, and
+ * it leaves when that record closes (`withTaskItem(…, null)` and its siblings drop it).
+ */
+export const PARAM_DETAIL_FULL = 'full'
+/** The deficiency whose detail is open on the deficiencies tab (the slide-over, or the page with `full`). */
+export const PARAM_DEFICIENCY_ITEM = 'deficiency'
+/**
  * The Task Management list's own state: board or list, whose tasks, the filters, the sort and the search.
  * `status`, `team` and `view`-style literals are shared with other tabs on the usual terms:
  * each is read only on its own tab and leaves with it (`TAB_OWNED_PARAMS`).
@@ -268,9 +279,9 @@ export const TAB_OWNED_PARAMS: Partial<Record<SyncedTab, readonly string[]>> = {
   'risk-register': [PARAM_RISK_ITEM],
   vendors: [PARAM_VENDOR_ITEM],
   systems: [PARAM_SYSTEM_ITEM],
-  tasks: [PARAM_TASK_ITEM, ...TASK_LIST_PARAMS],
-  'capability-tests': [PARAM_CAPABILITY_TEST_ITEM],
-  deficiencies: [PARAM_DEFICIENCY_VIEW],
+  tasks: [PARAM_TASK_ITEM, PARAM_DETAIL_FULL, ...TASK_LIST_PARAMS],
+  'capability-tests': [PARAM_CAPABILITY_TEST_ITEM, PARAM_DETAIL_FULL],
+  deficiencies: [PARAM_DEFICIENCY_VIEW, PARAM_DEFICIENCY_ITEM, PARAM_DETAIL_FULL],
   'capability-posture': [PARAM_ANALYTICS_VIEW, PARAM_ISMS_METRIC, ...ISMS_FILTER_PARAMS],
   isms: [PARAM_ISMS_SECTION, PARAM_ISMS_OBJECTIVE],
 }
@@ -298,6 +309,13 @@ export interface AppLocation {
   taskList: TaskListState
   /** The capability test to open, or null. Only meaningful when tab is capability-tests. */
   capabilityTestItem: string | null
+  /** The deficiency to open, or null. Only meaningful when tab is deficiencies. */
+  deficiencyItem: string | null
+  /**
+   * The open record (task, deficiency or capability test) is shown as a full page rather
+   * than in the slide-over. False whenever the tab has no record open.
+   */
+  detailFull: boolean
   /**
    * List or Board, when the URL names one on the deficiencies tab; null
    * otherwise, so the page can fall back to the viewer's remembered choice.
@@ -358,6 +376,9 @@ export function readAppLocation(search: string): AppLocation {
   const taskList = tab === 'tasks' ? readTaskListState(p) : DEFAULT_TASK_LIST_STATE
   const capabilityTestItem =
     tab === 'capability-tests' ? (p.get(PARAM_CAPABILITY_TEST_ITEM)?.trim() || null) : null
+  const deficiencyItem = tab === 'deficiencies' ? (p.get(PARAM_DEFICIENCY_ITEM)?.trim() || null) : null
+  // `full` alone opens nothing: it says how an open record is shown.
+  const detailFull = Boolean(taskItem || capabilityTestItem || deficiencyItem) && p.get(PARAM_DETAIL_FULL) === '1'
   const requestedDeficiencyView = tab === 'deficiencies' ? p.get(PARAM_DEFICIENCY_VIEW) : null
   const deficiencyView = DEFICIENCY_VIEWS.find(v => v === requestedDeficiencyView) ?? null
   const requestedAnalyticsView = tab === 'capability-posture' ? p.get(PARAM_ANALYTICS_VIEW) : null
@@ -390,6 +411,8 @@ export function readAppLocation(search: string): AppLocation {
     taskItem,
     taskList,
     capabilityTestItem,
+    deficiencyItem,
+    detailFull,
     deficiencyView,
     analyticsView,
     ismsSection,
@@ -580,7 +603,21 @@ export function withTaskItem(search: string, itemId: string | null): string {
   const onTasks = readAppLocation(search).tab === 'tasks'
   const p = params(onTasks ? search : withTab(search, 'tasks'))
   if (itemId) p.set(PARAM_TASK_ITEM, itemId)
-  else p.delete(PARAM_TASK_ITEM)
+  else {
+    p.delete(PARAM_TASK_ITEM)
+    p.delete(PARAM_DETAIL_FULL)
+  }
+  return p.toString()
+}
+
+/**
+ * The search string with the open record shown as a full page (`full=1`) or in the
+ * slide-over (no `full`). Writes only `full`: the record and its tab are the caller's.
+ */
+export function withDetailFull(search: string, full: boolean): string {
+  const p = params(search)
+  if (full) p.set(PARAM_DETAIL_FULL, '1')
+  else p.delete(PARAM_DETAIL_FULL)
   return p.toString()
 }
 
@@ -611,13 +648,35 @@ export function withTaskList(search: string, state: TaskListState): string {
 /**
  * The search string with the capability test to open named, or cleared.
  *
- * Sets `test` while ensuring `tab=capability-tests`. When `itemId` is null the
- * `test` param is removed, leaving the list as it was.
+ * Sets `test` while ensuring `tab=capability-tests`; already there, `full` stays, so stepping
+ * through the tests on their full page keeps it. When `itemId` is null the `test` param is
+ * removed, and `full` with it, leaving the list as it was.
  */
 export function withCapabilityTestItem(search: string, itemId: string | null): string {
-  const p = params(withTab(search, 'capability-tests'))
+  const onTests = readAppLocation(search).tab === 'capability-tests'
+  const p = params(onTests ? search : withTab(search, 'capability-tests'))
   if (itemId) p.set(PARAM_CAPABILITY_TEST_ITEM, itemId)
-  else p.delete(PARAM_CAPABILITY_TEST_ITEM)
+  else {
+    p.delete(PARAM_CAPABILITY_TEST_ITEM)
+    p.delete(PARAM_DETAIL_FULL)
+  }
+  return p.toString()
+}
+
+/**
+ * The search string with one deficiency open, or none.
+ *
+ * Ensures `tab=deficiencies`; already there, the list or board view stays, so closing the
+ * deficiency returns to the same view. Clearing it also drops `full`.
+ */
+export function withDeficiencyItem(search: string, itemId: string | null): string {
+  const onDeficiencies = readAppLocation(search).tab === 'deficiencies'
+  const p = params(onDeficiencies ? search : withTab(search, 'deficiencies'))
+  if (itemId) p.set(PARAM_DEFICIENCY_ITEM, itemId)
+  else {
+    p.delete(PARAM_DEFICIENCY_ITEM)
+    p.delete(PARAM_DETAIL_FULL)
+  }
   return p.toString()
 }
 
@@ -664,9 +723,41 @@ export function replaceSearch(search: string): void {
   window.history.replaceState(window.history.state, '', href(search))
 }
 
+/**
+ * The history-state key that marks an entry made by opening a record over its list
+ * (`pushDetailSearch`). Replacing the entry (the pager, ⤢) keeps it; any other push drops it.
+ */
+const DETAIL_OPENED_KEY = 'scfDetailOpened'
+
+function stateWithout(key: string): unknown {
+  const state = window.history.state
+  if (!state || typeof state !== 'object' || !(key in state)) return state
+  const { [key]: _gone, ...rest } = state as Record<string, unknown>
+  return rest
+}
+
 /** Same page, new query string, and an entry for Back to return to. */
 export function pushSearch(search: string): void {
-  window.history.pushState(window.history.state, '', href(search))
+  window.history.pushState(stateWithout(DETAIL_OPENED_KEY), '', href(search))
+}
+
+/**
+ * Open a record over its list: a new entry, marked, so closing it can go Back to the list
+ * entry instead of stacking a second copy of it (`detailOpenedByPush`).
+ */
+export function pushDetailSearch(search: string): void {
+  const state = stateWithout(DETAIL_OPENED_KEY)
+  const base = state && typeof state === 'object' ? state as Record<string, unknown> : {}
+  window.history.pushState({ ...base, [DETAIL_OPENED_KEY]: true }, '', href(search))
+}
+
+/**
+ * Whether the current entry was made by `pushDetailSearch`: Back from it is the list the
+ * record was opened from. False for a record reached by a link, a reload of a link, or Back.
+ */
+export function detailOpenedByPush(): boolean {
+  const state = window.history.state
+  return !!state && typeof state === 'object' && (state as Record<string, unknown>)[DETAIL_OPENED_KEY] === true
 }
 
 /**
@@ -678,8 +769,10 @@ export function pushSearch(search: string): void {
  * callback (a table cell, a badge) link anywhere without prop-drilling App's
  * handlers into it.
  */
-export function navigateToSearch(search: string): void {
-  pushSearch(search)
+export function navigateToSearch(search: string, opts: { detail?: boolean } = {}): void {
+  // A record that opens in a slide-over is marked, so closing it goes Back to where the link was.
+  if (opts.detail) pushDetailSearch(search)
+  else pushSearch(search)
   window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }))
 }
 

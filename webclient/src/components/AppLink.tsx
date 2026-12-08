@@ -22,6 +22,7 @@ import {
   toSearchString,
   withAnalyticsView,
   withCapabilityTestItem,
+  withDeficiencyItem,
   withEvidenceView,
   withIsmsFilters,
   withIsmsMetric,
@@ -39,7 +40,7 @@ import {
 export type AppDestination =
   /** `mode` defaults to in-scope; pass full-library for a control outside scope. */
   | { kind: 'control'; id: string; mode?: LibraryMode }
-  | { kind: 'evidence' | 'risk' | 'vendor' | 'system' | 'task' | 'capability-test'; id: string }
+  | { kind: 'evidence' | 'risk' | 'vendor' | 'system' | 'task' | 'capability-test' | 'deficiency'; id: string }
   /** One generated document, open in the reader. */
   | { kind: 'document'; id: string }
   /** The library list, with no control selected. */
@@ -52,7 +53,7 @@ export type AppDestination =
   | { kind: 'isms-metrics'; status?: string }
   /** One objective's metric detail screen on the Analytics tab. */
   | { kind: 'isms-metric'; id: string }
-  /** A register's list, with nothing selected. Deficiencies and the audit programme have no per-record link. */
+  /** A register's list, with nothing selected. The audit programme has no per-record link. */
   | { kind: 'register'; of: RegisterName }
 
 export type RegisterName = 'risk' | 'vendor' | 'evidence' | 'library' | 'capability-test' | 'deficiencies' | 'audit-programme'
@@ -76,6 +77,8 @@ export function destinationSearch(search: string, to: AppDestination): string {
       return withTaskItem(search, to.id)
     case 'capability-test':
       return withCapabilityTestItem(search, to.id)
+    case 'deficiency':
+      return withDeficiencyItem(search, to.id)
     case 'library':
       return withLibraryMode(search, to.mode ?? 'in-scope')
     case 'objective':
@@ -118,7 +121,8 @@ function registerSearch(search: string, of: RegisterName): string {
  * name an object rather than write the address bar themselves.
  */
 export function navigateToDestination(to: AppDestination): void {
-  navigateToSearch(destinationSearch(currentSearch(), to))
+  const detail = to.kind === 'task' || to.kind === 'deficiency' || to.kind === 'capability-test'
+  navigateToSearch(destinationSearch(currentSearch(), to), { detail })
 }
 
 interface AppLinkProps {

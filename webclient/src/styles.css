@@ -76,6 +76,8 @@
   --status-done-bg: #e6f4ea;
   --status-closed: #6b7280;            /* won't do, cancelled: muted grey */
   --status-closed-bg: #f3f4f6;
+  --status-failed: #b91c1c;            /* a capability test that failed: red */
+  --status-failed-bg: #fdecec;
   --card-hover: hsl(214.3, 31.8%, 96%);
   --accent-muted: rgba(37, 99, 235, 0.1);
 
@@ -255,6 +257,8 @@
   --status-done-bg: rgba(95, 211, 138, 0.14);
   --status-closed: #7c8698;
   --status-closed-bg: rgba(124, 134, 152, 0.1);
+  --status-failed: #ff8a8a;
+  --status-failed-bg: rgba(255, 138, 138, 0.14);
   --card-hover: #31394d;              /* surface-bright */
   --accent-muted: rgba(153, 203, 255, 0.1);
 
@@ -26713,70 +26717,83 @@ textarea.org-meta-input { resize: vertical; }
 .doc-reader {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.6rem;
   height: calc(100vh - 6.5rem);
   min-height: 32rem;
 }
 
-/* Compact by intent. At 1280x800 the masthead, the lifecycle stepper on its
-   own line and three stacked notice blocks consumed ~400px of an 800px window,
-   leaving the document itself in a letterbox. Nothing was removed — for a
-   compliance artefact the provenance IS the credibility — but the title now
-   shares the action row and the stepper shares the facts row. */
+/* One compact masthead (#1401). It used to be a breadcrumb bar, a masthead
+   card, three stacked notices and the full linked-evidence list, and on a real
+   document the text started ~620px down. Now: row one is back, title with its
+   status pill, the actions and the pager; row two is the facts on one line and
+   the lifecycle stepper. Nothing was dropped — for a compliance artefact the
+   provenance IS the credibility — it just stopped costing the page. */
 .doc-reader-head {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--card);
-  padding: 0.7rem 1rem;
+  padding: 0.6rem 0.9rem;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.35rem;
+  flex: none;
 }
 
 .doc-reader-head-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.6rem 0.9rem;
   flex-wrap: wrap;
 }
 
-.doc-reader-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+/* Title and status pill share a line, and the block takes the slack between
+   the back control and the action group. */
+.doc-reader-titleblock {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.6rem;
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.doc-reader-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
 
 .doc-reader-title {
   margin: 0;
   font-size: 1.15rem;
   line-height: 1.3;
-  /* Takes the slack between the back button and the action group, and wraps
-     rather than pushing the actions onto a second line. */
-  flex: 1 1 12rem;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Facts and lifecycle on one line; the stepper drops below only when there is
-   genuinely no room for both. */
+   genuinely no room for both. Indented to sit under the title, not the back
+   control. */
 .doc-reader-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem 1.25rem;
+  gap: 0.35rem 1.25rem;
   flex-wrap: wrap;
+  padding-left: calc(2.25rem + 0.9rem);
 }
-
-/* The document no longer matches the scope it was generated against. Stated in
-   the facts row because that is where the reader is already asking "how
-   current is this". */
-.doc-stale { color: var(--warning); font-weight: 600; }
 
 .doc-reader-facts {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem 1rem;
+  gap: 0.15rem 0;
+  margin: 0;
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  min-width: 0;
 }
 
-.doc-reader-facts > span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.doc-reader-facts > span + span::before {
+  content: '·';
+  margin: 0 0.45rem;
+}
 
 /* The lifecycle stated on the page. An auditor's first question is where this
    document stands and who put it there; that should not be behind a toggle. */
@@ -26793,22 +26810,24 @@ textarea.org-meta-input { resize: vertical; }
 .doc-lifecycle-step {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.35rem;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.7rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: var(--label-tracking, 0.08em);
+  letter-spacing: var(--label-tracking, 0.06em);
+  white-space: nowrap;
 }
 
-.doc-lifecycle-step + .doc-lifecycle-step { margin-left: 0.35rem; }
+.doc-lifecycle-step + .doc-lifecycle-step { margin-left: 0.3rem; }
 
 /* The connector doubles as the progress track, so a completed stage reads as
    filled rather than merely ticked. */
 .doc-lifecycle-step + .doc-lifecycle-step::before {
   content: '';
-  width: 1.5rem;
+  width: 0.9rem;
   height: 2px;
-  margin-right: 0.5rem;
+  margin-right: 0.3rem;
   background: var(--border);
   border-radius: 1px;
 }
@@ -26859,6 +26878,7 @@ textarea.org-meta-input { resize: vertical; }
   .doc-reader-body { grid-template-columns: 1fr; }
   .doc-reader-toc { max-height: 18rem; }
   .doc-reader-page { overflow-y: visible; }
+  .doc-reader-meta { padding-left: 0; }
 }
 
 .doc-reader-toc {
@@ -26877,7 +26897,7 @@ textarea.org-meta-input { resize: vertical; }
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--card);
-  padding: 2.25rem clamp(1.25rem, 4vw, 3.5rem);
+  padding: 1.75rem clamp(1.25rem, 4vw, 3.5rem) 2.25rem;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -26934,6 +26954,51 @@ textarea.org-meta-input { resize: vertical; }
 .doc-reader-prose ul,
 .doc-reader-prose ol { line-height: 1.7; margin: 0 0 0.9rem; padding-left: 1.4rem; }
 .doc-reader-prose li { margin-bottom: 0.3rem; }
+
+/* Numbered steps (#1403). A procedure is mostly numbered steps, and a bare
+   "1." in the margin reads as a footnote. Each item gets a numbered disc and a
+   hairline between steps, drawn with a counter so the sanitised markup needs
+   nothing added. Scoped to every <ol> in the reader prose: an ordinary
+   numbered list reads the same way, only more clearly. Nested lists keep their
+   own count because each <ol> resets it. Tokens only, so both themes follow. */
+.doc-reader-prose ol {
+  list-style: none;
+  counter-reset: doc-step;
+  padding-left: 0;
+}
+
+.doc-reader-prose ol > li {
+  counter-increment: doc-step;
+  position: relative;
+  margin: 0;
+  padding: 0.5rem 0 0.5rem 2.5rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.doc-reader-prose ol > li:last-child { border-bottom: 0; }
+
+/* Sized in its own em (0.85 of the item text) and centred on the item's first
+   line: 1.9em here is ~1.6em of the text, against a 1.7 line height. */
+.doc-reader-prose ol > li::before {
+  content: counter(doc-step);
+  position: absolute;
+  left: 0;
+  top: calc(0.5rem + 0.05em);
+  width: 1.9em;
+  height: 1.9em;
+  border-radius: 50%;
+  background: var(--info-bg);
+  color: var(--primary);
+  font-size: 0.85em;
+  font-weight: 700;
+  line-height: 1.9em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-reader-prose ol > li > p:last-child,
+.doc-reader-prose ol > li > ul:last-child,
+.doc-reader-prose ol > li > ol:last-child { margin-bottom: 0; }
 .doc-reader-prose strong { color: var(--text); }
 .doc-reader-prose em { color: var(--muted); }
 
@@ -27026,47 +27091,195 @@ textarea.org-meta-input { resize: vertical; }
 /* Buttons in the reader's action row size to their label. */
 .doc-reader-actions > button { flex: none; }
 
-/* ── Alerts strip ────────────────────────────────────────────────────────── */
-/* Three stacked `.doc-notice` blocks were ~150px of chrome describing problems
-   the reader then had no way to act on. One strip, one line each, and the
-   control that does something about it on the same line. */
-
-.doc-alerts {
+/* ── Status row ──────────────────────────────────────────────────────────── */
+/* One slim row of chips (#1401) where three stacked notices and the full
+   linked-evidence list used to sit. A chip states one thing; where there is
+   something to do about it, clicking it does it. The longer explanations are
+   in each chip's title. `position: relative` makes the row the containing
+   block for the evidence panel, so it opens at the row's left edge wherever
+   the chip happens to sit. */
+.doc-reader-status {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.5rem;
+  flex: none;
 }
 
-.doc-alert {
-  display: flex;
+.doc-status-chip {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.5rem;
-  margin: 0;
-  padding: 0.45rem 0.75rem;
+  gap: 0.4rem;
+  min-height: 1.85rem;
+  padding: 0 0.7rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 999px;
   background: var(--surface-bright);
-  color: var(--muted);
-  font-size: 0.82rem;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+button.doc-status-chip { cursor: pointer; }
+button.doc-status-chip:hover { border-color: var(--border-visible); background: var(--secondary); }
+button.doc-status-chip:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.doc-status-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+
+.doc-status-chip.is-warning {
+  border-color: color-mix(in srgb, var(--warning) 50%, transparent);
+  background: var(--warning-bg);
+}
+.doc-status-chip.is-warning .doc-status-dot { background: var(--warning); }
+button.doc-status-chip.is-warning:hover {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+}
+
+.doc-status-chip.is-quiet { color: var(--muted); background: transparent; }
+
+.doc-status-chip.is-evidence {
+  border-color: color-mix(in srgb, var(--info) 45%, transparent);
+  background: var(--info-bg);
+}
+button.doc-status-chip.is-evidence:hover,
+.doc-status-chip.is-evidence.is-open {
+  border-color: var(--info);
+  background: var(--info-bg);
+}
+
+.doc-status-chip-count {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-status-chip-extra { color: var(--muted); }
+.doc-status-chip-caret { font-size: 0.7rem; color: var(--muted); }
+
+/* The stale reason, opened from its chip. Takes a line of its own inside the
+   row so it reads as belonging to it. */
+.doc-reader-status-note {
+  flex: 1 1 100%;
+  margin: 0;
+  padding: 0.4rem 0.75rem;
+  border-left: 3px solid var(--warning);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--warning-bg);
+  color: var(--text);
+  font-size: 0.8rem;
   line-height: 1.45;
 }
 
-.doc-alert strong { color: var(--text); }
+/* ── Linked evidence panel (opened from the chip) ─────────────────────────── */
+.doc-evidence-panel {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  z-index: 30;
+  width: min(44rem, 100%);
+  max-height: min(60vh, 30rem);
+  overflow-y: auto;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border-visible);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 12px 32px -12px rgba(2, 8, 23, 0.35), 0 2px 6px rgba(2, 8, 23, 0.08);
+  white-space: normal;
+}
+.doc-evidence-panel:focus { outline: none; }
+.doc-evidence-panel:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
-.doc-alert.is-warning {
-  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
-  background: color-mix(in srgb, var(--warning) 8%, transparent);
+/* Inside the panel the evidence block loses its own box: the panel is it. */
+.doc-evidence-panel .doc-linked-evidence {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  gap: 0.6rem;
 }
 
-.doc-alert.is-warning strong { color: var(--warning); }
+/* ── Export menu ──────────────────────────────────────────────────────────── */
+.doc-export { position: relative; display: inline-flex; }
 
-.doc-alert > button {
+.doc-export-menu {
+  position: absolute;
+  top: calc(100% + 0.3rem);
+  right: 0;
+  z-index: 30;
+  min-width: 9.5rem;
+  padding: 0.3rem;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-visible);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: 0 12px 32px -12px rgba(2, 8, 23, 0.35), 0 2px 6px rgba(2, 8, 23, 0.08);
+}
+
+.doc-export-item {
+  display: block;
+  width: 100%;
+  padding: 0.45rem 0.7rem;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+.doc-export-item:hover,
+.doc-export-item:focus-visible { background: var(--secondary); outline: none; }
+
+/* ── Sign-off, at the foot of the contents rail ───────────────────────────── */
+.doc-reader-signoff {
   flex: none;
-  margin-left: auto;
-  padding: 0.2rem 0.65rem;
+  border-top: 1px solid var(--border);
+  padding: 0.65rem 0.9rem 0.8rem;
+  background: var(--surface-bright);
+}
+
+.doc-reader-signoff h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.doc-reader-signoff dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
   font-size: 0.78rem;
 }
+
+.doc-reader-signoff-row { display: grid; grid-template-columns: 5.2rem 1fr; gap: 0.4rem; }
+.doc-reader-signoff dt { color: var(--muted); }
+.doc-reader-signoff dd {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.4rem;
+}
+.doc-reader-signoff-actor { overflow-wrap: anywhere; color: var(--text); }
+.doc-reader-signoff time { color: var(--muted); white-space: nowrap; }
+
+/* The history panel opens between the status row and the page. Capped, so a
+   long history cannot squeeze the document out of its own reader. */
+.doc-reader > .doc-history-panel { flex: none; max-height: 40vh; overflow-y: auto; }
 
 /* ── Section decisions ───────────────────────────────────────────────────── */
 /* `doc-decision-mount` is created in DocumentReader.tsx and appended to a
@@ -27281,6 +27494,30 @@ textarea.org-meta-input { resize: vertical; }
 
 /* ── Guard rail ──────────────────────────────────────────────────────────── */
 .doc-editor-guard { font-size: 0.83rem; line-height: 1.5; }
+
+/* A save the backend refused because the body holds a heading line or an
+   unclosed code fence (#1406). It sits under the editor, where the line it
+   names is, rather than in a toast that is gone before the line is found.
+   Tokens only: `--danger` / `--danger-bg` are redefined under
+   `[data-theme="dark"]`, so the one rule serves both themes. */
+.doc-section-refusal {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: var(--danger-bg);
+  color: var(--text);
+  font-size: 0.83rem;
+  line-height: 1.5;
+}
+
+.doc-section-refusal-message { flex: 1 1 22rem; min-width: 0; overflow-wrap: anywhere; }
+.doc-section-refusal > button { flex: none; }
 
 /* ── Editor fills the height it is given ─────────────────────────────────── */
 /* `.doc-editor` had no height, so the outline was `position: sticky` against a
@@ -30871,6 +31108,24 @@ button.risk-list-header-cell:hover {
   background: var(--border);
 }
 
+/* A stat that filters the list (StatStrip `onSelect`): a button that still reads as a count. */
+.tasks-stat-item--action {
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tasks-stat-item--action:hover { background: var(--surface-hover); }
+.tasks-stat-item--action:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.tasks-stat-item--active {
+  border-color: var(--border-visible);
+  background: var(--surface-hover);
+}
+
 .tasks-stat-total    { color: var(--text); }
 .tasks-stat-not-started { color: var(--muted); }
 .tasks-stat-in-progress { color: var(--priority-high); }
@@ -31305,7 +31560,7 @@ button.risk-list-header-cell:hover {
 /* ── Selection: the bar that acts on it, and what it could not do ──
    Drawn in the text colour, so it is the darkest thing on a light page and the
    lightest on a dark one. It stays in view while the list scrolls under it. */
-.tasks-bulk-bar {
+.work-list-bulk-bar {
   position: sticky;
   top: 8px;
   z-index: 4;
@@ -31323,33 +31578,33 @@ button.risk-list-header-cell:hover {
   box-shadow: var(--shadow-md);
 }
 
-.tasks-bulk-count {
+.work-list-bulk-count {
   margin-right: auto;
   font-size: 14px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.tasks-bulk-actions {
+.work-list-bulk-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.tasks-bulk-busy {
+.work-list-bulk-busy {
   font-size: 12px;
   opacity: 0.8;
 }
 
-.tasks-bulk-select-wrap {
+.work-list-bulk-select-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
 }
 
-.tasks-ws .tasks-bulk-select,
-.tasks-bulk-btn {
+.tasks-ws .work-list-bulk-select,
+.work-list-bulk-btn {
   height: 34px;
   box-sizing: border-box;
   border: 1px solid color-mix(in srgb, var(--bg) 38%, transparent);
@@ -31362,48 +31617,48 @@ button.risk-list-header-cell:hover {
   transition: background-color 0.1s, border-color 0.1s;
 }
 
-.tasks-ws .tasks-bulk-select {
+.tasks-ws .work-list-bulk-select {
   appearance: none;
   -webkit-appearance: none;
   padding: 0 30px 0 12px;
 }
 
-.tasks-ws .tasks-bulk-select option {
+.tasks-ws .work-list-bulk-select option {
   background: var(--card);
   color: var(--text);
 }
 
-.tasks-bulk-select-arrow {
+.work-list-bulk-select-arrow {
   position: absolute;
   right: 11px;
   pointer-events: none;
 }
 
-.tasks-bulk-btn {
+.work-list-bulk-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 0 12px;
 }
 
-.tasks-bulk-btn--quiet { border-color: transparent; }
+.work-list-bulk-btn--quiet { border-color: transparent; }
 
-.tasks-ws .tasks-bulk-select:hover:not(:disabled),
-.tasks-bulk-btn:hover:not(:disabled) {
+.tasks-ws .work-list-bulk-select:hover:not(:disabled),
+.work-list-bulk-btn:hover:not(:disabled) {
   border-color: var(--bg);
   background: color-mix(in srgb, var(--bg) 12%, transparent);
 }
 
-.tasks-ws .tasks-bulk-select:focus-visible,
-.tasks-bulk-btn:focus-visible {
+.tasks-ws .work-list-bulk-select:focus-visible,
+.work-list-bulk-btn:focus-visible {
   outline: 2px solid var(--bg);
   outline-offset: 2px;
 }
 
-.tasks-ws .tasks-bulk-select:disabled,
-.tasks-bulk-btn:disabled { opacity: 0.55; cursor: progress; }
+.tasks-ws .work-list-bulk-select:disabled,
+.work-list-bulk-btn:disabled { opacity: 0.55; cursor: progress; }
 
-.tasks-bulk-failures {
+.work-list-bulk-failures {
   margin: 0 28px 10px;
   padding: 10px 12px 10px 14px;
   border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
@@ -31413,13 +31668,13 @@ button.risk-list-header-cell:hover {
   font-size: 13px;
 }
 
-.tasks-bulk-failures-head {
+.work-list-bulk-failures-head {
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-.tasks-bulk-failures-close {
+.work-list-bulk-failures-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -31433,10 +31688,10 @@ button.risk-list-header-cell:hover {
   cursor: pointer;
 }
 
-.tasks-bulk-failures-close:hover { background: var(--surface-hover); color: var(--text); }
-.tasks-bulk-failures-close:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.work-list-bulk-failures-close:hover { background: var(--surface-hover); color: var(--text); }
+.work-list-bulk-failures-close:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 
-.tasks-bulk-failures-list {
+.work-list-bulk-failures-list {
   margin: 6px 0 2px;
   padding-left: 18px;
   font-size: 12px;
@@ -31444,12 +31699,12 @@ button.risk-list-header-cell:hover {
   color: var(--text-secondary);
 }
 
-.tasks-bulk-failures-title { font-weight: 600; color: var(--text); }
+.work-list-bulk-failures-title { font-weight: 600; color: var(--text); }
 
 /* ── The list card and its groups ─────────────────────────
    overflow: clip rounds the corners without making the card a scroll box, so
    the page scrolls as one and the selection bar can stay in view. */
-.tasks-ws .tasks-list-frame {
+.tasks-ws .work-list {
   margin: 0 28px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -31465,13 +31720,13 @@ button.risk-list-header-cell:hover {
 }
 
 /* Groups are sections, so they shed the app's default section margin */
-.tasks-group { margin: 0; }
+.work-list-group { margin: 0; }
 
-.tasks-group + .tasks-group {
+.work-list-group + .work-list-group {
   border-top: 1px solid var(--border);
 }
 
-.tasks-group-head {
+.work-list-group-head {
   display: flex;
   align-items: center;
   min-height: 36px;
@@ -31482,15 +31737,15 @@ button.risk-list-header-cell:hover {
 }
 
 /* Same width as the rows' box column, so the group names line up with the titles */
-.tasks-group-check-cell {
+.work-list-group-check-cell {
   flex: none;
   align-self: stretch;
   display: flex;
-  width: var(--tasks-check-col);
+  width: var(--work-list-check-col);
   margin-right: 12px;
 }
 
-.tasks-group-title {
+.work-list-group-title {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
@@ -31498,7 +31753,7 @@ button.risk-list-header-cell:hover {
   color: inherit;
 }
 
-.tasks-group-count {
+.work-list-group-count {
   margin-left: 8px;
   font-family: var(--font-mono);
   font-size: 12px;
@@ -31506,22 +31761,22 @@ button.risk-list-header-cell:hover {
   font-variant-numeric: tabular-nums;
 }
 
-.tasks-group--overdue .tasks-group-head {
+.work-list-group--overdue .work-list-group-head {
   background: var(--danger-bg);
   color: var(--danger);
 }
 
-.tasks-group--week .tasks-group-head {
+.work-list-group--week .work-list-group-head {
   background: var(--warning-bg);
   color: var(--warning-ink);
 }
 
-.tasks-group--closed .tasks-group-head { color: var(--muted); }
+.work-list-group--closed .work-list-group-head { color: var(--muted); }
 
 /* A folded group: the head is all there is, so it loses the rule under it */
-.tasks-group--closed:not(:has(.tasks-row-list)) .tasks-group-head { border-bottom: 0; }
+.work-list-group--closed:not(:has(.work-list-rows)) .work-list-group-head { border-bottom: 0; }
 
-.tasks-group-toggle {
+.work-list-group-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -31535,31 +31790,31 @@ button.risk-list-header-cell:hover {
   cursor: pointer;
 }
 
-.tasks-group-toggle:hover { background: var(--surface-hover); color: var(--text); }
-.tasks-group-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.work-list-group-toggle:hover { background: var(--surface-hover); color: var(--text); }
+.work-list-group-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 
-.tasks-group-toggle-icon { transition: transform 0.15s; }
-.tasks-group-toggle[aria-expanded="true"] .tasks-group-toggle-icon { transform: rotate(90deg); }
+.work-list-group-toggle-icon { transition: transform 0.15s; }
+.work-list-group-toggle[aria-expanded="true"] .work-list-group-toggle-icon { transform: rotate(90deg); }
 
 /* Paging: how many are showing, then one page more or the lot */
-.tasks-group-more {
+.work-list-group-more {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 10px 16px 10px calc(var(--tasks-check-col) + 16px);
+  padding: 10px 16px 10px calc(var(--work-list-check-col) + 16px);
   border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   background: var(--muted-bg);
 }
 
-.tasks-group-more-text {
+.work-list-group-more-text {
   margin-right: 6px;
   font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
-.tasks-group-more-btn {
+.work-list-group-more-btn {
   height: 30px;
   padding: 0 12px;
   border: 1px solid var(--field-border);
@@ -31571,17 +31826,17 @@ button.risk-list-header-cell:hover {
   cursor: pointer;
 }
 
-.tasks-group-more-btn:hover { border-color: var(--primary); color: var(--primary); }
-.tasks-group-more-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.work-list-group-more-btn:hover { border-color: var(--primary); color: var(--primary); }
+.work-list-group-more-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
-.tasks-group-show-all {
+.work-list-group-show-all {
   border-color: transparent;
   background: transparent;
   color: var(--primary);
 }
 
 /* Overdue rows carry a thin danger edge wherever they are listed */
-.tasks-row--overdue .tasks-row-main {
+.work-list-row--overdue .work-list-row-main {
   box-shadow: inset 3px 0 0 color-mix(in srgb, var(--danger) 75%, transparent);
 }
 
@@ -31611,15 +31866,15 @@ button.risk-list-header-cell:hover {
   .tasks-search { flex: 1; width: auto; }
   .tasks-ws-filters { padding: 12px 16px 8px; }
   .tasks-ws .tasks-stats-strip { padding: 2px 16px 12px; }
-  .tasks-ws .tasks-list-frame,
-  .tasks-bulk-bar,
-  .tasks-bulk-failures { margin-inline: 16px; }
+  .tasks-ws .work-list,
+  .work-list-bulk-bar,
+  .work-list-bulk-failures { margin-inline: 16px; }
 
   /* Keep the iOS zoom-on-focus guard (max-width: 900px) that the rules above outrank. */
   .tasks-ws .tasks-search-input,
   .tasks-ws .tasks-filter-select,
   .tasks-ws .tasks-status-select,
-  .tasks-ws .tasks-bulk-select,
+  .tasks-ws .work-list-bulk-select,
   .tasks-ws .tasks-sort-select {
     font-size: 16px;
   }
@@ -31633,8 +31888,8 @@ button.risk-list-header-cell:hover {
   .tasks-filter { flex: 1 1 calc(50% - 5px); min-width: 0; }
   .tasks-ws .tasks-filter-select { flex: 1; min-width: 0; max-width: none; }
   /* Clear selection keeps its name but shows only its cross, so the bar takes two lines, not three */
-  .tasks-bulk-btn--quiet { width: 34px; padding: 0; justify-content: center; }
-  .tasks-bulk-clear-text {
+  .work-list-bulk-btn--quiet { width: 34px; padding: 0; justify-content: center; }
+  .work-list-bulk-clear-text {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -31651,24 +31906,24 @@ button.risk-list-header-cell:hover {
    list itself (a container query), not the window. The first column holds the
    selection box for those who may change tasks and nothing for a viewer, so a
    viewer's titles start at the edge rather than after an empty column. */
-.tasks-list-frame {
-  container: tasks-list / inline-size;
+.work-list {
+  container: work-list / inline-size;
 }
 
-.tasks-list-frame--selectable { --tasks-check-col: 40px; }
-.tasks-list-frame:not(.tasks-list-frame--selectable) { --tasks-check-col: 8px; }
+.work-list--selectable { --work-list-check-col: 40px; }
+.work-list:not(.work-list--selectable) { --work-list-check-col: 8px; }
 
-.tasks-col-header,
-.tasks-row-main {
+.work-list-head,
+.work-list-row-main {
   display: grid;
-  grid-template-columns: var(--tasks-check-col) minmax(0, 1fr) 148px 84px 136px 176px 20px;
+  grid-template-columns: var(--work-list-check-col) minmax(0, 1fr) 148px 84px 136px 176px 20px;
   grid-template-areas: "check task status priority due team open";
   column-gap: 12px;
   align-items: center;
   padding: 0 14px 0 4px;
 }
 
-.tasks-col-header {
+.work-list-head {
   min-height: 38px;
   border-bottom: 1px solid var(--border);
   background: var(--muted-bg);
@@ -31678,68 +31933,77 @@ button.risk-list-header-cell:hover {
   color: var(--muted);
 }
 
-.tasks-row-main {
+.work-list-row-main {
   min-height: 58px;
   padding-block: 9px;
   cursor: pointer;
   transition: background-color 0.1s;
 }
 
-.tasks-col-select   { grid-area: check; display: flex; justify-content: center; align-self: stretch; }
+.work-list-select   { grid-area: check; display: flex; justify-content: center; align-self: stretch; }
 .tasks-col-task     { grid-area: task; min-width: 0; }
 .tasks-col-status   { grid-area: status; min-width: 0; }
 .tasks-col-priority { grid-area: priority; min-width: 0; }
 .tasks-col-due      { grid-area: due; min-width: 0; }
 .tasks-col-created  { grid-area: created; min-width: 0; }
 .tasks-col-team     { grid-area: team; min-width: 0; }
-.tasks-col-open     { grid-area: open; display: flex; justify-content: center; color: var(--muted); opacity: 0.45; transition: opacity 0.1s, color 0.1s; }
+/* The same areas for any other list: its main column, status, priority, due and who */
+.work-list-col-main     { grid-area: task; min-width: 0; }
+.work-list-col-status   { grid-area: status; min-width: 0; }
+.work-list-col-priority { grid-area: priority; min-width: 0; }
+.work-list-col-due      { grid-area: due; min-width: 0; }
+.work-list-col-who      { grid-area: team; min-width: 0; }
+.work-list-open     { grid-area: open; display: flex; justify-content: center; color: var(--muted); opacity: 0.45; transition: opacity 0.1s, color 0.1s; }
 
 /* In a row the title sits over its evidence item and type; in the header it is one sort button */
-.tasks-row-main > .tasks-col-task { display: flex; flex-direction: column; gap: 4px; }
+.work-list-row-main > .tasks-col-task,
+.work-list-row-main > .work-list-col-main { display: flex; flex-direction: column; gap: 4px; }
 
 /* Hidden until the list is wide enough. Written against the parent so it outranks
    the sortable header cell's own display rule further down the sheet. */
-.tasks-col-header > .tasks-col-created,
-.tasks-row-main > .tasks-col-created { display: none; }
+.work-list-head > .tasks-col-created,
+.work-list-row-main > .tasks-col-created { display: none; }
 
 /* Room to spare: the created date gets its column back. */
-@container tasks-list (min-width: 1180px) {
-  .tasks-col-header,
-  .tasks-row-main {
-    grid-template-columns: var(--tasks-check-col) minmax(0, 1fr) 148px 84px 136px 104px 176px 20px;
+@container work-list (min-width: 1180px) {
+  .tasks-list .work-list-head,
+  .tasks-list .work-list-row-main {
+    grid-template-columns: var(--work-list-check-col) minmax(0, 1fr) 148px 84px 136px 104px 176px 20px;
     grid-template-areas: "check task status priority due created team open";
   }
-  .tasks-col-header > .tasks-col-created { display: flex; }
-  .tasks-row-main > .tasks-col-created { display: block; }
+  .work-list-head > .tasks-col-created { display: flex; }
+  .work-list-row-main > .tasks-col-created { display: block; }
 }
 
 /* A laptop beside an open sidebar: the team gives up its column and sits under
    the title it belongs to. */
-@container tasks-list (max-width: 859px) {
-  .tasks-col-header,
-  .tasks-row-main {
-    grid-template-columns: var(--tasks-check-col) minmax(0, 1fr) 140px 72px 128px 20px;
+@container work-list (max-width: 859px) {
+  .work-list-head,
+  .work-list-row-main {
+    grid-template-columns: var(--work-list-check-col) minmax(0, 1fr) 140px 72px 128px 20px;
   }
-  .tasks-col-header {
+  .work-list-head {
     grid-template-areas: "check task status priority due open";
   }
-  .tasks-col-header > .tasks-col-team { display: none; }
-  .tasks-row-main {
+  .work-list-head > .tasks-col-team,
+  .work-list-head > .work-list-col-who { display: none; }
+  .work-list-row-main {
     grid-template-areas:
       "check task status priority due open"
       "check team status priority due open";
     row-gap: 4px;
   }
-  .tasks-row-main > .tasks-col-team { align-self: start; }
+  .work-list-row-main > .tasks-col-team,
+  .work-list-row-main > .work-list-col-who { align-self: start; }
 }
 
 /* A phone: no header, and each task reads top to bottom. Status and priority
    share a line; the due date has its own, so "389 days overdue" is never
    squeezed past the edge. */
-@container tasks-list (max-width: 619px) {
-  .tasks-col-header { display: none; }
-  .tasks-row-main {
-    grid-template-columns: var(--tasks-check-col) auto minmax(0, 1fr) 20px;
+@container work-list (max-width: 619px) {
+  .work-list-head { display: none; }
+  .work-list-row-main {
+    grid-template-columns: var(--work-list-check-col) auto minmax(0, 1fr) 20px;
     grid-template-areas:
       "check task   task     open"
       ".     status priority priority"
@@ -31748,10 +32012,11 @@ button.risk-list-header-cell:hover {
     row-gap: 8px;
     padding: 12px 12px 12px 4px;
   }
-  .tasks-row-main > .tasks-col-select { grid-row: 1; align-self: start; }
-  .tasks-row-main > .tasks-col-open { align-self: start; padding-top: 2px; }
-  .tasks-row-main > .tasks-col-priority:empty { display: none; }
-  .tasks-col-due {
+  .work-list-row-main > .work-list-select { grid-row: 1; align-self: start; }
+  .work-list-row-main > .work-list-open { align-self: start; padding-top: 2px; }
+  .work-list-row-main > .tasks-col-priority:empty { display: none; }
+  .tasks-col-due,
+  .work-list-col-due {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
@@ -31766,30 +32031,30 @@ button.risk-list-header-cell:hover {
 }
 
 /* ── Rows ─────────────────────────────────────────────────── */
-.tasks-row {
+.work-list-row {
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
 }
 
-.tasks-row:last-child {
+.work-list-row:last-child {
   border-bottom: 0;
 }
 
-.tasks-row:hover .tasks-row-main {
+.work-list-row:hover .work-list-row-main {
   background: var(--surface-hover);
 }
 
-.tasks-row:hover .tasks-col-open {
+.work-list-row:hover .work-list-open {
   opacity: 1;
   color: var(--primary);
 }
 
-.tasks-row--selected .tasks-row-main,
-.tasks-row--selected:hover .tasks-row-main {
+.work-list-row--selected .work-list-row-main,
+.work-list-row--selected:hover .work-list-row-main {
   background: color-mix(in srgb, var(--primary) 7%, transparent);
 }
 
 /* The selection box: its whole cell answers the click */
-.tasks-check-hit {
+.work-list-check-hit {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -31798,7 +32063,7 @@ button.risk-list-header-cell:hover {
   cursor: pointer;
 }
 
-.tasks-row-check {
+.work-list-check {
   width: 16px;
   height: 16px;
   margin: 0;
@@ -31806,19 +32071,19 @@ button.risk-list-header-cell:hover {
   cursor: pointer;
 }
 
-.tasks-row-check:disabled {
+.work-list-check:disabled {
   cursor: progress;
 }
 
 /* input:focus near the top of this file takes every field's outline off and recolours a
    bottom border instead, which a checkbox does not draw: without this a focused box shows nothing */
-.tasks-row-check:focus-visible {
+.work-list-check:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
 /* A row's measurement task has no box: its column stays empty */
-.tasks-row--measurement .tasks-row-main {
+.tasks-row--measurement .work-list-row-main {
   cursor: pointer;
 }
 
@@ -31832,6 +32097,7 @@ button.risk-list-header-cell:hover {
 
 /* The task's short id (TSK-0142): on the list row, the board card and the task page */
 .tasks-task-id,
+.work-card-id,
 .task-detail-breadcrumb-id,
 .task-detail-header-id {
   font-family: var(--font-mono);
@@ -31915,7 +32181,7 @@ button.risk-list-header-cell:hover {
 }
 
 .tasks-evidence-link:focus-visible,
-.tasks-row-title-btn:focus-visible {
+.work-list-title-btn:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-radius: 2px;
@@ -31954,6 +32220,7 @@ button.risk-list-header-cell:hover {
 .status-tone--submitted { --tone: var(--status-submitted); --tone-bg: var(--status-submitted-bg); }
 .status-tone--done      { --tone: var(--status-done);      --tone-bg: var(--status-done-bg); }
 .status-tone--closed    { --tone: var(--status-closed);    --tone-bg: var(--status-closed-bg); }
+.status-tone--failed    { --tone: var(--status-failed);    --tone-bg: var(--status-failed-bg); }
 
 /* Every pill carries a faint edge of its own, so it stays a pill on a hovered row. */
 .status-pill {
@@ -32028,7 +32295,7 @@ button.risk-list-header-cell:hover {
   gap: 4px 6px;
 }
 
-.tasks-row-main > .tasks-col-team .task-owning-team-badge > strong {
+.work-list-row-main > .tasks-col-team .task-owning-team-badge > strong {
   display: none;
 }
 
@@ -32040,7 +32307,7 @@ button.risk-list-header-cell:hover {
 
 /* A status change that was refused: said in the row, under the task, after the status went back */
 .tasks-row-error {
-  margin: 0 14px 10px calc(var(--tasks-check-col) + 16px);
+  margin: 0 14px 10px calc(var(--work-list-check-col) + 16px);
   padding: 8px 10px;
   border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   border-radius: 6px;
@@ -32057,10 +32324,11 @@ button.risk-list-header-cell:hover {
    Won't do is open on a narrow board, one above another on a phone. The page
    scrolls as one, as the list does. Columns are sections, so they shed the app's
    default section margin. */
-.tasks-board-wrap {
-  margin: 0 28px;
-  container: tasks-board / inline-size;
-}
+/* ── Board kit: WorkBoard, WorkCard, MoveMenu (components/kit) ── */
+.work-board-wrap { container: work-board / inline-size; }
+
+/* The task page's gutter */
+.tasks-board-wrap { margin: 0 28px; }
 
 .tasks-board-frame {
   margin: 0 28px;
@@ -32070,18 +32338,19 @@ button.risk-list-header-cell:hover {
   overflow: clip;
 }
 
-.tasks-board {
+/* --work-board-cols: the columns drawn in full; a folded column adds a narrow rail */
+.work-board {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) 44px;
+  grid-template-columns: repeat(var(--work-board-cols, 3), minmax(0, 1fr));
   gap: 14px;
   align-items: stretch;
 }
 
-.tasks-board--wont-do-open { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.tasks-board--dragging { cursor: grabbing; user-select: none; }
+.work-board--railed { grid-template-columns: repeat(var(--work-board-cols, 3), minmax(0, 1fr)) 44px; }
+.work-board--dragging { cursor: grabbing; user-select: none; }
 
-.tasks-board-col,
-.tasks-board-rail {
+.work-board-col,
+.work-board-rail {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -32092,15 +32361,22 @@ button.risk-list-header-cell:hover {
   transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 
-.tasks-board-col { padding: 10px; }
+.work-board-col { padding: 10px; }
+
+/* Each column (and its folded rail) is edged along the top in its status tone */
+.work-board-col,
+.work-board-rail { border-top: 3px solid var(--tone, var(--status-open)); }
+
+/* A column the dragged card may not go to */
+.work-board-col--refused { opacity: 0.55; }
 
 /* Where a dragged card would land */
-.tasks-board-col--drop {
+.work-board-col--drop {
   border-color: var(--primary);
   background: color-mix(in srgb, var(--primary) 8%, var(--surface-lowest));
 }
 
-.tasks-board-col-head {
+.work-board-col-head {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -32108,19 +32384,16 @@ button.risk-list-header-cell:hover {
   padding: 2px 6px 10px;
 }
 
-.tasks-board-dot {
+/* The column's tone (a status-tone-- class on the dot) */
+.work-board-dot {
   flex: none;
   width: 9px;
   height: 9px;
   border-radius: 50%;
+  background: var(--tone, var(--status-open));
 }
 
-.tasks-board-dot--not_started { background: var(--status-open); }
-.tasks-board-dot--in_progress { background: var(--status-progress); }
-.tasks-board-dot--completed   { background: var(--status-done); }
-.tasks-board-dot--wont_do     { background: var(--status-closed); }
-
-.tasks-board-col-title {
+.work-board-col-title {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
@@ -32128,14 +32401,14 @@ button.risk-list-header-cell:hover {
   color: var(--text);
 }
 
-.tasks-board-count {
+.work-board-count {
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--text-secondary);
 }
 
 /* The open Won't do column's title folds it back into the rail */
-.tasks-board-fold {
+.work-board-fold {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -32149,18 +32422,25 @@ button.risk-list-header-cell:hover {
   cursor: pointer;
 }
 
-.tasks-board-fold:hover { color: var(--primary-ink); }
+.work-board-fold:hover { color: var(--primary-ink); }
 
-.tasks-board-fold:focus-visible,
-.tasks-board-more:focus-visible,
-.tasks-card-handle:focus-visible,
-.tasks-card-title:focus-visible,
+.work-board-fold:focus-visible,
+.work-board-more:focus-visible,
+.work-card-handle:focus-visible,
+.work-card-title:focus-visible,
 .tasks-card-ref--link:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
-.tasks-board-cards {
+.work-board-hint {
+  margin: -6px 6px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.work-board-cards {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -32169,9 +32449,9 @@ button.risk-list-header-cell:hover {
   list-style: none;
 }
 
-.tasks-board-item { margin: 0; }
+.work-board-item { margin: 0; }
 
-.tasks-board-empty {
+.work-board-empty {
   margin: 0;
   padding: 18px 8px;
   border: 1px dashed var(--border-visible);
@@ -32181,7 +32461,7 @@ button.risk-list-header-cell:hover {
   color: var(--muted);
 }
 
-.tasks-board-more {
+.work-board-more {
   width: 100%;
   min-height: 36px;
   margin-top: 8px;
@@ -32194,14 +32474,14 @@ button.risk-list-header-cell:hover {
   cursor: pointer;
 }
 
-.tasks-board-more:hover {
+.work-board-more:hover {
   border-color: var(--text-secondary);
   background: var(--card);
   color: var(--text);
 }
 
 /* ── A card ── */
-.tasks-card {
+.work-card {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -32215,33 +32495,36 @@ button.risk-list-header-cell:hover {
   transition: border-color 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
 }
 
-.tasks-card:hover {
+.work-card:hover {
   border-color: var(--border-visible);
   box-shadow: var(--shadow-md);
 }
 
-.tasks-card--overdue,
-.tasks-card--overdue:hover {
+.work-card--overdue,
+.work-card--overdue:hover {
   border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
+  /* A red left edge; the padding gives back the 2px it adds */
+  border-left: 3px solid var(--danger);
+  padding-left: 10px;
 }
 
 /* The card being dragged stays in its place, faded, while its ghost moves */
-.tasks-card--lifted { opacity: 0.4; }
+.work-card--lifted { opacity: 0.4; }
 
 /* An open Move menu sits over the cards below its own */
-.tasks-card--menu-open { z-index: 2; }
+.work-card--menu-open { z-index: 2; }
 
-.tasks-card[aria-busy="true"] { opacity: 0.7; }
+.work-card[aria-busy="true"] { opacity: 0.7; }
 
-.tasks-card-top {
+.work-card-top {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 24px;
 }
 
-.tasks-ws .tasks-card-top .task-type-badge,
-.tasks-board-ghost .task-type-badge {
+.tasks-ws .work-card-top .task-type-badge,
+.work-board-ghost .task-type-badge {
   padding: 1px 8px;
   border-radius: 999px;
   font-size: 11px;
@@ -32250,21 +32533,23 @@ button.risk-list-header-cell:hover {
   text-transform: none;
 }
 
-.tasks-card-priority {
+.work-card-priority {
   margin-left: auto;
   font-size: 11px;
   font-weight: 600;
 }
 
-.tasks-card-move {
+.work-card-move {
   position: relative;
   display: inline-flex;
   margin: -2px -6px -2px 0;
 }
 
-.task-type-badge + .tasks-card-move { margin-left: auto; }
+/* Move sits at the card's right edge, after the priority when there is one */
+.work-card-top > .work-card-move { margin-left: auto; }
+.work-card-top > .work-card-priority + .work-card-move { margin-left: 0; }
 
-.tasks-card-handle {
+.work-card-handle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -32279,15 +32564,15 @@ button.risk-list-header-cell:hover {
   touch-action: none;
 }
 
-.tasks-card-handle:hover,
-.tasks-card-handle[aria-expanded="true"] {
+.work-card-handle:hover,
+.work-card-handle[aria-expanded="true"] {
   background: var(--primary-bg);
   color: var(--primary-ink);
 }
 
-.tasks-card-handle[aria-disabled="true"] { cursor: progress; opacity: 0.5; }
+.work-card-handle[aria-disabled="true"] { cursor: progress; opacity: 0.5; }
 
-.tasks-card-title {
+.work-card-title {
   display: block;
   width: 100%;
   margin: 0;
@@ -32305,9 +32590,9 @@ button.risk-list-header-cell:hover {
   cursor: pointer;
 }
 
-.tasks-card-title:hover { color: var(--primary-ink); }
+.work-card-title:hover { color: var(--primary-ink); }
 
-.tasks-card-meta {
+.work-card-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -32431,7 +32716,17 @@ button.risk-list-header-cell:hover {
    The theme's warning colours are too light for a 12px sentence on a light panel. */
 .task-assignee-note--stale { color: var(--text); }
 
-.tasks-card-error {
+.work-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.work-card-error {
   margin: 0;
   padding: 6px 8px;
   border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
@@ -32443,7 +32738,7 @@ button.risk-list-header-cell:hover {
 }
 
 /* ── The Move menu: the columns, the current one ticked ── */
-.tasks-card-menu {
+.work-card-menu {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
@@ -32457,7 +32752,7 @@ button.risk-list-header-cell:hover {
   cursor: default;
 }
 
-.tasks-card-menu-label {
+.work-card-menu-label {
   padding: 6px 10px 4px;
   font-size: 11px;
   font-weight: 600;
@@ -32466,7 +32761,7 @@ button.risk-list-header-cell:hover {
   color: var(--muted);
 }
 
-.tasks-card-menu-item {
+.work-card-menu-item {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -32483,17 +32778,17 @@ button.risk-list-header-cell:hover {
   cursor: pointer;
 }
 
-.tasks-card-menu-item:hover,
-.tasks-card-menu-item:focus { background: var(--primary-bg); outline: none; }
-.tasks-card-menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--primary); }
-.tasks-card-menu-item[aria-checked="true"] { font-weight: 600; }
-.tasks-card-menu-text { flex: 1; }
-.tasks-card-menu-check { flex: none; color: var(--primary-ink); }
+.work-card-menu-item:hover,
+.work-card-menu-item:focus { background: var(--primary-bg); outline: none; }
+.work-card-menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--primary); }
+.work-card-menu-item[aria-checked="true"] { font-weight: 600; }
+.work-card-menu-text { flex: 1; }
+.work-card-menu-check { flex: none; color: var(--primary-ink); }
 
 /* ── The folded Won't do rail ── */
-.tasks-board-rail { padding: 0; }
+.work-board-rail { padding: 0; }
 
-.tasks-board-rail-btn {
+.work-board-rail-btn {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -32510,18 +32805,18 @@ button.risk-list-header-cell:hover {
   cursor: pointer;
 }
 
-.tasks-board-rail-btn:hover { background: var(--primary-bg); color: var(--text); }
+.work-board-rail-btn:hover { background: var(--primary-bg); color: var(--text); }
 
-.tasks-board-rail-btn:focus-visible {
+.work-board-rail-btn:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
 
-.tasks-board-rail-count { font-family: var(--font-mono); font-size: 12px; }
+.work-board-rail-count { font-family: var(--font-mono); font-size: 12px; }
 
 /* Sideways, not upright-mixed: every glyph turns with the line, so the apostrophe in
    "Won’t do" stays an apostrophe instead of a spaced-out comma. */
-.tasks-board-rail-label {
+.work-board-rail-label {
   writing-mode: vertical-rl;
   text-orientation: sideways;
   font-size: 13px;
@@ -32531,7 +32826,7 @@ button.risk-list-header-cell:hover {
 
 /* ── The card that follows the pointer. It lives on the page's body, outside the
    task page, so it carries its own type and font. The script sets only where it is. */
-.tasks-board-ghost {
+.work-board-ghost {
   position: fixed;
   top: 0;
   left: 0;
@@ -32541,7 +32836,7 @@ button.risk-list-header-cell:hover {
   align-items: flex-start;
   gap: 8px;
   box-sizing: border-box;
-  width: var(--tasks-drag-w);
+  width: var(--work-drag-w);
   padding: 12px;
   border: 1px solid var(--primary);
   border-radius: 10px;
@@ -32550,12 +32845,12 @@ button.risk-list-header-cell:hover {
   font-family: var(--font-sans);
   color: var(--text);
   pointer-events: none;
-  transform: translate(var(--tasks-drag-x), var(--tasks-drag-y)) rotate(1.5deg);
+  transform: translate(var(--work-drag-x), var(--work-drag-y)) rotate(1.5deg);
 }
 
-.tasks-board-ghost .task-type-badge { display: inline-block; }
+.work-board-ghost .task-type-badge { display: inline-block; }
 
-.tasks-board-ghost-title {
+.work-board-ghost-title {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
@@ -32598,21 +32893,22 @@ button.risk-list-header-cell:hover {
 }
 
 /* Two by two once four columns would be too narrow to read (under about 200px each) */
-@container tasks-board (max-width: 839px) {
-  .tasks-board--wont-do-open { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container work-board (max-width: 839px) {
+  .work-board--wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* One above another: the rail becomes a bar with its name first */
-@container tasks-board (max-width: 719px) {
-  .tasks-board,
-  .tasks-board--wont-do-open { grid-template-columns: minmax(0, 1fr); }
-  .tasks-board-rail-btn {
+@container work-board (max-width: 719px) {
+  .work-board,
+  .work-board--railed,
+  .work-board--wide { grid-template-columns: minmax(0, 1fr); }
+  .work-board-rail-btn {
     flex-direction: row;
     justify-content: space-between;
     min-height: 44px;
     padding: 0 16px;
   }
-  .tasks-board-rail-label { order: -1; writing-mode: horizontal-tb; }
+  .work-board-rail-label { order: -1; writing-mode: horizontal-tb; }
 }
 
 @media (max-width: 900px) {
@@ -32622,9 +32918,9 @@ button.risk-list-header-cell:hover {
 
 /* A finger needs a bigger handle and menu rows than a pointer does */
 @media (pointer: coarse), (max-width: 620px) {
-  .tasks-card-handle { width: 40px; height: 40px; }
-  .tasks-card-move { margin: -8px -10px -8px 0; }
-  .tasks-card-menu-item { min-height: 44px; font-size: 15px; }
+  .work-card-handle { width: 40px; height: 40px; }
+  .work-card-move { margin: -8px -10px -8px 0; }
+  .work-card-menu-item { min-height: 44px; font-size: 15px; }
   .tasks-view-switch-btn { height: 44px; }
 }
 
@@ -34785,6 +35081,18 @@ label.task-checklist-text { cursor: pointer; }
    forms; here the first option already names the team the task would follow. */
 .task-detail-prop--team .task-owning-team-hint { display: none; }
 
+/* In the slide-over's 250px properties column the two columns leave the select too narrow
+   to read ("Inherit fr…"): the label and its warning go on one line, the select and its
+   sentence under them at full width. The full page keeps the two columns. */
+.detail-sheet-aside .task-detail-prop--team .task-owning-team { grid-template-columns: minmax(0, 1fr); }
+.detail-sheet-aside .task-detail-prop--team .task-owning-team-header {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.detail-sheet-aside .task-detail-prop--team .task-modal-select { grid-column: 1; grid-row: 2; }
+.detail-sheet-aside .task-detail-prop--team .task-owning-team-resolved { grid-column: 1; }
+
 .task-detail-props-foot {
   display: flex;
   flex-direction: column;
@@ -34870,7 +35178,7 @@ label.task-checklist-text { cursor: pointer; }
 }
 
 /* TasksPage row title button (phase 4 task 6) */
-.tasks-row-title-btn {
+.work-list-title-btn {
   display: block;
   max-width: 100%;
   min-width: 0;
@@ -34883,7 +35191,7 @@ label.task-checklist-text { cursor: pointer; }
   color: inherit;
 }
 
-.tasks-row-title-btn:hover {
+.work-list-title-btn:hover {
   color: var(--primary);
   text-decoration: underline;
 }
@@ -34898,67 +35206,44 @@ label.task-checklist-text { cursor: pointer; }
   overflow-wrap: anywhere;
 }
 
-/* ── DocumentReader breadcrumb + pager bar (Task 7) ─────────────────────────
-   Mirrors the control-detail-breadcrumb idiom exactly: left = back link +
-   breadcrumb name, right = position text + prev/next button cluster. */
-
-.doc-reader-breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 32px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
+/* ── DocumentReader back control + pager ──────────────────────────────────
+   The breadcrumb bar these used to live in is folded into the masthead
+   (#1401): the back control leads the title row, the pager closes it. */
 
 .doc-reader-back-btn {
   display: flex;
   align-items: center;
-  gap: 6px;
-  background: none;
-  border: none;
+  justify-content: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
   padding: 0;
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
   cursor: pointer;
   line-height: 1;
 }
 
 .doc-reader-back-btn:hover {
-  color: var(--primary-hover, var(--primary));
+  border-color: var(--border-visible);
+  background: var(--secondary);
 }
 
 .doc-reader-back-btn:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
-  border-radius: 3px;
 }
 
 .doc-reader-back-icon {
   flex-shrink: 0;
 }
 
-.doc-reader-breadcrumb-sep {
-  font-size: 0.875rem;
-  color: var(--muted);
-}
-
-.doc-reader-breadcrumb-name {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 32rem;
-}
-
 .doc-reader-pager {
-  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
 }
 
 .doc-reader-position {
@@ -39527,8 +39812,8 @@ span.rich-text p { display: inline; margin: 0; }
 .tasks-created-date { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .tasks-created-date--missing { color: var(--border); }
 
-.tasks-col-sortable { display: flex; align-items: center; min-width: 0; }
-.tasks-sort-btn {
+.work-list-sortable { display: flex; align-items: center; min-width: 0; }
+.work-list-sort-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -39542,10 +39827,10 @@ span.rich-text p { display: inline; margin: 0; }
   cursor: pointer;
   white-space: nowrap;
 }
-.tasks-sort-btn:hover, .tasks-col-sorted .tasks-sort-btn { color: var(--text); }
-.tasks-sort-indicator { font-size: 9px; opacity: 0.55; }
-.tasks-col-sorted .tasks-sort-indicator { opacity: 1; }
-.tasks-sort-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 2px; }
+.work-list-sort-btn:hover, .work-list-sorted .work-list-sort-btn { color: var(--text); }
+.work-list-sort-indicator { font-size: 9px; opacity: 0.55; }
+.work-list-sorted .work-list-sort-indicator { opacity: 1; }
+.work-list-sort-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 2px; }
 
 /* ── Consultant portal: delete organisation ──────────────────────────────── */
 .consultant-card-delete-btn {
@@ -40322,7 +40607,7 @@ span.rich-text p { display: inline; margin: 0; }
 .deficiency-modal { max-width: 640px; max-height: calc(100dvh - 40px); overflow-y: auto; }
 .deficiency-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
 .deficiency-form-label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; color: var(--text); }
-.deficiency-subject { margin: 0; font-size: 0.875rem; color: var(--text); overflow-wrap: anywhere; }
+.deficiency-subject { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 0.875rem; color: var(--text); overflow-wrap: anywhere; }
 .deficiency-field-hint { display: block; margin-top: 4px; font-size: 0.75rem; color: var(--muted); }
 .deficiency-field-hint--error { color: var(--destructive); }
 
@@ -40333,126 +40618,106 @@ span.rich-text p { display: inline; margin: 0; }
   .deficiency-modal { width: calc(100% - 32px); }
 }
 
-/* Board view (#1155): a column per status. The board scrolls sideways inside
-   the page body, so at 390px the columns scroll and the page does not. The
-   Move to… menu opens in the card's own flow rather than floating: a floating
-   menu would be clipped by the board's overflow. :root tokens only. */
-.deficiency-view-toggle { flex: 0 0 auto; }
-.deficiency-board {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  padding-bottom: 8px;
-}
-.deficiency-column {
-  flex: 1 0 240px;
-  min-width: 240px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  background: var(--muted-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  transition: border-color 0.15s, background-color 0.15s;
-}
-.deficiency-column--collapsed { flex: 0 0 180px; min-width: 180px; }
-.deficiency-column--drop {
-  border-color: var(--primary);
-  border-style: dashed;
-  background: color-mix(in srgb, var(--primary) 8%, var(--muted-bg));
-}
-.deficiency-column-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
-.deficiency-column-title { margin: 0; font-size: 0.8125rem; font-weight: 600; color: var(--text); }
-.deficiency-column-count {
+/* Deficiencies on the board kit (WorkBoard, WorkList, DetailSheet). The page reuses the Tasks
+   workspace head, filter bar and stats strip. :root tokens only, so both themes follow. */
+.deficiencies-page .deficiency-page-body { padding-top: 12px; }
+.deficiency-overdue-toggle {
   display: inline-flex;
   align-items: center;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.deficiency-column-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.deficiency-column-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
-.deficiency-column-caret { width: 1em; color: var(--muted); font-size: 0.75rem; }
-.deficiency-column-note { margin: 0; font-size: 0.8125rem; color: var(--muted); }
-.deficiency-column-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.deficiency-card {
-  display: flex;
-  flex-direction: column;
   gap: 6px;
-  min-width: 0;
-  padding: 10px 12px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
-}
-.deficiency-card[draggable='true'] { cursor: grab; }
-.deficiency-card[draggable='true']:active { cursor: grabbing; }
-.deficiency-card--dragging { opacity: 0.5; }
-.deficiency-card[aria-busy='true'] { opacity: 0.7; }
-.deficiency-card-title { font-weight: 600; font-size: 0.875rem; color: var(--text); overflow-wrap: anywhere; }
-.deficiency-card-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.deficiency-card-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 0.75rem;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.deficiency-card-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
-/* .btn-small carries flex:1 for button rows; these keep their own width. */
-.deficiency-card-actions > .btn-small,
-.deficiency-move > .btn-small { flex: 0 0 auto; justify-content: center; }
-.deficiency-move { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.deficiency-move-menu {
-  list-style: none;
-  margin: 0;
-  padding: 4px;
-  min-width: 150px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
-}
-.deficiency-move-item {
-  display: block;
-  width: 100%;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
+  min-height: 32px;
+  font-size: 13px;
   color: var(--text);
+  white-space: nowrap;
+}
+.deficiency-overdue-toggle input { width: 16px; height: 16px; accent-color: var(--primary); }
+
+/* Cards: priority in its own colour, the subject ids, and owner beside due date */
+.work-card-priority.deficiency-priority--critical { color: var(--priority-critical); }
+.work-card-priority.deficiency-priority--high { color: var(--warning-ink); }
+.work-card-priority.deficiency-priority--medium { color: var(--priority-medium); }
+.work-card-priority.deficiency-priority--low { color: var(--priority-low); }
+.deficiency-card-source { font-size: 11px; color: var(--muted); }
+.deficiency-card-meta { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; }
+.deficiency-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* A phone: the columns stay side by side and the board scrolls sideways, rather than stacking */
+@container work-board (max-width: 719px) {
+  .deficiency-board .work-board,
+  .deficiency-board .work-board--wide {
+    grid-template-columns: repeat(var(--work-board-cols, 3), minmax(260px, 82%));
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    padding-bottom: 8px;
+  }
+  .deficiency-board .work-board--railed {
+    grid-template-columns: repeat(var(--work-board-cols, 3), minmax(260px, 82%)) 44px;
+  }
+  .deficiency-board .work-board-col { scroll-snap-align: start; }
+  .deficiency-board .work-board-rail-btn { flex-direction: column; padding: 12px 0; min-height: 0; }
+  .deficiency-board .work-board-rail-label { order: 0; writing-mode: vertical-rl; }
+}
+
+/* The list: an overdue row's chip sits under its date */
+.deficiency-list-frame .work-list-col-due { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+
+/* The deficiency itself, in the sheet or on its own page */
+.deficiency-detail-title { margin: 0 0 8px; font-size: 21px; line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
+.deficiency-detail-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.deficiency-detail-props { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.deficiency-detail-prop dt {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.deficiency-detail-prop dd { margin: 2px 0 0; color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+.deficiency-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.deficiency-detail-aside > .gov-error { margin-top: 10px; }
+.deficiency-detail-main { display: flex; flex-direction: column; gap: 18px; }
+.deficiency-detail-section > p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.deficiency-detail-label { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.deficiency-detail-note { margin: 24px 16px; color: var(--muted); }
+.deficiency-edit-inline .modal-body { padding: 0; }
+.deficiency-edit-inline .modal-footer { padding: 12px 0 0; border-top: 0; justify-content: flex-start; }
+
+/* The full page: the sheet's parts, the width of the screen */
+.deficiency-detail--page { padding: 0 0 32px; }
+.deficiency-detail-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 28px;
+  border-bottom: 1px solid var(--border);
+}
+.deficiency-detail-back {
+  border: 0;
+  background: none;
+  padding: 6px 0;
   font: inherit;
-  font-size: 0.8125rem;
-  text-align: left;
+  font-weight: 600;
+  color: var(--primary);
   cursor: pointer;
 }
-.deficiency-move-item:hover { background: var(--surface-hover); }
-.deficiency-move-item:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; background: var(--surface-hover); }
-@media (max-width: 700px) {
-  .deficiency-column--collapsed { flex-basis: 160px; min-width: 160px; }
+.deficiency-detail-topbar-end { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.deficiency-detail--page .detail-sheet-grid { grid-template-columns: minmax(0, 1fr) 280px; padding: 20px 28px; }
+@media (max-width: 760px) {
+  .deficiency-detail--page .detail-sheet-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "lead" "aside" "main";
+    padding: 16px;
+  }
+  .deficiency-detail-topbar { padding: 12px 16px; }
 }
 
 /* ── Compensating controls (PIG R9) ──────────────────────────────────────
@@ -40510,18 +40775,63 @@ span.rich-text p { display: inline; margin: 0; }
 .posture-latest-month { color: var(--text); font-weight: 600; }
 
 /* ── Capability tests (PIG R11) ──────────────────────────────────────────
-   The page reuses the deficiencies page's shell, rows and chips, and a
-   test's findings are a deficiency list. :root tokens only; --danger is the
-   text-safe red (--destructive fails AA on white). */
+   The page is a kit WorkList with the deficiencies page's title bar, filters and
+   counts; a test opens in the kit's DetailSheet (or its full page, the
+   deficiency page's parts), and its findings are a small deficiency board in
+   it. No status board for the tests themselves: a test is a record. The
+   result pill takes the kit's tones (failed is red). :root tokens only. */
 /* .btn-small carries flex:1 for button rows; these keep their own width. */
-.capability-tests-page .explorer-toolbar-actions > .btn-small,
 .capability-finding > .btn-small,
-.capability-findings-section > .btn-small { flex: 0 0 auto; justify-content: center; }
-.capability-result--passed { background: var(--success-bg); color: var(--success-ink); border-color: transparent; }
-.capability-result--passed_with_findings { background: var(--warning-bg); color: var(--warning-ink); border-color: transparent; }
-.capability-result--failed { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); }
-.capability-test-detail { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border); }
-.capability-test-findings-heading { margin: 4px 0 0; font-size: 0.8125rem; font-weight: 600; color: var(--text); }
+.capability-findings-section > .btn-small,
+.capability-test-findings-head > .btn-small { flex: 0 0 auto; justify-content: center; }
+
+/* The list: the result where a status sits, then type, the day it was run and its findings.
+   Wider than the generic columns: "Passed with findings" and "Incident response" are long. */
+.capability-test-list .work-list-head,
+.capability-test-list .work-list-row-main {
+  grid-template-columns: var(--work-list-check-col) minmax(0, 1fr) 176px 136px 136px 150px 20px;
+}
+@container work-list (max-width: 859px) {
+  .capability-test-list .work-list-head,
+  .capability-test-list .work-list-row-main {
+    grid-template-columns: var(--work-list-check-col) minmax(0, 1fr) 176px 124px 132px 20px;
+  }
+}
+@container work-list (max-width: 619px) {
+  .capability-test-list .work-list-head,
+  .capability-test-list .work-list-row-main {
+    grid-template-columns: var(--work-list-check-col) auto minmax(0, 1fr) 20px;
+  }
+}
+.capability-test-type { font-size: 13px; color: var(--text); }
+.capability-test-list .work-list-row-main > .work-list-col-due,
+.capability-test-list .work-list-row-main > .work-list-col-who { font-size: 13px; color: var(--muted); }
+.capability-test-list .work-list-row-main > .work-list-col-who > .capability-test-open-findings { color: var(--warning-ink); font-weight: 600; }
+
+/* The findings inside a test: a compact deficiency board. The sheet's main column is narrow, so
+   the columns keep a usable width at every size and the board scrolls sideways. */
+.capability-test-findings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.capability-findings-board .work-board,
+.capability-findings-board .work-board--wide {
+  grid-template-columns: repeat(var(--work-board-cols, 3), minmax(200px, 1fr));
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  padding-bottom: 8px;
+}
+.capability-findings-board .work-board--railed {
+  grid-template-columns: repeat(var(--work-board-cols, 3), minmax(200px, 1fr)) 44px;
+}
+.capability-findings-board .work-board-col { padding: 8px; scroll-snap-align: start; }
+.capability-findings-board .work-board-rail-btn { flex-direction: column; padding: 12px 0; min-height: 0; }
+.capability-findings-board .work-board-rail-label { order: 0; writing-mode: vertical-rl; }
 
 /* Record form: each finding is a fieldset with its own remove button. */
 .capability-findings-section { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-bottom: 16px; }
@@ -42555,6 +42865,176 @@ a.cp-controls-id-link,
 .ehd-assessment-error .ehd-assessment-pill,
 .ehd-assessment-unassessable .ehd-assessment-pill { color: var(--cp-quiet-ink); }
 
+
+/* ══ DetailSheet (kit): one record in a slide-over from the right ══════════
+   Fixed to the viewport, so the board or list behind is not squeezed or
+   reflowed. The slide-in is a keyframe animation that ends with no transform:
+   a transformed sheet would become the containing block of the fixed dialogs
+   opened inside it. */
+.detail-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: var(--overlay);
+  animation: detailSheetFade 0.2s ease;
+}
+
+.detail-sheet {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 951;
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 100%);
+  height: auto;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  outline: none;
+  animation: detailSheetIn 0.22s ease;
+}
+
+@keyframes detailSheetIn {
+  from { transform: translateX(102%); }
+}
+
+@keyframes detailSheetFade {
+  from { opacity: 0; }
+}
+
+.detail-sheet-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+
+.detail-sheet-id {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.detail-sheet-position {
+  font-size: 13px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.detail-sheet-nav {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.detail-sheet-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border-visible);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.detail-sheet-btn:hover:not(:disabled) { background: var(--surface-hover); }
+.detail-sheet-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.detail-sheet-btn:disabled { opacity: 0.4; cursor: default; }
+
+/* The record's own actions, on a line of their own under the id and the buttons */
+.detail-sheet-actions {
+  display: flex;
+  flex: 1 1 100%;
+  justify-content: flex-end;
+}
+
+.detail-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  container: detail-sheet / inline-size;
+}
+
+/* Main column and properties side by side; the lead (title block) above both */
+.detail-sheet-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 250px;
+  grid-template-areas:
+    "lead  aside"
+    "main  aside";
+  grid-template-rows: auto 1fr;
+  align-items: start;
+  gap: 16px 18px;
+  padding: 16px;
+}
+
+.detail-sheet-lead { grid-area: lead; min-width: 0; }
+.detail-sheet-aside { grid-area: aside; min-width: 0; }
+.detail-sheet-main { grid-area: main; min-width: 0; }
+
+/* A narrow sheet stacks: the title, then the properties, then the rest */
+@container detail-sheet (max-width: 600px) {
+  .detail-sheet-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "lead"
+      "aside"
+      "main";
+    grid-template-rows: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .detail-sheet { border-left: 0; }
+  .detail-sheet-btn { width: 44px; height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detail-sheet,
+  .detail-sheet-scrim { animation: none; }
+}
+
+/* The task in the sheet: the header already shows its id and status */
+.task-detail-page--sheet .task-detail-header-id,
+.task-detail-page--sheet .task-detail-status-chip { display: none; }
+.task-detail-page--sheet .task-detail-page-title { font-size: 21px; }
+
+/* The sheet's properties column is narrow: each label sits above its value, so selects are not cut off */
+.task-detail-page--sheet .task-detail-prop { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.task-detail-page--sheet .task-detail-prop-value { grid-column: 1; grid-row: 2; align-items: stretch; }
+.task-detail-page--sheet .task-detail-prop .task-detail-field-state { grid-column: 1; grid-row: 3; }
+.task-detail-page--sheet .task-detail-prop > .task-detail-field-error { grid-column: 1; grid-row: 4; }
+
+/* On the full page: back to the side panel */
+.task-detail-side-panel-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-visible);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.task-detail-side-panel-btn:hover { background: var(--surface-hover); }
+
+/* On a phone the side panel fills the screen (.detail-sheet at 600px), so it and the full page
+   look the same; the toggle would only push the pager onto a second line of the bar. */
+@media (max-width: 600px) {
+  .task-detail-side-panel-btn { display: none; }
+}
+
 /* ── Linked Documents on the evidence page, styled as the Tasks card ─────── */
 
 /* The card's Link documents button. Its own class, not .btn-create-task, so
@@ -42861,3 +43341,197 @@ a.linked-docs-title:hover { text-decoration: underline; }
   justify-content: flex-end;
   gap: 0.5rem;
 }
+
+/* ── Document sign-off (#1404, #1405) ─────────────────────────────────────
+   Reader lifecycle actions, the in-review banner, the Published | Draft
+   switch, the sign-off record at the foot of the contents rail, and the
+   dialogs (built on .confirm-dialog). Tokens only, so the dark theme follows
+   from the variables; the few dark-specific lines are at the end. */
+
+.signoff-dialog.is-wide { max-width: 560px; }
+
+.signoff-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+  color: var(--text);
+}
+
+.signoff-dialog-body .confirm-dialog-message,
+.signoff-dialog-body .confirm-dialog-reason { margin: 0; }
+
+.signoff-dialog-body textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+
+.signoff-muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.signoff-bullets {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.signoff-approvers {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.signoff-approvers legend {
+  padding: 0 4px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.signoff-approver {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.signoff-approver.is-disabled { color: var(--muted); cursor: not-allowed; }
+
+.signoff-attest {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.5;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.signoff-attest input { margin-top: 3px; }
+
+.signoff-sha {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+  color: var(--muted);
+  background: none;
+  padding: 0;
+}
+
+/* In-review banner: sits where the alert strip does. */
+.signoff-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin: 0 0 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--info);
+  border-radius: var(--radius);
+  background: var(--info-bg);
+  color: var(--text);
+}
+
+.signoff-banner-text { margin: 0; flex: 1 1 24rem; line-height: 1.5; }
+.signoff-note { color: var(--muted); }
+.signoff-banner-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+/* Published | Draft */
+.signoff-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.signoff-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--card);
+}
+
+.signoff-switch button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.2rem 0.65rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.signoff-switch button + button { border-left: 1px solid var(--border); }
+.signoff-switch button:hover { color: var(--text); }
+
+.signoff-switch button.is-active {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.signoff-switch-note {
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+
+/* SIGN-OFF block at the foot of the contents rail. */
+.signoff-block {
+  flex: none;
+  border-top: 1px solid var(--border);
+  padding: 0.65rem 0.85rem 0.8rem;
+  background: var(--card);
+}
+
+.signoff-block h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.signoff-block dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.signoff-block dt { color: var(--muted); }
+.signoff-block dd { margin: 0; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.signoff-block .signoff-muted { font-size: inherit; }
+
+.signoff-sig { display: block; color: var(--muted); }
+
+.signoff-self {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0 0.4rem;
+  border-radius: var(--badge-radius, 999px);
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .signoff-banner { border-color: var(--border); border-left-color: var(--info); }
+[data-theme="dark"] .signoff-switch button.is-active { color: var(--primary-foreground); }

@@ -65,9 +65,9 @@ function renderPage() {
   )
 }
 
-const row = (title: string) => screen.getByText(title).closest('.tasks-row') as HTMLElement
+const row = (title: string) => screen.getByText(title).closest('.work-list-row') as HTMLElement
 const flaggedTitles = () =>
-  Array.from(document.querySelectorAll('.tasks-row--overdue')).map(r => r.querySelector('.tasks-row-title-text')?.textContent)
+  Array.from(document.querySelectorAll('.work-list-row--overdue')).map(r => r.querySelector('.tasks-row-title-text')?.textContent)
 const tile = () => screen.getByTestId('task-stat-overdue').querySelector('.tasks-stat-value')?.textContent
 
 beforeEach(() => {
@@ -164,7 +164,7 @@ describe('TasksPage — overdue tile and row flags', () => {
 
     expect(flaggedTitles()).toEqual(['Yesterday task', 'Yesterday measurement'])
     expect(tile()).toBe('2')
-    expect(row('Today task')).not.toHaveClass('tasks-row--overdue')
+    expect(row('Today task')).not.toHaveClass('work-list-row--overdue')
     // Words a person would say: not "0 days", and one day is not "1 days".
     expect(row('Today task').querySelector('.tasks-due-countdown')).toHaveTextContent(/^Due today$/)
     expect(row('Tomorrow task').querySelector('.tasks-due-countdown')).toHaveTextContent(/^Due tomorrow$/)

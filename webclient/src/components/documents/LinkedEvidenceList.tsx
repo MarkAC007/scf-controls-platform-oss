@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState, type JSX } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type JSX,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { toast } from 'react-hot-toast'
 import AppLink from '../AppLink'
 import type { SuggestedEvidence } from '../../data/evidenceDocumentsApi'
@@ -130,49 +137,132 @@ function SuggestedEvidenceChecklist({
  * The evidence items this document is linked to, and, for editors, the ones
  * it could be linked to. Links are removed on the evidence item; this is the
  * same relationship seen from the document's end.
+ *
+ * In the reader this is one chip in the status row, not a block (#1401). The
+ * full chip list sat above the document and never scrolled away, so on a
+ * document with fourteen links the text started two thirds of the way down
+ * the screen. The chip says how many; the panel it opens holds everything the
+ * block used to show -- the linked items with their links, and for an editor
+ * the suggestions checklist with Link and Not now.
+ *
+ * The panel is a non-modal popover: Escape closes it and returns focus to the
+ * chip, as does a press or a Tab anywhere outside it. It is positioned against
+ * the nearest positioned ancestor (the reader's status row), so it opens at
+ * the row's left edge whatever the chip's place in that row.
  */
 export default function LinkedEvidenceList({ organizationId, documentId }: Props): JSX.Element | null {
   const { data, isLoading, isError } = useDocumentEvidence(organizationId, documentId)
   const { allowed: canEdit } = useOrgRoleState(organizationId, 'editor')
   const suggestions = useDocumentEvidenceSuggestions(organizationId, documentId, canEdit)
   const { dismissed, dismiss } = useDismissedLinkSuggestions(organizationId, `document:${documentId}`)
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLSpanElement>(null)
+  const chipRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    panelRef.current?.focus()
+    const onPointerDown = (event: PointerEvent) => {
+      if (wrapRef.current?.contains(event.target as Node)) return
+      setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [open])
+
   if (isLoading || isError || !data) return null
   const items = data.evidence
   const offered = canEdit
     ? (suggestions.data?.suggestions ?? []).filter(s => !dismissed.has(s.evidence_id))
     : []
 
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (!open) return
+    if (event.key === 'Escape') {
+      // Consumed: the reader closes itself on Escape, from `window`.
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+      chipRef.current?.focus()
+    }
+  }
+
+  const onBlur = (event: ReactFocusEvent) => {
+    const next = event.relatedTarget as Node | null
+    if (open && next && !wrapRef.current?.contains(next)) setOpen(false)
+  }
+
+  // The count is set apart (tabular figures) from the words, as in the mockup.
+  const chipWords =
+    items.length === 0
+      ? 'No linked evidence'
+      : `linked evidence item${items.length === 1 ? '' : 's'}`
+
   return (
-    <section className="doc-linked-evidence" aria-label="Linked evidence" data-testid="doc-linked-evidence">
-      {offered.length > 0 ? (
-        <SuggestedEvidenceChecklist
-          // A fresh checklist (everything ticked) whenever the offered set changes.
-          key={offered.map(s => s.evidence_id).join(',')}
-          organizationId={organizationId}
-          documentId={documentId}
-          suggestions={offered}
-          linkedCount={items.length}
-          onDismiss={dismiss}
-        />
-      ) : (
-        <p className="doc-linked-evidence-lead">
-          {items.length === 0
-            ? 'Not linked to any evidence item. Link it from an evidence item’s Linked Documents card.'
-            : `Linked to ${plural(items.length, 'evidence item')}.`}
-        </p>
+    <span className="doc-evidence-pop" ref={wrapRef} onKeyDown={onKeyDown} onBlur={onBlur}>
+      <button
+        ref={chipRef}
+        type="button"
+        className={`doc-status-chip is-evidence${open ? ' is-open' : ''}`}
+        aria-expanded={open}
+        aria-controls={open ? 'doc-linked-evidence-panel' : undefined}
+        onClick={() => setOpen(v => !v)}
+        data-testid="doc-linked-evidence-chip"
+      >
+        {items.length > 0 && (
+          <>
+            <span className="doc-status-chip-count">{items.length}</span>{' '}
+          </>
+        )}
+        {chipWords}
+        {offered.length > 0 && (
+          <span className="doc-status-chip-extra"> · {offered.length} suggested</span>
+        )}
+        <span className="doc-status-chip-caret" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div
+          ref={panelRef}
+          id="doc-linked-evidence-panel"
+          className="doc-evidence-panel"
+          role="dialog"
+          aria-label="Linked evidence"
+          tabIndex={-1}
+        >
+          <section className="doc-linked-evidence" aria-label="Linked evidence" data-testid="doc-linked-evidence">
+            {offered.length > 0 ? (
+              <SuggestedEvidenceChecklist
+                // A fresh checklist (everything ticked) whenever the offered set changes.
+                key={offered.map(s => s.evidence_id).join(',')}
+                organizationId={organizationId}
+                documentId={documentId}
+                suggestions={offered}
+                linkedCount={items.length}
+                onDismiss={dismiss}
+              />
+            ) : (
+              <p className="doc-linked-evidence-lead">
+                {items.length === 0
+                  ? 'Not linked to any evidence item. Link it from an evidence item’s Linked Documents card.'
+                  : `Linked to ${plural(items.length, 'evidence item')}.`}
+              </p>
+            )}
+            {items.length > 0 && (
+              <ul className="doc-linked-evidence-list">
+                {items.map(item => (
+                  <li key={item.tracking_id}>
+                    <AppLink to={{ kind: 'evidence', id: item.evidence_id }} className="doc-linked-evidence-chip">
+                      <span className="doc-linked-evidence-id">{item.evidence_id}</span>
+                      {item.title && <span className="doc-linked-evidence-title">{item.title}</span>}
+                    </AppLink>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       )}
-      {items.length > 0 && (
-        <ul className="doc-linked-evidence-list">
-          {items.map(item => (
-            <li key={item.tracking_id}>
-              <AppLink to={{ kind: 'evidence', id: item.evidence_id }} className="doc-linked-evidence-chip">
-                <span className="doc-linked-evidence-id">{item.evidence_id}</span>
-                {item.title && <span className="doc-linked-evidence-title">{item.title}</span>}
-              </AppLink>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    </span>
   )
 }

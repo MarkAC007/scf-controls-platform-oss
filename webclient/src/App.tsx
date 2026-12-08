@@ -89,14 +89,16 @@ import {
   withVendorItem,
   withSystemItem,
   withTaskItem,
+  withDeficiencyItem,
+  withCapabilityTestItem,
+  withDetailFull,
+  pushDetailSearch,
+  detailOpenedByPush,
 } from './data/appUrl'
 import InviteAcceptance, { PENDING_INVITE_KEY } from './components/InviteAcceptance'
 import OrgSwitcher from './components/OrgSwitcher'
 import type { ClientSummary, ConsultantInvite } from './types'
-import { useFocusTestFromUrl } from './hooks/useCapabilityTests'
 import { scfIdForScopedControl } from './utils/scopedControlRef'
-
-const readCapabilityTestItem = (search: string) => readAppLocation(search).capabilityTestItem
 
 type Tab = 'dashboard' | 'journey' | 'capability-posture' | 'library' | 'scoping' | 'evidence' | 'mapping-matrix' | 'tasks' | 'systems' | 'users' | 'consultant-portal' | 'risk-register' | 'vendors' | 'settings' | 'webhooks' | 'audit-log' | 'engagements' | 'documents' | 'isms' | 'platform-catalog' | 'platform-tenants' | 'catalog-changelog' | 'deficiencies' | 'capability-tests'
 
@@ -200,6 +202,32 @@ function AppContent() {
   // Seeded from the URL on mount so deep links land on the right task.
   const [taskItem, setTaskItem] = useState<string | null>(
     () => readAppLocation(window.location.search).taskItem,
+  )
+  // `&full=1`: the open task as its own page rather than in the slide-over over the list.
+  const [taskFull, setTaskFull] = useState<boolean>(
+    () => readAppLocation(window.location.search).detailFull,
+  )
+  // Deficiencies tab: `?deficiency=` opens one in the slide-over over the board or list, and
+  // `&full=1` as a full page; the same rules as a task's.
+  const [deficiencyItem, setDeficiencyItem] = useState<string | null>(
+    () => readAppLocation(window.location.search).deficiencyItem,
+  )
+  const [deficiencyFull, setDeficiencyFull] = useState<boolean>(
+    () => {
+      const loc = readAppLocation(window.location.search)
+      return loc.tab === 'deficiencies' && loc.detailFull
+    },
+  )
+  // Capability tests tab: `?test=` opens one in the slide-over over the list (a finding's link
+  // names it there), and `&full=1` as a full page; the same rules as a deficiency's.
+  const [capabilityTestItem, setCapabilityTestItem] = useState<string | null>(
+    () => readAppLocation(window.location.search).capabilityTestItem,
+  )
+  const [capabilityTestFull, setCapabilityTestFull] = useState<boolean>(
+    () => {
+      const loc = readAppLocation(window.location.search)
+      return loc.tab === 'capability-tests' && loc.detailFull
+    },
   )
   // Every sidebar destination is addressable, so a reload or a pasted link
   // lands on the screen it names rather than the dashboard
@@ -332,25 +360,96 @@ function AppContent() {
     setSystemItem(id)
   }, [])
 
-  // Handler for task tab ?task= changes.
+  // Handler for task tab ?task= changes. The task opens in the slide-over over the list or
+  // board; `full` (handleTaskFullChange) shows it as its own page instead.
   //
-  // Navigation decisions (mirrors vendor's push/replace idiom):
-  //   list → detail  : pushSearch  (taskItem was null → new id)
-  //   prev / next    : replaceSearch (taskItem was non-null → new id; one entry)
-  //   back / Esc     : pushSearch  (clearing task; user can press Back to return)
+  // Navigation decisions:
+  //   list → task    : push, marked (pushDetailSearch), so Back closes the sheet
+  //   prev / next    : replace (one entry for the open task, whichever it is)
+  //   close (✕, Esc, scrim, "Task Management"):
+  //     opened by that marked push → history.back(), which lands on the list entry it came
+  //       from; the popstate listener below clears the task
+  //     reached by a link or a reload of one → replace, dropping `task` and `full`, so Back
+  //       still goes where it went before (no second copy of the list is stacked)
   //
   // App owns the push/replace decision; TasksPage calls this for all cases.
   const handleTaskItemChange = useCallback((id: string | null) => {
     const current = readAppLocation(window.location.search).taskItem
     const next = withTaskItem(window.location.search, id)
     if (id !== null && current !== null) {
-      // prev/next: same "detail view" history entry
       replaceSearch(next)
+    } else if (id !== null) {
+      pushDetailSearch(next)
+    } else if (detailOpenedByPush()) {
+      window.history.back()
+      return
     } else {
-      // list→detail or back: new history entry
-      pushSearch(next)
+      replaceSearch(next)
+      setTaskFull(false)
     }
     setTaskItem(id)
+  }, [])
+
+  // ⤢ on the slide-over, and its way back from the full page: the same entry, replaced.
+  const handleTaskFullChange = useCallback((full: boolean) => {
+    replaceSearch(withDetailFull(window.location.search, full))
+    setTaskFull(full)
+  }, [])
+
+  // A deficiency in the slide-over: push on opening, replace on stepping, Back (or replace) on
+  // closing, exactly as handleTaskItemChange above.
+  const handleDeficiencyItemChange = useCallback((id: string | null) => {
+    const current = readAppLocation(window.location.search).deficiencyItem
+    const next = withDeficiencyItem(window.location.search, id)
+    if (id !== null && current !== null) {
+      replaceSearch(next)
+    } else if (id !== null) {
+      pushDetailSearch(next)
+    } else if (detailOpenedByPush()) {
+      window.history.back()
+      return
+    } else {
+      replaceSearch(next)
+      setDeficiencyFull(false)
+    }
+    setDeficiencyItem(id)
+  }, [])
+
+  const handleDeficiencyFullChange = useCallback((full: boolean) => {
+    replaceSearch(withDetailFull(window.location.search, full))
+    setDeficiencyFull(full)
+  }, [])
+
+  // A capability test in the slide-over: push on opening, replace on stepping, Back (or replace)
+  // on closing, as a deficiency's.
+  const handleCapabilityTestItemChange = useCallback((id: string | null) => {
+    const current = readAppLocation(window.location.search).capabilityTestItem
+    const next = withCapabilityTestItem(window.location.search, id)
+    if (id !== null && current !== null) {
+      replaceSearch(next)
+    } else if (id !== null) {
+      pushDetailSearch(next)
+    } else if (detailOpenedByPush()) {
+      window.history.back()
+      return
+    } else {
+      replaceSearch(next)
+      setCapabilityTestFull(false)
+    }
+    setCapabilityTestItem(id)
+  }, [])
+
+  const handleCapabilityTestFullChange = useCallback((full: boolean) => {
+    replaceSearch(withDetailFull(window.location.search, full))
+    setCapabilityTestFull(full)
+  }, [])
+
+  // A finding of a capability test, opened from the test: the deficiency's own slide-over, on an
+  // entry marked as opened over the test, so closing it (✕, Escape) goes Back to the test, as
+  // the browser's Back does.
+  const handleOpenTestFinding = useCallback((deficiencyId: string) => {
+    pushDetailSearch(withDeficiencyItem(window.location.search, deficiencyId))
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }))
   }, [])
 
   // Handler for opening a risk from a notification (PIG R7: an acceptance
@@ -583,8 +682,22 @@ function AppContent() {
     tabUrlNormalised.current = true
   }, [activeTab])
 
-  // Capability tests tab: the ?test= param, a test to open, named by a finding's link.
-  const capabilityTestItem = useFocusTestFromUrl(activeTab, readCapabilityTestItem)
+  // Leaving a tab drops the record open in its slide-over, so returning through the sidebar does
+  // not reopen it (the address no longer names it). Back restores it from the URL on popstate.
+  useEffect(() => {
+    if (activeTab !== 'capability-tests') {
+      setCapabilityTestItem(null)
+      setCapabilityTestFull(false)
+    }
+    if (activeTab !== 'deficiencies') {
+      setDeficiencyItem(null)
+      setDeficiencyFull(false)
+    }
+    if (activeTab !== 'tasks') {
+      setTaskItem(null)
+      setTaskFull(false)
+    }
+  }, [activeTab])
 
   // Browser Back and Forward. This acts when the URL names a synced tab, or
   // when we are leaving one for the dashboard, and otherwise leaves `activeTab`
@@ -609,6 +722,11 @@ function AppContent() {
       setSystemItem(loc.systemItem)
       // Restore taskItem from the history entry we're navigating to
       setTaskItem(loc.taskItem)
+      setTaskFull(loc.tab === 'tasks' && loc.detailFull)
+      setDeficiencyItem(loc.deficiencyItem)
+      setDeficiencyFull(loc.tab === 'deficiencies' && loc.detailFull)
+      setCapabilityTestItem(loc.capabilityTestItem)
+      setCapabilityTestFull(loc.tab === 'capability-tests' && loc.detailFull)
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
@@ -884,12 +1002,22 @@ function AppContent() {
             />
           )}
           {activeTab === 'deficiencies' && scopingData && (
-            <DeficienciesPage organizationId={scopingData.organizationId!} />
+            <DeficienciesPage
+              organizationId={scopingData.organizationId!}
+              deficiencyItem={deficiencyItem}
+              deficiencyFull={deficiencyFull}
+              onDeficiencyItemChange={handleDeficiencyItemChange}
+              onDeficiencyFullChange={handleDeficiencyFullChange}
+            />
           )}
           {activeTab === 'capability-tests' && scopingData && (
             <CapabilityTestsPage
               organizationId={scopingData.organizationId!}
-              focusTestId={capabilityTestItem}
+              testItem={capabilityTestItem}
+              testFull={capabilityTestFull}
+              onTestItemChange={handleCapabilityTestItemChange}
+              onTestFullChange={handleCapabilityTestFullChange}
+              onOpenFinding={handleOpenTestFinding}
             />
           )}
           {activeTab === 'evidence' && scopingData && (
@@ -915,7 +1043,9 @@ function AppContent() {
               onNavigateToEvidence={handleNavigateToEvidence}
               organizationId={scopingData.organizationId!}
               taskItem={taskItem}
+              taskFull={taskFull}
               onTaskItemChange={handleTaskItemChange}
+              onTaskFullChange={handleTaskFullChange}
             />
           )}
           {activeTab === 'risk-register' && scopingData && (

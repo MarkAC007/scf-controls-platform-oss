@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfirmProvider } from '../../../__tests__/confirmDialog'
 import DeficienciesPage from '../DeficienciesPage'
 import { DEFICIENCY_VIEW_STORAGE_KEY } from '../DeficienciesPage'
-import { BOARD_COLLAPSE_STORAGE_KEY } from '../DeficiencyBoard'
+import { BOARD_COLLAPSE_STORAGE_KEY } from '../DeficienciesPage'
 import type { ActionItemStatus, Deficiency } from '../../../types'
 
 const state = vi.hoisted(() => ({ editor: true }))
@@ -27,6 +27,13 @@ const api = vi.hoisted(() => ({
   getOrgMembers: vi.fn(),
   getRiskAssessments: vi.fn(),
   fetchScopedControlsPage: vi.fn(),
+  // The sheet's Activity: the audit log and the comments, both empty here.
+  apiClient: {
+    get: vi.fn(async (url: string) => (url.includes('/audit-log') ? { entries: [], total: 0, offset: 0, limit: 50 } : [])),
+    post: vi.fn(),
+    patch: vi.fn(),
+    delete: vi.fn(),
+  },
 }))
 
 vi.mock('../../../data/apiClient', () => api)
@@ -81,13 +88,40 @@ function renderPage() {
 
 const COLUMNS: ActionItemStatus[] = ['open', 'in_progress', 'completed', 'cancelled']
 const viewButton = (name: 'List' | 'Board') => within(screen.getByRole('group', { name: 'View' })).getByRole('button', { name })
-const toolbarCount = () => document.querySelector('.explorer-toolbar-count')?.textContent ?? ''
+/** The filter bar's count, without its note ("· 3 closed hidden", the list's folded groups). */
+const toolbarCount = () => {
+  const el = document.querySelector('.tasks-ws-count')
+  if (!el) return ''
+  const note = el.querySelector('.tasks-ws-count-note')?.textContent ?? ''
+  return (el.textContent ?? '').slice(0, (el.textContent ?? '').length - note.length)
+}
+/** Rows the list's folded groups hold back, as its note says. */
+const hiddenInList = () => Number(/(\d+) closed hidden/.exec(document.querySelector('.tasks-ws-count-note')?.textContent ?? '')?.[1] ?? 0)
 
-/** The board's columns and their header counts; a hidden column is absent. */
+// The kit's board: no test ids of its own, so its markup is read instead.
+const board = () => document.querySelector<HTMLElement>('.deficiency-board')
+const findBoard = () => waitFor(() => {
+  const el = board()
+  if (!el) throw new Error('no board')
+  return el
+})
+const column = (s: ActionItemStatus) => document.querySelector<HTMLElement>(`.deficiency-board [data-board-column="${s}"]`)!
+const card = (id: string) => document.querySelector<HTMLElement>(`.deficiency-board [data-card-id="${id}"]`)
+const findCard = (id: string) => waitFor(() => {
+  const el = card(id)
+  if (!el) throw new Error(`no card ${id}`)
+  return el
+})
+const cards = () => document.querySelectorAll('.deficiency-board [data-card-id]')
+// The Status filter: a select on the kit's filter bar (it was a radio group in the sidebar).
+const chooseStatus = (value: string) => fireEvent.change(screen.getByLabelText('Status'), { target: { value } })
+
+/** The board's columns and their header counts (a folded column's on its rail); a hidden column is absent. */
 function boardCounts(): Partial<Record<ActionItemStatus, number>> {
   const out: Partial<Record<ActionItemStatus, number>> = {}
   for (const s of COLUMNS) {
-    const count = screen.queryByTestId(`deficiency-column-count-${s}`)
+    const col = document.querySelector(`.deficiency-board [data-board-column="${s}"]`)
+    const count = col?.querySelector('.work-board-count, .work-board-rail-count')
     if (count) out[s] = Number(count.textContent)
   }
   return out
@@ -96,19 +130,22 @@ const boardTotal = () => Object.values(boardCounts()).reduce((a, b) => a + (b ??
 
 async function showList() {
   fireEvent.click(viewButton('List'))
-  await waitFor(() => expect(screen.queryByTestId('deficiency-board')).not.toBeInTheDocument())
+  await waitFor(() => expect(board()).toBeNull())
   await waitFor(() => expect(toolbarCount()).toMatch(/deficienc/))
 }
 async function showBoard() {
   fireEvent.click(viewButton('Board'))
-  await screen.findByTestId('deficiency-board')
+  await findBoard()
   await waitFor(() => expect(toolbarCount()).toMatch(/deficienc/))
 }
 
+/** The list's rows, shown or held in a folded group. */
+const listRows = () => document.querySelectorAll('[data-deficiency-id]').length + hiddenInList()
+
 /** Wait for the list to settle on the server's answer for the current filters. */
 async function listTotal(expected: number) {
-  await waitFor(() => expect(document.querySelectorAll('.deficiency-list > li')).toHaveLength(expected))
-  return document.querySelectorAll('.deficiency-list > li').length
+  await waitFor(() => expect(listRows()).toBe(expected))
+  return listRows()
 }
 
 describe('DeficienciesPage: Board view (#1155)', () => {
@@ -130,7 +167,7 @@ describe('DeficienciesPage: Board view (#1155)', () => {
     await screen.findByText('Overdue gap')
     expect(viewButton('List')).toHaveAttribute('aria-pressed', 'true')
     expect(viewButton('Board')).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.queryByTestId('deficiency-board')).not.toBeInTheDocument()
+    expect(board()).toBeNull()
   })
 
   it('writes the chosen view to the URL and to local storage', async () => {
@@ -151,13 +188,13 @@ describe('DeficienciesPage: Board view (#1155)', () => {
     window.localStorage.setItem(DEFICIENCY_VIEW_STORAGE_KEY, 'list')
     window.history.replaceState(null, '', '/?tab=deficiencies&view=board')
     renderPage()
-    expect(await screen.findByTestId('deficiency-board')).toBeInTheDocument()
+    expect(await findBoard()).toBeInTheDocument()
   })
 
   it('falls back to the viewer’s remembered view when the URL names none', async () => {
     window.localStorage.setItem(DEFICIENCY_VIEW_STORAGE_KEY, 'board')
     renderPage()
-    expect(await screen.findByTestId('deficiency-board')).toBeInTheDocument()
+    expect(await findBoard()).toBeInTheDocument()
   })
 
   it('follows Back and Forward between the views', async () => {
@@ -165,7 +202,7 @@ describe('DeficienciesPage: Board view (#1155)', () => {
     await screen.findByText('Overdue gap')
     window.history.replaceState(null, '', '/?tab=deficiencies&view=board')
     window.dispatchEvent(new PopStateEvent('popstate'))
-    expect(await screen.findByTestId('deficiency-board')).toBeInTheDocument()
+    expect(await findBoard()).toBeInTheDocument()
   })
 
   it('counts each column as the strip counts that status, with no filter set', async () => {
@@ -183,13 +220,13 @@ describe('DeficienciesPage: Board view (#1155)', () => {
     renderPage()
     await screen.findByText('Overdue gap')
     await showBoard()
-    fireEvent.click(screen.getByRole('radio', { name: 'Completed' }))
+    chooseStatus('completed')
     await waitFor(() => expect(Object.keys(boardCounts())).toEqual(['completed']))
     expect(boardCounts().completed).toBe(2)
     // The board's own query never carries the status: it hides columns instead.
     expect(api.listDeficiencies).not.toHaveBeenCalledWith('org-one', expect.objectContaining({ status: 'completed' }))
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Open or in progress' }))
+    chooseStatus('active')
     await waitFor(() => expect(Object.keys(boardCounts())).toEqual(['open', 'in_progress']))
     expect(api.listDeficiencies).not.toHaveBeenCalledWith('org-one', expect.objectContaining({ open_only: true }))
   })
@@ -197,11 +234,11 @@ describe('DeficienciesPage: Board view (#1155)', () => {
   // The issue's "done when": the board and the list show the same counts for every filter.
   const FILTER_CASES: { name: string; apply: () => void }[] = [
     { name: 'no filter', apply: () => {} },
-    { name: 'status Open', apply: () => fireEvent.click(screen.getByRole('radio', { name: 'Open' })) },
-    { name: 'status In progress', apply: () => fireEvent.click(screen.getByRole('radio', { name: 'In progress' })) },
-    { name: 'status Completed', apply: () => fireEvent.click(screen.getByRole('radio', { name: 'Completed' })) },
-    { name: 'status Cancelled', apply: () => fireEvent.click(screen.getByRole('radio', { name: 'Cancelled' })) },
-    { name: 'open or in progress', apply: () => fireEvent.click(screen.getByRole('radio', { name: 'Open or in progress' })) },
+    { name: 'status Open', apply: () => chooseStatus('open') },
+    { name: 'status In progress', apply: () => chooseStatus('in_progress') },
+    { name: 'status Completed', apply: () => chooseStatus('completed') },
+    { name: 'status Cancelled', apply: () => chooseStatus('cancelled') },
+    { name: 'open or in progress', apply: () => chooseStatus('active') },
     { name: 'overdue only', apply: () => fireEvent.click(screen.getByRole('checkbox', { name: /Overdue only/ })) },
     { name: 'domain', apply: () => fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'OTHERCTL' } }) },
     { name: 'risk', apply: () => fireEvent.change(screen.getByLabelText('Risk'), { target: { value: 'R-TEST-1' } }) },
@@ -210,14 +247,14 @@ describe('DeficienciesPage: Board view (#1155)', () => {
       name: 'risk and in progress',
       apply: () => {
         fireEvent.change(screen.getByLabelText('Risk'), { target: { value: 'R-TEST-1' } })
-        fireEvent.click(screen.getByRole('radio', { name: 'In progress' }))
+        chooseStatus('in_progress')
       },
     },
     {
       name: 'domain, open or in progress, and overdue',
       apply: () => {
         fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'OTHERCTL' } })
-        fireEvent.click(screen.getByRole('radio', { name: 'Open or in progress' }))
+        chooseStatus('active')
         fireEvent.click(screen.getByRole('checkbox', { name: /Overdue only/ }))
       },
     },
@@ -255,7 +292,7 @@ describe('DeficienciesPage: Board view (#1155)', () => {
       await waitFor(() => expect(boardTotal()).toBe(expected))
       expect(boardTotal()).toBe(inList)
       expect(toolbarCount()).toBe(listCount)
-      expect(document.querySelectorAll('[data-testid^="deficiency-card-"]')).toHaveLength(expected)
+      expect(cards()).toHaveLength(expected)
 
       await showList()
       expect(await listTotal(expected)).toBe(inList)
@@ -269,12 +306,12 @@ describe('DeficienciesPage: Board view (#1155)', () => {
     await showBoard()
     // Collapsed by default: its count shows, its card does not, and the toolbar agrees.
     expect(boardCounts().cancelled).toBe(1)
-    expect(screen.queryByTestId('deficiency-card-e')).not.toBeInTheDocument()
+    expect(card('e')).not.toBeInTheDocument()
     expect(toolbarCount()).toBe('6 deficiencies')
-    expect(document.querySelectorAll('[data-testid^="deficiency-card-"]')).toHaveLength(6)
+    expect(cards()).toHaveLength(6)
 
     fireEvent.click(screen.getByRole('button', { name: /Cancelled/, expanded: false }))
-    expect(await screen.findByTestId('deficiency-card-e')).toBeInTheDocument()
+    expect(await findCard('e')).toBeInTheDocument()
     expect(toolbarCount()).toBe('7 deficiencies')
   })
 
@@ -282,37 +319,37 @@ describe('DeficienciesPage: Board view (#1155)', () => {
     renderPage()
     await screen.findByText('Overdue gap')
     await showBoard()
-    expect(screen.queryByTestId('deficiency-card-e')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('radio', { name: 'Cancelled' }))
-    expect(await screen.findByTestId('deficiency-card-e')).toBeInTheDocument()
+    expect(card('e')).not.toBeInTheDocument()
+    chooseStatus('cancelled')
+    expect(await findCard('e')).toBeInTheDocument()
     expect(toolbarCount()).toBe('1 deficiency')
-    expect(within(screen.getByTestId('deficiency-column-cancelled')).queryByRole('button', { name: /Cancelled/ })).not.toBeInTheDocument()
+    expect(within(column('cancelled')).queryByRole('button', { name: /Cancelled/ })).not.toBeInTheDocument()
   })
 
   it('switches views without a fetch or a Loading… flash, whatever the Status filter', async () => {
     renderPage()
     await screen.findByText('Overdue gap')
-    fireEvent.click(screen.getByRole('radio', { name: 'Completed' }))
+    chooseStatus('completed')
     await waitFor(() => expect(toolbarCount()).toBe('2 deficiencies'))
     const calls = api.listDeficiencies.mock.calls.length
 
     fireEvent.click(viewButton('Board'))
     expect(screen.queryByText('Loading deficiencies…')).not.toBeInTheDocument()
-    expect(screen.getByTestId('deficiency-board')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('radio', { name: 'In progress' }))
+    expect(board()).toBeInTheDocument()
+    chooseStatus('in_progress')
     fireEvent.click(viewButton('List'))
     expect(screen.queryByText('Loading deficiencies…')).not.toBeInTheDocument()
-    expect(document.querySelectorAll('.deficiency-list > li')).toHaveLength(2)
+    expect(listRows()).toBe(2)
     expect(api.listDeficiencies.mock.calls.length).toBe(calls)
   })
 
   it('keeps the board, with its columns, when the filters match nothing', async () => {
     window.history.replaceState(null, '', '/?tab=deficiencies&view=board')
     renderPage()
-    await screen.findByTestId('deficiency-card-a')
+    await findCard('a')
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nothing like this' } })
     expect(await screen.findByText('No deficiencies match these filters.')).toBeInTheDocument()
-    expect(screen.getByTestId('deficiency-board')).toBeInTheDocument()
+    expect(board()).toBeInTheDocument()
     expect(boardCounts()).toEqual({ open: 0, in_progress: 0, completed: 0, cancelled: 0 })
   })
 
@@ -321,11 +358,11 @@ describe('DeficienciesPage: Board view (#1155)', () => {
     window.localStorage.setItem(DEFICIENCY_VIEW_STORAGE_KEY, 'board')
     renderPage()
     await screen.findByText('Overdue gap')
-    expect(screen.queryByTestId('deficiency-board')).not.toBeInTheDocument()
+    expect(board()).toBeNull()
 
     window.history.replaceState(null, '', '/?tab=deficiencies')
     window.dispatchEvent(new PopStateEvent('popstate'))
-    expect(await screen.findByTestId('deficiency-board')).toBeInTheDocument()
+    expect(await findBoard()).toBeInTheDocument()
     expect(new URLSearchParams(window.location.search).get('view')).toBe('board')
   })
 
@@ -337,7 +374,7 @@ describe('DeficienciesPage: Board view (#1155)', () => {
     window.history.replaceState(null, '', '/?tab=deficiencies')
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('view')).toBe('board'))
     expect(new URLSearchParams(window.location.search).get('tab')).toBe('deficiencies')
-    expect(await screen.findByTestId('deficiency-board')).toBeInTheDocument()
+    expect(await findBoard()).toBeInTheDocument()
   })
 
   it('leaves another page’s URL alone', async () => {
@@ -347,30 +384,28 @@ describe('DeficienciesPage: Board view (#1155)', () => {
     expect(window.location.search).toBe('?tab=risk-register')
   })
 
-  it('opens the completion form when a card is dropped on Completed, and leaves it where it was on Cancel', async () => {
+  it('opens the completion form when a card is moved to Completed, and leaves it where it was on Cancel', async () => {
     renderPage()
     await screen.findByText('Overdue gap')
     await showBoard()
-    const card = await screen.findByTestId('deficiency-card-a')
-    const data = new Map<string, string>()
-    const dt = { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? '', effectAllowed: 'all', dropEffect: 'none', types: [] }
-    fireEvent.dragStart(card, { dataTransfer: dt })
-    fireEvent.dragOver(screen.getByTestId('deficiency-column-completed'), { dataTransfer: dt })
-    fireEvent.drop(screen.getByTestId('deficiency-column-completed'), { dataTransfer: dt })
+    await findCard('a')
+    // The kit's drag is a pointer drag; its keyboard and touch twin, the Move menu, makes the same move.
+    fireEvent.click(screen.getByRole('button', { name: 'Move Overdue gap' }))
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Move Overdue gap to' })).getByRole('menuitemradio', { name: /Completed/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Complete deficiency' })
     expect(within(dialog).getByRole('button', { name: 'Complete' })).toBeDisabled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(api.updateDeficiency).not.toHaveBeenCalled()
-    expect(screen.getByTestId('deficiency-column-open')).toContainElement(screen.getByTestId('deficiency-card-a'))
+    expect(column('open')).toContainElement(card('a'))
   })
 
   it('shows a viewer the board without drag or Move to…', async () => {
     state.editor = false
     window.history.replaceState(null, '', '/?tab=deficiencies&view=board')
     renderPage()
-    const card = await screen.findByTestId('deficiency-card-a')
-    expect(card).not.toHaveAttribute('draggable')
+    const viewerCard = await findCard('a')
+    expect(viewerCard).not.toHaveAttribute('draggable')
     expect(screen.queryByRole('button', { name: /^Move / })).not.toBeInTheDocument()
   })
 })

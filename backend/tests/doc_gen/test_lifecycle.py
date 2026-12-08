@@ -25,7 +25,8 @@ class TestStateMachine:
             ("in_review", "approved"),
             ("in_review", "draft"),
             ("approved", "published"),
-            ("approved", "in_review"),
+            # #1404: voiding an approval returns the text to draft.
+            ("approved", "draft"),
             ("published", "in_review"),
         ],
     )
@@ -40,7 +41,7 @@ class TestStateMachine:
             ("in_review", "published"),
             ("published", "draft"),
             ("published", "approved"),
-            ("approved", "draft"),
+            ("approved", "in_review"),
         ],
     )
     def test_refused_transitions(self, src, dst):
@@ -121,12 +122,14 @@ class TestLabels:
 
 
 class TestTransitionOnEdit:
-    def test_editing_an_approved_document_returns_it_to_review(self):
-        # An edit must not launder itself through a stale sign-off.
-        assert transition_on_edit("approved") == "in_review"
+    def test_editing_an_approved_document_returns_it_to_draft(self):
+        # An edit must not launder itself through a stale sign-off (#1404:
+        # the approval is void and the edit starts a new draft).
+        assert transition_on_edit("approved") == "draft"
 
-    def test_editing_a_published_document_returns_it_to_review(self):
-        assert transition_on_edit("published") == "in_review"
+    def test_editing_a_published_document_returns_it_to_draft(self):
+        # The published copy stays live as its publication row.
+        assert transition_on_edit("published") == "draft"
 
     def test_editing_a_draft_changes_nothing(self):
         assert transition_on_edit("draft") is None

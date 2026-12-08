@@ -21,14 +21,14 @@ import {
   getDocument,
   getDocumentHistory,
   saveSection,
-  transitionDocument,
+  sectionBodyRefusal,
   type DocumentSection,
-  type LifecycleStatus,
+  type SectionBodyRefusal,
 } from '../../data/documentsApi'
 import MarkdownEditor from './MarkdownEditor'
 import OutlineCount from './OutlineCount'
 import SectionDecision from './SectionDecision'
-import { sliceSections } from './sectionText'
+import { demoteHeadingLines, sliceSections } from './sectionText'
 import { useResolveSection } from './useResolveSection'
 import { docVersionLabel } from './docVersion'
 
@@ -53,6 +53,12 @@ export default function DocumentEditor({
   const [showHistory, setShowHistory] = useState(false)
   /** Section the user asked for while the open one has unsaved changes. */
   const [pendingSelection, setPendingSelection] = useState<DocumentSection | null>(null)
+  /**
+   * The backend refused the last save because the body holds a heading line
+   * or an unclosed code fence (#1406). Shown under the editor until the text
+   * changes or another section opens; the line it names may have moved by then.
+   */
+  const [refusal, setRefusal] = useState<SectionBodyRefusal | null>(null)
 
   const { data: doc, isLoading, dataUpdatedAt } = useQuery({
     queryKey: ['document', organizationId, documentId],
@@ -124,6 +130,7 @@ export default function DocumentEditor({
       setActiveSection(first.section_id)
       setDraft(bodies[first.section_id] ?? '')
       setDirty(false)
+      setRefusal(null)
     }
   }, [doc, activeSection, bodies, initialSectionId])
 
@@ -136,6 +143,7 @@ export default function DocumentEditor({
     if (next !== undefined && reseed.sectionId === activeSection) {
       setDraft(next)
       setDirty(false)
+      setRefusal(null)
     }
     setReseed(null)
   }, [reseed, dataUpdatedAt, bodies, activeSection])
@@ -145,6 +153,7 @@ export default function DocumentEditor({
       saveSection(organizationId, documentId, payload.sectionId, payload.content),
     onSuccess: (result) => {
       setDirty(false)
+      setRefusal(null)
       queryClient.invalidateQueries({ queryKey: ['document', organizationId, documentId] })
       // The reader renders from the preview, not from `merged_content`, so a
       // save that skipped this key left the reader showing the old text and,
@@ -153,23 +162,23 @@ export default function DocumentEditor({
         queryKey: ['document-preview', organizationId, documentId],
       })
       queryClient.invalidateQueries({ queryKey: ['documents', organizationId] })
+      // Editing an approved or published document starts a new draft; the
+      // published copy stays live (#1404).
       toast.success(
-        result.lifecycle_status === 'in_review'
-          ? 'Saved — the document returned to review'
+        result.lifecycle_status === 'draft' &&
+          doc &&
+          (doc.lifecycle_status === 'approved' || doc.lifecycle_status === 'published')
+          ? 'Saved as a new draft. The published copy stays live until this one is approved and published.'
           : 'Section saved'
       )
     },
-    onError: (error: Error) => toast.error(error.message),
-  })
-
-  const transitionMutation = useMutation({
-    mutationFn: (to: LifecycleStatus) => transitionDocument(organizationId, documentId, to),
-    onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: ['document', organizationId, documentId] })
-      queryClient.invalidateQueries({ queryKey: ['documents', organizationId] })
-      toast.success(`Moved to ${LIFECYCLE_LABELS[result.to_status as LifecycleStatus]}`)
+    onError: (error: Error) => {
+      // A refused body is answered under the editor, beside the text to fix;
+      // every other failure keeps today's toast.
+      const refused = sectionBodyRefusal(error)
+      if (refused) setRefusal(refused)
+      else toast.error(error.message)
     },
-    onError: (error: Error) => toast.error(error.message),
   })
 
   /**
@@ -196,6 +205,7 @@ export default function DocumentEditor({
     setActiveSection(section.section_id)
     setDraft(bodies[section.section_id] ?? '')
     setDirty(false)
+    setRefusal(null)
   }
 
   if (isLoading || !doc) {
@@ -205,7 +215,11 @@ export default function DocumentEditor({
   const ordered = [...doc.sections].sort((a, b) => a.ordinal - b.ordinal)
   const conflicts = ordered.filter((s) => s.status === 'conflict')
   const current = ordered.find((s) => s.section_id === activeSection) ?? null
-  const readOnly = doc.lifecycle_status === 'published'
+  // Locked only while an approval request is open: the approvers were asked to
+  // sign this text (#1405). Approved and published documents are editable; the
+  // first save starts a new draft. An older backend sends no actions.
+  const readOnly = doc.available_actions?.can_edit === false
+  const lockReason = doc.available_actions?.edit_blocked_reason ?? undefined
 
   return (
     <div className="doc-editor">
@@ -224,22 +238,8 @@ export default function DocumentEditor({
           <span className={`doc-lifecycle-pill status-${doc.lifecycle_status}`}>
             {LIFECYCLE_LABELS[doc.lifecycle_status]}
           </span>
-          {/* The backend lists the advancing transition first in every state
-              (lifecycle.VALID_TRANSITIONS), so index 0 is the forward move --
-              Submit for Review, Approve, Publish -- and earns the primary
-              treatment. Backward moves (Return to Draft, Request Changes) stay
-              secondary, matching every other action bar in the app. */}
-          {doc.available_transitions.map((t, i) => (
-            <button
-              key={t.to_status}
-              type="button"
-              className={i === 0 ? 'btn-primary' : 'btn-secondary'}
-              disabled={transitionMutation.isPending}
-              onClick={() => transitionMutation.mutate(t.to_status)}
-            >
-              {t.label}
-            </button>
-          ))}
+          {/* Lifecycle moves (request approval, approve and sign, publish)
+              live in the reader, where the sign-off rules are shown (#1405). */}
           <button
             type="button"
             className="btn-secondary"
@@ -292,13 +292,6 @@ export default function DocumentEditor({
           Your text was kept in each, but it was written against an earlier
           scope. Open one to keep it or take the generated version — nothing was
           overwritten either way.
-        </div>
-      )}
-
-      {readOnly && (
-        <div className="doc-notice">
-          This document is published and is read-only. Return it to review to
-          make changes.
         </div>
       )}
 
@@ -442,6 +435,7 @@ export default function DocumentEditor({
                     type="button"
                     className="btn-primary"
                     disabled={!dirty || saveMutation.isPending || readOnly}
+                    title={readOnly ? lockReason : undefined}
                     onClick={() =>
                       saveMutation.mutate({
                         sectionId: current.section_id,
@@ -484,8 +478,28 @@ export default function DocumentEditor({
                 onChange={(next) => {
                   setDraft(next)
                   setDirty(true)
+                  setRefusal(null)
                 }}
               />
+
+              {refusal && (
+                <div className="doc-section-refusal" role="alert">
+                  <span className="doc-section-refusal-message">{refusal.message}</span>
+                  {refusal.code === 'section_body_heading' && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        setDraft(demoteHeadingLines(draft))
+                        setDirty(true)
+                        setRefusal(null)
+                      }}
+                    >
+                      Turn heading into bold
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           ) : (
             <p className="doc-empty">Select a section to edit.</p>
