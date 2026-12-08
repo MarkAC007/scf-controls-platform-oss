@@ -26280,167 +26280,6 @@ textarea.org-meta-input { resize: vertical; }
 
 .toggle-switch.is-on .toggle-knob { transform: translateX(20px); }
 
-/* ── Generate panel ──────────────────────────────────────────────────────── */
-
-.doc-generate-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-  padding: 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
-  /* The panel owns its own scrolling so `.doc-gen-footer` has a scrollport to
-     stick against. `.app-content` sets `overflow-y: auto` but a later
-     `flex: 1` rule lets it grow to content height, so it is a scroll container
-     that never scrolls — the window scrolls instead. Sticky resolves against
-     the nearest scroll container, not the one that happens to be moving, so
-     without this bound the footer never engages and the primary action is
-     unreachable when many generators are listed.
-
-     The 20rem reserve is the page chrome above the panel (masthead, page
-     heading, blurb, status filters) plus breathing room below it. Measured at
-     278px in Chrome at 1456x917, so there is ~42px of slack: the panel and its
-     action bar both land inside the viewport when the panel opens, without the
-     user having to scroll the window first to discover that a Generate button
-     exists. */
-  max-height: calc(100vh - 20rem);
-  overflow-y: auto;
-}
-
-.doc-panel-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.doc-panel-head h2 { margin: 0; font-size: 1.15rem; }
-
-.doc-gen-group h3 {
-  margin: 0 0 0.3rem;
-  font-size: 0.95rem;
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.doc-gen-group-sub {
-  margin: 0 0 0.75rem;
-  font-size: 0.82rem;
-  color: var(--muted);
-  max-width: 66ch;
-  line-height: 1.5;
-}
-
-.doc-gen-locked { color: var(--warning); }
-
-.doc-gen-option {
-  display: flex;
-  gap: 0.7rem;
-  align-items: flex-start;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  margin-bottom: 0.5rem;
-  cursor: pointer;
-  transition: border-color 0.15s ease;
-}
-
-.doc-gen-option:hover { border-color: var(--accent); }
-.doc-gen-option.is-locked { opacity: 0.55; cursor: not-allowed; }
-
-.doc-gen-option-body { display: flex; flex-direction: column; gap: 0.15rem; }
-.doc-gen-option-body strong { font-size: 0.9rem; }
-.doc-gen-option-body span {
-  font-size: 0.8rem;
-  color: var(--muted);
-  line-height: 1.45;
-}
-
-.doc-domain-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 0.5rem;
-}
-
-.doc-domain-chip {
-  display: flex;
-  gap: 0.55rem;
-  align-items: center;
-  padding: 0.45rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: 0.82rem;
-  cursor: pointer;
-}
-
-.doc-domain-chip span { display: flex; gap: 0.4rem; align-items: baseline; }
-.doc-domain-chip em {
-  margin-left: auto;
-  color: var(--muted);
-  font-style: normal;
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
-/* The panel is as tall as the number of generators the organisation has, and on
-   a fully scoped estate that runs well past the fold. The Generate button went
-   with it: you ticked six document types, reached the bottom of the list, and
-   the panel gave no sign that its primary action existed somewhere further
-   down. Sticking the bar to the bottom of the scrollport keeps the button, the
-   Cancel beside it and the "N documents selected" count on screen for the whole
-   scroll — which also, at no extra cost, explains why the button is disabled
-   when nothing is ticked.
-
-   It sticks against `.doc-generate-panel` itself, which is bounded and scrolls
-   for exactly this reason. It cannot stick against `.app-content`: that element
-   sets `overflow-y: auto` but a later `flex: 1` rule lets it grow to content
-   height, so it is a scroll container that never scrolls — measured in Chrome
-   at `scrollHeight === clientHeight === 2105` with the window carrying the
-   scroll instead. `bottom` is negative by the panel's padding so the bar pins
-   to the padding edge rather than the content edge; at `bottom: 0` a 1.25rem
-   strip of option rows scrolled visibly beneath it. The negative
-   margins cancel `.doc-generate-panel`'s 1.25rem padding so the stuck bar spans
-   the panel edge to edge and paints over the option rows passing underneath;
-   the matching horizontal padding puts its contents back where they were, and
-   the bottom radius keeps it from squaring off the panel's rounded corner.
-   `flex-wrap` is retained from the original rule: the force-regenerate
-   checkbox carries a two-line explainer, and on a narrow viewport the bar
-   wraps rather than crushing it. */
-.doc-gen-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 1.5rem;
-  border-top: 1px solid var(--border);
-  flex-wrap: wrap;
-  position: sticky;
-  bottom: -1.25rem;
-  z-index: 2;
-  margin: 0 -1.25rem -1.25rem;
-  padding: 1rem 1.25rem 1.25rem;
-  background: var(--card);
-  border-radius: 0 0 var(--radius) var(--radius);
-}
-
-.doc-force-check {
-  display: flex;
-  gap: 0.55rem;
-  align-items: flex-start;
-  font-size: 0.85rem;
-  cursor: pointer;
-}
-
-.doc-force-check em {
-  display: block;
-  font-style: normal;
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-
-.doc-gen-actions { display: flex; gap: 0.6rem; align-items: center; }
-.doc-gen-count { font-size: 0.82rem; color: var(--muted); }
-
 .doc-progress { display: flex; flex-direction: column; gap: 0.4rem; }
 
 .doc-progress-bar {
@@ -35966,14 +35805,6 @@ label.task-checklist-text { cursor: pointer; }
   color: var(--accent);
 }
 
-/* ── Filter chip bar (lifecycle status) ── */
-.docs-list-filter-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 /* Artboard shows rounded-rect pills (border-radius: 6px), not pill-radius. */
 .docs-list-filter-chip {
   padding: 5px 14px;
@@ -35998,130 +35829,6 @@ label.task-checklist-text { cursor: pointer; }
   border-color: var(--accent);
   color: var(--accent-foreground);
   font-weight: 500;
-}
-
-.docs-list-filter-count {
-  margin-left: auto;
-  font-size: 13px;
-  color: var(--muted);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-/* ── Group header: mono uppercase section label ── */
-.docs-list-group-label {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin: 4px 0 0 0;
-}
-
-/* ── Document card grid ── */
-.docs-list-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 12px;
-}
-
-/* ── Document card: hairline border, radius 8px (artboard-exact) ── */
-.docs-list-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: 12px 14px;
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.12s ease;
-  font-family: inherit;
-  width: 100%;
-}
-
-.docs-list-card:hover {
-  border-color: var(--accent);
-}
-
-/* Card head: title + lifecycle status badge side-by-side */
-.docs-list-card-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 6px;
-}
-
-/* Title stays as h3 — tests assert heading level 3 */
-.docs-list-card-head h3 {
-  flex: 1;
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1.35;
-}
-
-/* Meta line: version · domain · sections · catalog — mono, muted */
-.docs-list-card-meta {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--muted);
-  margin-bottom: 8px;
-  display: flex;
-  gap: 0;
-  flex-wrap: nowrap;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Separator dots between meta tokens */
-.docs-list-card-meta-sep {
-  margin: 0 5px;
-  color: var(--border-visible);
-}
-
-/* Flag badges row (conflict/retiring/edited) */
-.docs-list-card-flags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-
-/* "No flags" quiet label */
-.docs-list-card-no-flags {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-/* Updated date */
-.docs-list-card-when {
-  font-size: 12px;
-  color: var(--muted);
-  margin-top: auto;
-}
-
-/* ── Empty state (styled within docs-list-page) ── */
-.docs-list-empty {
-  padding: 3rem 1.5rem;
-  text-align: center;
-  border: 1px dashed var(--border);
-  border-radius: 6px;
-  background: var(--surface-bright);
-}
-
-.docs-list-empty h2 {
-  margin: 0 0 0.5rem;
-  font-size: 1.15rem;
-}
-
-.docs-list-empty p {
-  margin: 0 auto;
-  color: var(--muted);
-  max-width: 52ch;
 }
 
 /* Loading text */
@@ -37749,7 +37456,6 @@ label.task-checklist-text { cursor: pointer; }
    `height: auto`, and an ungated override here would sit later in the cascade
    and clobber that. */
 @supports (height: 100dvh) {
-  .doc-generate-panel { max-height: calc(100dvh - 20rem); }
   .doc-outline { max-height: calc(100dvh - 8rem); }
 
   @media (min-width: 901px) {
@@ -41441,122 +41147,282 @@ span.rich-text p { display: inline; margin: 0; }
   .docgen-run-stages li:not(.is-active) { display: none; }
 }
 
-/* ── Documents: Library / Document map tabs ─────────────────────────────── */
-.docs-view-tabs {
-  display: inline-flex; gap: 2px; padding: 3px; align-self: flex-start;
-  border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.2);
-  background: var(--secondary);
-}
-.docs-view-tab {
-  padding: 6px 16px; border: 0; border-radius: var(--radius);
-  background: transparent; color: var(--muted);
-  font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
-}
-.docs-view-tab:hover { color: var(--text); }
-.docs-view-tab.is-active {
-  background: var(--card); color: var(--text);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--border);
-}
+/* ── Documents library: one list of every document, generated or not ────────
+   Rows, not cards: a document is a line with its status and its action, so
+   thirty of them fit on a screen and line up. Colours come from the theme
+   tokens only. Muted text is kept off the tinted --secondary surface, where
+   it falls below 4.5:1 in several light themes. */
+.doclib { display: flex; flex-direction: column; gap: 12px; }
 
-/* ── Document map ───────────────────────────────────────────────────────── */
-.docmap { display: flex; flex-direction: column; gap: 1.25rem; }
-.docmap-structure {
+.doclib-structure {
+  margin: 0;
   display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
-  padding: 1rem 1.25rem;
+  padding: 0.9rem 1.25rem;
   border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.5);
   background:
     linear-gradient(135deg, color-mix(in srgb, var(--accent) 7%, transparent), transparent 55%),
     var(--card);
 }
-.docmap-structure h2 { margin: 0.1rem 0 0.3rem; font-size: 1.15rem; }
-.docmap-eyebrow {
+.doclib-structure h2 { margin: 0.1rem 0 0.3rem; font-size: 1.15rem; }
+.doclib-eyebrow {
   margin: 0; font-family: var(--font-mono); font-size: 11px;
   letter-spacing: 1px; text-transform: uppercase; color: var(--muted);
 }
-.docmap-summary { margin: 0; color: var(--muted); font-size: 0.9rem; max-width: 62ch; }
+.doclib-structure-summary { margin: 0; color: var(--muted); font-size: 0.9rem; max-width: 70ch; }
 
-.docmap-search { display: flex; flex-direction: column; gap: 0.35rem; }
-.docmap-search label { font-size: 0.85rem; font-weight: 600; }
-.docmap-search input {
-  width: 100%; padding: 0.65rem 0.85rem; font: inherit; font-size: 0.95rem;
-  border: 1px solid var(--border); border-radius: var(--radius);
+.doclib-summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+}
+.doclib-summary-text { margin: 0; font-size: 0.9rem; color: var(--muted); }
+.doclib-summary-text strong { color: var(--text); font-weight: 600; }
+
+/* Sticks to the top of the scrolling .app-content pane, so the filters, the
+   search and the selection bar stay in reach on a long list. */
+.doclib-toolbar {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; flex-direction: column; gap: 8px;
+  margin: 0 -28px; padding: 8px 28px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.doclib-toolbar-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.doclib-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; }
+.doclib-filter-count {
+  margin-left: 8px; font-family: var(--font-mono); font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.doclib-search { display: flex; align-items: center; gap: 8px; flex: 0 1 22rem; min-width: 14rem; }
+.doclib-search label { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.doclib-search input {
+  flex: 1; min-width: 0; padding: 6px 10px; font: inherit; font-size: 13px;
+  border: 1px solid var(--border-visible); border-radius: 6px;
   background: var(--card); color: var(--text);
 }
-.docmap-search input:focus {
+.doclib-search input:focus {
   outline: none; border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
-.docmap-count, .docmap-empty, .docmap-note { margin: 0; color: var(--muted); font-size: 0.85rem; }
-.docmap-note {
-  margin-top: 0.6rem; padding: 0.55rem 0.8rem; border-radius: var(--radius);
-  background: var(--secondary);
+.doclib-selection {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 8px 12px; font-size: 13px;
+  border: 1px solid var(--border-visible); border-radius: var(--radius);
+  background: var(--card); color: var(--text);
+}
+.doclib-force { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.doclib-force span { display: flex; flex-direction: column; }
+.doclib-force em { font-style: normal; font-size: 12px; color: var(--muted); }
+
+/* Groups */
+/* The stylesheet gives every <section> a 16px block margin; the list's own
+   gap does the spacing here. */
+.doclib-group { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0; }
+.doclib-group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.doclib-group-toggle {
+  display: inline-flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  padding: 6px 4px; border: 0; background: transparent; color: var(--text);
+  font: inherit; text-align: left; cursor: pointer; border-radius: 4px;
+}
+.doclib-group-toggle:focus-visible,
+.doclib-title:focus-visible,
+.doclib-chip-title:focus-visible,
+.doclib-action:focus-visible,
+.doclib-menu-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doclib-caret {
+  width: 0; height: 0; align-self: center;
+  border-style: solid; border-width: 4px 0 4px 6px;
+  border-color: transparent transparent transparent currentColor;
+  transition: transform 0.12s ease;
+}
+.doclib-group-toggle[aria-expanded="true"] .doclib-caret { transform: rotate(90deg); }
+.doclib-group-label {
+  font-family: var(--font-mono); font-size: 11px; letter-spacing: 1px;
+  text-transform: uppercase; font-weight: 600;
+}
+.doclib-group-count { font-size: 12px; color: var(--muted); }
+.doclib-group-generate { font-size: 13px; white-space: nowrap; }
+.doclib-group-generate:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.doclib-note {
+  margin: 0; padding: 8px 12px; font-size: 13px; color: var(--text);
+  border: 1px dashed var(--border-visible); border-radius: var(--radius);
+}
+.doclib-note.is-warning { border-style: solid; border-left: 3px solid var(--warning); }
+
+/* Rows */
+.doclib-rows {
+  list-style: none; margin: 0; padding: 0;
+  border: 1px solid var(--border-visible); border-radius: var(--radius);
+  background: var(--card);
+}
+.doclib-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 9.5rem 8.5rem 7rem 2rem;
+  align-items: center; column-gap: 12px;
+  padding: 9px 12px;
+}
+.doclib-row + .doclib-row { border-top: 1px solid var(--border-visible); }
+.doclib-row:first-child { border-radius: var(--radius) var(--radius) 0 0; }
+.doclib-row:last-child { border-radius: 0 0 var(--radius) var(--radius); }
+/* Hover and selection are a bar at the row's edge, not a tint: a tinted row
+   takes the muted meta line below 4.5:1 in the light themes. */
+.doclib-row:hover { box-shadow: inset 3px 0 0 var(--border-visible); }
+.doclib-row.is-selected { box-shadow: inset 3px 0 0 var(--accent); }
+.doclib-cell-tick { display: flex; align-items: center; }
+.doclib-cell-tick input { margin: 0; cursor: pointer; }
+.doclib-cell-tick input:disabled { cursor: not-allowed; }
+.doclib-cell-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.doclib-title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.doclib-title-heading { margin: 0; font-size: inherit; font-weight: inherit; line-height: inherit; }
+.doclib-title {
+  padding: 0; border: 0; background: transparent; color: var(--text);
+  font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer;
+}
+.doclib-title:hover { text-decoration: underline; }
+/* In the list the count badges keep their tint and ring and take the text
+   colour: --warning on --warning-bg is about 1.9:1 in the light themes. */
+.doclib-title-line .doc-section-badge.status-conflict,
+.doclib-title-line .doc-section-badge.status-human_preserved { color: var(--text); }
+/* Links in the list are underlined text: the accent colour as text is under
+   4.5:1 on the page background in one theme. */
+.doclib .btn-link { color: var(--text); text-decoration: underline; }
+.doclib-title.is-plain { cursor: default; font-weight: 500; }
+.doclib-title.is-plain:hover { text-decoration: none; }
+.doclib-meta {
+  display: flex; flex-wrap: wrap; align-items: baseline;
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--muted);
+}
+.doclib-meta-sep { margin: 0 6px; }
+.doclib-desc { margin: 0; font-size: 12.5px; color: var(--muted); max-width: 90ch; }
+.doclib-desc.is-reason { color: var(--text); }
+.doclib-cell-when { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.doclib-cell-action { display: flex; justify-content: flex-end; }
+.doclib-cell-menu { display: flex; justify-content: flex-end; }
+
+/* Status: the label in the main text colour, the mark carries the colour,
+   and each status has its own mark shape. */
+.doclib-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 9px 2px 7px; border-radius: 999px;
+  font-size: 12px; font-weight: 500; white-space: nowrap;
+  background: var(--secondary); color: var(--text);
+  border: 1px solid var(--border-visible);
+}
+.doclib-status-mark {
+  width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; flex: none;
+  background: var(--muted);
+}
+.doclib-status.is-not_generated { background: transparent; border-style: dashed; }
+.doclib-status.is-not_generated .doclib-status-mark { background: transparent; border: 1.5px solid var(--muted); }
+/* Each status colour is pulled part of the way to the text colour, which
+   darkens it on a light theme and lightens it on a dark one: the plain
+   --warning and --success are under 3:1 on a light pill. */
+.doclib-status {
+  --mark-info: color-mix(in srgb, var(--info) 70%, var(--text));
+  --mark-success: color-mix(in srgb, var(--success) 60%, var(--text));
+  --mark-warning: color-mix(in srgb, var(--warning) 50%, var(--text));
+}
+.doclib-status.is-in_review .doclib-status-mark { background: var(--mark-info); border-radius: 2px; }
+.doclib-status.is-approved .doclib-status-mark { background: transparent; border: 2px solid var(--mark-success); }
+.doclib-status.is-published .doclib-status-mark { background: var(--mark-success); }
+.doclib-status.is-queued .doclib-status-mark { background: transparent; border: 2px solid var(--mark-warning); }
+.doclib-status.is-writing .doclib-status-mark { background: var(--mark-warning); }
+
+/* Row action: quiet for Regenerate and Open, outlined for Generate. */
+.doclib-action {
+  padding: 4px 12px; border-radius: 6px; font: inherit; font-size: 12.5px; font-weight: 500;
+  border: 1px solid transparent; background: transparent; color: var(--text);
+  cursor: pointer; white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.doclib-action:hover:not(:disabled) { background: var(--secondary); border-color: var(--border-visible); }
+.doclib-action.is-generate { border-color: var(--accent); font-weight: 600; }
+.doclib-action.is-generate:hover:not(:disabled) { background: var(--accent); color: var(--accent-foreground); border-color: var(--accent); }
+.doclib-action:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* Row menu */
+.doclib-menu { position: relative; display: inline-flex; }
+.doclib-menu-button {
+  width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text);
+  font: inherit; font-size: 16px; line-height: 1; cursor: pointer;
+}
+.doclib-menu-button:hover,
+.doclib-menu-button[aria-expanded="true"] { background: var(--secondary); border-color: var(--border-visible); }
+.doclib-menu-list {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 30;
+  width: max-content; min-width: 13rem; max-width: 20rem; padding: 4px;
+  display: flex; flex-direction: column;
+  border: 1px solid var(--border-visible); border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: 0 12px 32px -12px rgba(2, 8, 23, 0.35), 0 2px 6px rgba(2, 8, 23, 0.08);
+}
+.doclib-menu-item {
+  display: block; width: 100%; padding: 7px 10px; border: 0;
+  border-radius: calc(var(--radius) - 2px); background: transparent; color: var(--text);
+  font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.doclib-menu-item:hover,
+.doclib-menu-item:focus-visible { background: var(--secondary); outline: none; }
+.doclib-menu-item.is-danger { color: var(--danger); }
+.doclib-menu-note {
+  margin: 4px 0 0; padding: 7px 10px; font-size: 12px; line-height: 1.4; color: var(--text);
+  border-top: 1px solid var(--border-visible);
 }
 
-.docmap-results { list-style: none; margin: 0.5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
-.docmap-result {
-  display: flex; flex-direction: column; gap: 0.55rem; padding: 0.75rem 0.9rem;
-  border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.2); background: var(--card);
+/* Control search results */
+.doclib-results { display: flex; flex-direction: column; gap: 8px; }
+.doclib-results-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.doclib-results-count { margin: 0; font-size: 13px; color: var(--text); }
+.doclib-result-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.doclib-result {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--border-visible); border-radius: var(--radius); background: var(--card);
 }
-.docmap-result-head { display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; }
-.docmap-id { font-family: var(--font-mono); font-size: 0.85rem; font-weight: 600; }
-.docmap-result-name { flex: 1 1 14rem; min-width: 0; }
-.docmap-domain {
+.doclib-result-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.doclib-result-id { font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
+.doclib-result-name { flex: 1 1 14rem; min-width: 0; font-size: 14px; }
+.doclib-domain {
   display: inline-block; padding: 1px 7px; border-radius: 999px;
   font-family: var(--font-mono); font-size: 11px;
-  background: var(--secondary); color: var(--muted); border: 1px solid var(--border);
+  color: var(--text); border: 1px solid var(--border-visible);
 }
-.docmap-domain.is-all { cursor: help; }
-
-.docmap-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.docmap-chip {
-  display: inline-flex; align-items: center; gap: 0.5rem; max-width: 100%;
-  padding: 0.3rem 0.4rem 0.3rem 0.6rem; border-radius: var(--radius);
-  border: 1px dashed var(--border); background: transparent; color: var(--text);
-  font: inherit; font-size: 0.82rem; text-align: left;
+.doclib-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.doclib-chip {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
+  padding: 4px 6px 4px 10px; border-radius: var(--radius);
+  border: 1px dashed var(--border-visible); color: var(--text); font-size: 13px;
 }
-.docmap-chip.is-generated { border-style: solid; background: var(--secondary); cursor: pointer; }
-.docmap-chip.is-generated:hover { border-color: var(--accent); }
-.docmap-chip-kind {
+.doclib-chip.is-generated { border-style: solid; }
+.doclib-chip.is-absent { padding-right: 10px; }
+.doclib-chip.is-absent .doclib-chip-title { font-style: italic; }
+.doclib-chip-kind {
   font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.6px;
   text-transform: uppercase; color: var(--muted);
 }
-.docmap-chip-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.docmap-chip-state {
-  padding: 1px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 600; white-space: nowrap;
-  background: var(--secondary); color: var(--muted); border: 1px solid var(--border);
+.doclib-chip-title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left;
 }
-.docmap-chip-state.is-planned { background: transparent; border-style: dashed; font-weight: 500; }
-.docmap-chip-state.status-in_review { background: var(--info-bg); color: var(--info); border-color: transparent; }
-.docmap-chip-state.status-approved,
-.docmap-chip-state.status-published { background: var(--success-bg); color: var(--success); border-color: transparent; }
-.docmap-chip.is-absent { color: var(--muted); padding-right: 0.6rem; }
-.docmap-chip.is-absent .docmap-chip-title { font-style: italic; }
+button.doclib-chip-title { cursor: pointer; font-weight: 600; }
+button.doclib-chip-title:hover { text-decoration: underline; }
 
-.docmap-group { display: flex; flex-direction: column; gap: 0.5rem; }
-.docmap-table {
-  border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.2);
-  background: var(--card); overflow: hidden;
-}
-.docmap-row {
-  display: grid; grid-template-columns: minmax(12rem, 2fr) minmax(10rem, 3fr) 5rem 9rem;
-  gap: 0.75rem; align-items: center; padding: 0.6rem 0.9rem; font-size: 0.88rem;
-}
-.docmap-row + .docmap-row { border-top: 1px solid var(--border); }
-.docmap-row.is-head {
-  font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.8px;
-  text-transform: uppercase; color: var(--muted); background: var(--secondary);
-}
-.docmap-row .is-num { text-align: right; font-variant-numeric: tabular-nums; }
-.docmap-row-title .btn-link { text-align: left; font-weight: 600; }
-.docmap-row-domains { display: flex; flex-wrap: wrap; gap: 4px; }
-
-@media (max-width: 640px) {
-  .docmap-row { grid-template-columns: 1fr auto; }
-  .docmap-row.is-head { display: none; }
-  .docmap-row-title { grid-column: 1 / -1; }
-  .docmap-row-domains { grid-column: 1 / -1; }
+@media (max-width: 900px) {
+  .doclib-toolbar { margin: 0 -16px; padding: 8px 16px; position: static; }
+  .doclib-search { flex: 1 1 100%; }
+  .doclib-row {
+    grid-template-columns: 22px minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "tick main main menu"
+      ". status when action";
+    row-gap: 8px;
+  }
+  .doclib-cell-tick { grid-area: tick; align-self: start; padding-top: 3px; }
+  .doclib-cell-main { grid-area: main; }
+  .doclib-cell-menu { grid-area: menu; align-self: start; }
+  .doclib-cell-status { grid-area: status; }
+  .doclib-cell-when { grid-area: when; }
+  .doclib-cell-action { grid-area: action; }
 }
 
 /* ── Superseded document: banner above the reader masthead ──────────────── */

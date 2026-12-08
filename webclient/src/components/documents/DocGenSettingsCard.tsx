@@ -91,7 +91,7 @@ export function describeSwitch(preview: ProfilePreview): string {
 /**
  * What a profile produces, in words. Counted from the profile itself rather
  * than from the organisation's scope, so the line reads the same before and
- * after controls are scoped; the Generate panel shows the scoped counts.
+ * after controls are scoped; the library shows the scoped counts.
  */
 export function describeProfileOutput(profile: DocumentProfile): string {
   const bundles = profile.bundles.length

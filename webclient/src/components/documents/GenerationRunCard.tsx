@@ -2,10 +2,9 @@
 /**
  * Live status of the organisation's document generation run.
  *
- * Lives on the library page, not inside the Generate panel: a run takes
- * minutes, and closing the panel used to take the only progress indicator
- * with it. The card owns the polling and the library refresh at the end of a
- * run for the same reason — they must not depend on the panel being open.
+ * Lives at the top of the library. The card owns the polling and the library
+ * refresh at the end of a run, so both carry on whatever the reader is doing
+ * in the list below it.
  *
  * Shows the whole batch: a segmented bar with one segment per document, the
  * stage of the document being written, elapsed time and an estimate, and a
