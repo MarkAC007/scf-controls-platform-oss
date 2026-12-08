@@ -134,6 +134,10 @@ class TestHistoryMarksTheCurrentVersion:
                     return SimpleNamespace(
                         scalars=lambda: SimpleNamespace(all=lambda: [])
                     )
+                if self._calls > 3:  # approval requests, publications (#1404/#1405)
+                    return SimpleNamespace(
+                        scalars=lambda: SimpleNamespace(all=lambda: [])
+                    )
                 versions = [
                     SimpleNamespace(version=v, model_id=None, generator_version="1.0.0",
                                     input_fingerprint="f", created_at=None,

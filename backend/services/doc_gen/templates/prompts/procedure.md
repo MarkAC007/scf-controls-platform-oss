@@ -46,7 +46,7 @@ A policy says what must be true. This procedure says who does what, when, and wh
 5. **Procedure Steps** — The core section. Group the {control_count} controls into logical operational sequences. For each sequence provide numbered steps in this shape:
    - **Trigger** — what causes this sequence to run (event, schedule, request)
    - **Responsible function** — who performs it
-   - **Steps** — numbered, imperative, each independently verifiable
+   - **Steps** — numbered, imperative, each independently verifiable; write them as a Markdown numbered list, one step per line, with a blank line before the list, never run together in one paragraph
    - **Record produced** — the artefact that evidences execution
    - **Controls satisfied** — SCF control identifiers in square brackets
 

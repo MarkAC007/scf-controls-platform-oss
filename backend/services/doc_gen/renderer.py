@@ -19,6 +19,7 @@ import re
 from datetime import datetime, timezone
 from typing import Optional
 
+from .step_lists import normalise_inline_steps
 from .three_layer import strip_markers
 
 # The Word walker lives in its own module -- this file already carries the
@@ -29,6 +30,24 @@ from .three_layer import strip_markers
 from .docx_renderer import render_docx  # noqa: F401  (re-export)
 
 logger = logging.getLogger(__name__)
+
+
+def presentable_markdown(content: str, *, keep_markers: bool = False) -> str:
+    """The document text as every renderer should see it.
+
+    The one place content is prepared for a person: the in-app reader
+    (:func:`markdown_to_reader_fragment`), the HTML, PDF and Word exports (all
+    via :func:`markdown_to_html`) and the Markdown export
+    (:func:`export_markdown`) each start here, so a presentation fix made here
+    reaches all four and they cannot disagree. Stored content is never
+    rewritten; the editor keeps showing what was generated or typed.
+
+    Markers are stripped (unless the caller is the marker-keeping preview),
+    then one-line numbered step runs become real lists -- see
+    :mod:`services.doc_gen.step_lists` (#1403).
+    """
+    body = content if keep_markers else strip_markers(content)
+    return normalise_inline_steps(body)
 
 #: Print stylesheet. ``__FOOTER__`` and ``__RUNHEAD__`` are substituted with
 #: ``str.replace`` rather than %-formatting, because the stylesheet contains
@@ -299,7 +318,7 @@ def markdown_to_html(
     """
     import markdown as md
 
-    body = content if include_markers else strip_markers(content)
+    body = presentable_markdown(content, keep_markers=include_markers)
     html_body = md.markdown(
         _neutralise_raw_html(body),
         # No attr_list. It lets the Markdown source set arbitrary attributes on
@@ -375,7 +394,7 @@ def markdown_to_reader_fragment(content: str, sections) -> str:
             output_format="html5",
         )
 
-    body = strip_markers(content)
+    body = presentable_markdown(content)
     parsed = flatten_sections(parse_markdown_sections(body))
 
     # Which heading belongs to which stored row, matched by identity. The id
@@ -568,7 +587,7 @@ def _css_string(value: str) -> str:
 
 def export_markdown(content: str, *, title: str = "") -> str:
     """Markdown export — markers stripped, title prepended if absent."""
-    body = strip_markers(content).strip()
+    body = presentable_markdown(content).strip()
     if title and not body.startswith("# "):
         return f"# {title}\n\n{body}\n"
     return body + "\n"

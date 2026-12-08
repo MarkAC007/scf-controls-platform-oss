@@ -1636,6 +1636,10 @@ export type DeficiencySource =
 export interface Deficiency {
   id: string
   organization_id: string
+  /** Its number in the organisation, 1, 2, … (DEF-0001). */
+  deficiency_number?: number | null
+  /** The short id people use: "DEF-0031". */
+  display_id?: string | null
   title: string
   description?: string | null
   priority: ActionItemPriority

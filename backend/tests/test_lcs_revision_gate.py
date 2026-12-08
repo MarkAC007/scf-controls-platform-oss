@@ -3,8 +3,8 @@
 
 The playbook asks for an approved revision of the organisation's control set.
 The platform already keeps one: the SoA, whose approval is an admin act that
-is recorded with the approver, and which falls back to review the moment its
-text changes. The journey gate for that step is the R1 vocabulary:
+is recorded with the approver, and which falls back to draft the moment its
+text changes (#1404: the approval is void until it is requested and signed again). The journey gate for that step is the R1 vocabulary:
 
     {"type": "documents_approved", "generator": "soa", "min_count": 1}
 
@@ -14,7 +14,8 @@ existed once":
 
 * a draft or in-review SoA is not a revision;
 * only an admin can approve one, and the approver is recorded;
-* an edit to an approved SoA re-opens the gate until it is approved again;
+* an edit to an approved SoA re-opens the gate until it is approved again
+  (requested, then signed by a named admin, #1405);
 * a published SoA still counts.
 
 Everything written runs inside a transaction that is rolled back.
@@ -37,6 +38,7 @@ from models import (
     DocumentTransition,
     GeneratedDocument,
     Organization,
+    OrganizationMember,
     User,
 )
 from services import journey as journey_service
@@ -52,11 +54,12 @@ def test_the_lcs_check_is_well_formed():
     assert journey_service.check_param_problem(LCS_CHECK) is None
 
 
-def test_every_edit_path_takes_an_approved_document_back_to_review():
+def test_every_edit_path_takes_an_approved_document_back_to_draft():
     # Section edits and regeneration both route through transition_on_edit;
     # a sign-off granted against different text is not a sign-off for this one.
-    assert lifecycle.transition_on_edit("approved") == "in_review"
-    assert lifecycle.transition_on_edit("published") == "in_review"
+    # Since #1404 the edit starts a new draft (the published copy stays live).
+    assert lifecycle.transition_on_edit("approved") == "draft"
+    assert lifecycle.transition_on_edit("published") == "draft"
 
 
 def test_only_an_admin_may_approve():
@@ -145,8 +148,13 @@ async def _gate(db, org):
 
 
 async def _move(db, org, doc, to_status, membership):
+    # Approving signs (#1405): attestation and a typed name are required.
+    signature = (
+        {"attestation": True, "signature_name": membership.user.email}
+        if to_status == "approved" else {}
+    )
     return await documents_api.transition_document(
-        org.id, doc.id, documents_api.TransitionRequest(to_status=to_status),
+        org.id, doc.id, documents_api.TransitionRequest(to_status=to_status, **signature),
         _request(), membership, db,
     )
 
@@ -158,7 +166,11 @@ class TestApprovedSoaIsTheRevision:
     @pytest_asyncio.fixture
     async def world(self, db, no_commit):
         org = await _org(db)
-        admin = _membership(org, await _user(db), "admin")
+        admin_user = await _user(db)
+        # Approvers are the organisation's admins by membership (#1405).
+        db.add(OrganizationMember(organization_id=org.id, user_id=admin_user.id, role="admin"))
+        await db.flush()
+        admin = _membership(org, admin_user, "admin")
         editor = _membership(org, await _user(db), "editor")
         doc, section_ids = await _soa(db, org)
         return SimpleNamespace(org=org, admin=admin, editor=editor, doc=doc, section_ids=section_ids)
@@ -207,7 +219,7 @@ class TestApprovedSoaIsTheRevision:
             documents_api.SectionEditRequest(content="Controls in scope, revised."),
             _request(), world.editor, db,
         )
-        assert out["lifecycle_status"] == "in_review"
+        assert out["lifecycle_status"] == "draft"
         assert (await _gate(db, world.org))["met"] is False
 
         reopened = (await db.execute(select(DocumentTransition.trigger).where(
@@ -217,6 +229,7 @@ class TestApprovedSoaIsTheRevision:
         assert reopened == ["edit"]
 
         # Re-approval makes the edited text the current revision.
+        await _move(db, world.org, world.doc, "in_review", world.editor)
         await _move(db, world.org, world.doc, "approved", world.admin)
         assert (await _gate(db, world.org))["met"] is True
 

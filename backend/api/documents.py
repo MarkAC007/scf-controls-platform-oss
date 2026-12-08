@@ -32,6 +32,8 @@ from celery_app import celery_app
 from database import get_db
 from models import (
     DocGenSettings,
+    DocumentApprovalRequest,
+    DocumentPublication,
     DocumentSection,
     DocumentTransition,
     DocumentVersion,
@@ -49,7 +51,7 @@ from services.evidence_document_snapshots import (
     refresh_linked_snapshots,
     schedule_assessments,
 )
-from services.doc_gen import lifecycle, scopes
+from services.doc_gen import lifecycle, scopes, signoff
 from services.doc_gen.licence import (
     ACKNOWLEDGEMENT_TEXT,
     LICENCE_TEXT_VERSION,
@@ -281,6 +283,25 @@ class DocumentDetail(DocumentSummary):
     merged_content: str
     sections: List[SectionOut] = []
     available_transitions: List[Dict[str, str]] = []
+    #: Sign-off (#1405): what the current user may do next, the open approval
+    #: request, the admins who could be asked, and the record as it stands.
+    available_actions: Dict[str, Any] = {}
+    approval_request: Optional[Dict[str, Any]] = None
+    approver_candidates: List[Dict[str, Any]] = []
+    signoff: Optional[Dict[str, Any]] = None
+    #: Live publication (#1404): the published copy that stays live while a
+    #: new draft is worked on. ``next_version_label`` is what the draft will be
+    #: published as; ``changed_since_publication`` counts sections edited
+    #: after the live copy was published.
+    live_publication: Optional[Dict[str, Any]] = None
+    next_version_label: Optional[str] = None
+    changed_since_publication: Optional[int] = None
+    #: sha256 of the stored text an approver would sign now -- the fingerprint
+    #: the sign dialog shows, and the one approving records.
+    content_sha256: Optional[str] = None
+    #: True when ``merged_content`` is the live publication rather than the
+    #: working copy -- a viewer looking at a document with a draft open.
+    showing_publication: bool = False
 
 
 class SectionEditRequest(BaseModel):
@@ -322,8 +343,32 @@ class GeneratedSectionOut(BaseModel):
 
 
 class TransitionRequest(BaseModel):
+    """The original lifecycle door, kept for existing callers (the MCP server).
+
+    It enforces the sign-off rules too: moving to ``in_review`` opens an
+    approval request (``approver_user_ids`` optional, default every admin who
+    did not prepare the document), and moving to ``approved`` needs
+    ``attestation`` and ``signature_name``.
+    """
     to_status: str
     reason: Optional[str] = None
+    approver_user_ids: Optional[List[UUID]] = None
+    attestation: Optional[bool] = None
+    signature_name: Optional[str] = None
+
+
+class ApprovalRequestIn(BaseModel):
+    approver_user_ids: List[UUID]
+    note: Optional[str] = Field(None, max_length=4000)
+
+
+class RequestChangesIn(BaseModel):
+    reason: str = Field(..., max_length=4000)
+
+
+class ApproveIn(BaseModel):
+    attestation: bool
+    signature_name: str = Field(..., max_length=255)
 
 
 class SettingsOut(BaseModel):
@@ -338,6 +383,7 @@ class SettingsOut(BaseModel):
     acknowledgement_text: str
     document_profile: str = "granular"
     profiles: List[ProfileInfo] = []
+    allow_self_approval: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -345,6 +391,7 @@ class SettingsUpdate(BaseModel):
     derivative_generators_enabled: Optional[bool] = None
     acknowledge_licence: bool = False
     document_profile: Optional[str] = None
+    allow_self_approval: Optional[bool] = None
 
 
 # ---------------------------------------------------------------------------
@@ -355,6 +402,38 @@ class SettingsUpdate(BaseModel):
 def _actor_id(membership: OrgMembership) -> Optional[UUID]:
     db_id = membership.user.db_id
     return UUID(db_id) if db_id else None
+
+
+def _actor(membership: OrgMembership) -> "signoff.Actor":
+    return signoff.Actor(
+        user_id=_actor_id(membership), email=membership.user.email, role=membership.role
+    )
+
+
+async def _viewer_publication(
+    db: AsyncSession, membership: OrgMembership, document: GeneratedDocument
+) -> Optional[DocumentPublication]:
+    """The live publication a viewer is served instead of the working copy.
+
+    A viewer reads the organisation's policy, not somebody's draft of the next
+    one: while a published document is being reworked, viewers keep getting
+    the published text (#1404). Editors and admins see both.
+    """
+    if membership.role != "viewer" or document.lifecycle_status == lifecycle.STATUS_PUBLISHED:
+        return None
+    return await signoff.live_publication(db, document)
+
+
+async def _snapshot_allowed(db: AsyncSession, document: GeneratedDocument) -> bool:
+    """Linked evidence keeps the published copy while a draft is worked on.
+
+    With a live publication, only publishing writes a new snapshot; edits and
+    review steps on the draft do not. A document never published keeps the old
+    behaviour (every change snapshots).
+    """
+    if document.lifecycle_status == lifecycle.STATUS_PUBLISHED:
+        return True
+    return await signoff.live_publication(db, document) is None
 
 
 async def _load_document(
@@ -796,6 +875,7 @@ async def get_settings(
         acknowledgement_text=ACKNOWLEDGEMENT_TEXT,
         document_profile=_profile_of(settings).name,
         profiles=_profile_infos(),
+        allow_self_approval=bool(settings and settings.allow_self_approval),
     )
 
 
@@ -832,6 +912,7 @@ async def update_settings(
         "derivative_generators_enabled": settings.derivative_generators_enabled,
         "licence_acknowledged": settings.licence_acknowledged_at is not None,
         "document_profile": settings.document_profile,
+        "allow_self_approval": settings.allow_self_approval,
     })
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -884,6 +965,10 @@ async def update_settings(
         # purging them would destroy an organisation's approved ISMS.
         settings.document_profile = payload.document_profile
 
+    if payload.allow_self_approval is not None:
+        # #1405. Recorded in the audit row below like every other switch here.
+        settings.allow_self_approval = payload.allow_self_approval
+
     await create_audit_entry(
         db,
         organization_id=membership.organization_id,
@@ -899,6 +984,7 @@ async def update_settings(
             "licence_acknowledged": settings.licence_acknowledged_at is not None,
             "licence_text_version": settings.licence_text_version,
             "document_profile": settings.document_profile,
+            "allow_self_approval": settings.allow_self_approval,
         }),
         action_source=detect_action_source(request),
     )
@@ -1032,9 +1118,11 @@ async def get_document(
         document.id
     )
     profile = _profile_of(await _get_settings(db, membership.organization_id))
+    viewer_pub = await _viewer_publication(db, membership, document)
     detail = DocumentDetail(
         **_summary(document, stats, stale, profile).model_dump(),
-        merged_content=_operative_markdown(document),
+        merged_content=_operative_markdown(document, viewer_pub),
+        showing_publication=viewer_pub is not None,
         sections=[
             SectionOut(
                 section_id=s.section_id, heading_text=s.heading_text,
@@ -1051,8 +1139,53 @@ async def get_document(
         available_transitions=lifecycle.available_transitions(
             document.lifecycle_status, membership.role
         ),
+        **(await _signoff_fields(db, membership, document)),
     )
     return detail
+
+
+async def _signoff_fields(
+    db: AsyncSession, membership: OrgMembership, document: GeneratedDocument
+) -> Dict[str, Any]:
+    """The #1404/#1405 additions to the document detail, in one place."""
+    actor = _actor(membership)
+    actions = await signoff.available_actions(db, document, actor)
+    req = await signoff.open_request(db, document)
+    live = await signoff.live_publication(db, document)
+
+    candidates: List[Dict[str, Any]] = []
+    if actions["can_request_approval"]:
+        allow_self = bool(actions["allow_self_approval"])
+        preps = await signoff.preparers(db, document, requester_id=actor.user_id)
+        for user in await signoff.org_admins(db, document.organization_id):
+            is_you = actor.user_id is not None and user.id == actor.user_id
+            prepared = user.id in preps
+            candidates.append({
+                "user_id": str(user.id),
+                "email": user.email,
+                "name": user.display_name or user.email,
+                "is_you": is_you,
+                "is_preparer": prepared,
+                "eligible": allow_self or not prepared,
+            })
+
+    changed: Optional[int] = None
+    if live is not None and document.lifecycle_status != lifecycle.STATUS_PUBLISHED:
+        changed = sum(
+            1 for s in document.sections
+            if s.human_edited and s.edited_at is not None and s.edited_at > live.published_at
+        )
+
+    return {
+        "available_actions": actions,
+        "approval_request": await signoff.describe_request(db, req),
+        "approver_candidates": candidates,
+        "signoff": await signoff.describe_signoff(db, document),
+        "live_publication": await signoff.describe_publication(db, live),
+        "next_version_label": await signoff.next_publication_label(db, document),
+        "changed_since_publication": changed,
+        "content_sha256": signoff.content_sha256(document.merged_content),
+    }
 
 
 @router.put("/organizations/{org_id}/documents/{document_id}/sections/{section_id:path}")
@@ -1089,6 +1222,11 @@ async def edit_section(
     section = next((s for s in document.sections if s.section_id == section_id), None)
     if section is None:
         raise HTTPException(status_code=404, detail="Section not found")
+    await _refuse_edit_under_review(db, document)
+
+    # Before anything is written: the body as sent, so line numbers match the
+    # editor's (and the MCP caller's) own numbering.
+    _refuse_structural_body(payload.content)
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     new_content = payload.content.rstrip()
@@ -1103,7 +1241,9 @@ async def edit_section(
 
     # Rebuild the operative document from the stored layers so what the reader
     # sees and what the sections table records can never disagree.
-    document.merged_content = _rebuild_merged(document)
+    document.merged_content = _rebuild_merged(
+        document, generated=await generated_layer_markdown(db, document)
+    )
     document.updated_at = now
 
     next_status = lifecycle.transition_on_edit(document.lifecycle_status)
@@ -1115,7 +1255,11 @@ async def edit_section(
             actor_user_id=_actor_id(membership),
             actor_email=membership.user.email,
             trigger="edit",
-            reason="Document edited after approval",
+            reason=(
+                "Document edited after publication: new draft; the published copy stays live"
+                if document.lifecycle_status == lifecycle.STATUS_PUBLISHED
+                else "Document edited after approval: approval void"
+            ),
         ))
         document.lifecycle_status = next_status
 
@@ -1133,11 +1277,24 @@ async def edit_section(
         action_source=detect_action_source(request),
     )
     # A linked document is evidence: write this version into every
-    # evidence item it is linked to (services/evidence_document_snapshots).
-    snapshotted = await _snapshot_linked(db, membership, document, request)
+    # evidence item it is linked to (services/evidence_document_snapshots) --
+    # unless a published copy is live, which the evidence keeps (#1404).
+    snapshotted = (
+        await _snapshot_linked(db, membership, document, request)
+        if await _snapshot_allowed(db, document) else []
+    )
     await db.commit()
     await schedule_assessments(membership.organization_id, snapshotted)
     return {"ok": True, "lifecycle_status": document.lifecycle_status}
+
+
+async def _refuse_edit_under_review(db: AsyncSession, document: GeneratedDocument) -> None:
+    """An open approval request locks the text the approvers were asked to sign."""
+    if (
+        document.lifecycle_status == lifecycle.STATUS_IN_REVIEW
+        and await signoff.open_request(db, document) is not None
+    ):
+        raise HTTPException(status_code=409, detail="Withdraw the approval request to edit.")
 
 
 
@@ -1164,7 +1321,11 @@ async def _snapshot_linked(
         ),
     )
 
-def _operative_markdown(document: GeneratedDocument) -> str:
+def _operative_markdown(
+    document: GeneratedDocument,
+    publication: Optional[DocumentPublication] = None,
+    signoff_record: Optional[Dict[str, Any]] = None,
+) -> str:
     """The document's text as a reader should see it, right now.
 
     The generator writes the Document Control table once, at generation, and it
@@ -1184,23 +1345,132 @@ def _operative_markdown(document: GeneratedDocument) -> str:
     Every path that hands document text to a person goes through here -- detail,
     preview, and all four exports -- so they cannot disagree with each other
     either.
+
+    With ``publication`` it is that published copy instead (#1404), its Document
+    Control status reading Published, and ``signoff_record`` appends the
+    Prepared / Approved / Published table the PDF and Word exports carry.
     """
+    if publication is not None:
+        text = lifecycle.apply_lifecycle_status(
+            publication.merged_content, lifecycle.STATUS_PUBLISHED
+        )
+        return _with_signoff_block(text, signoff_record) if signoff_record else text
     return lifecycle.apply_lifecycle_status(
         document.merged_content, document.lifecycle_status
     )
 
 
+#: The machine-readable ``code`` of a 422 refusing a section body. The editor
+#: keys its inline error (and the "Turn heading into bold" fix) off these.
+SECTION_BODY_HEADING = "section_body_heading"
+SECTION_BODY_UNCLOSED_FENCE = "section_body_unclosed_fence"
+
+
+def _quoted(text: str, limit: int = 120) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def section_body_refusal(content: str, *, stored: bool = False) -> Optional[Dict[str, Any]]:
+    """Why ``content`` cannot be a section body, as a 422 detail, or ``None``.
+
+    A section body is a body: the heading comes from the outline. A heading
+    line inside it becomes a section of its own on the next parse, which no
+    row owns, and the document's sections and numbering drift out of step
+    (#1406). An unclosed code fence does the same to every heading after it.
+    Both are refused rather than repaired: silently rewriting a person's text
+    is not a save.
+
+    ``stored`` words the advice for text that is already saved (``keep_mine``
+    re-affirms an existing edit; it has nothing new to correct).
+    """
+    from services.doc_gen.section_parser import (
+        heading_lines_in_body,
+        unclosed_fence_in_body,
+    )
+
+    fix_by_editing = " Edit the section to change it, then save." if stored else ""
+    headings = heading_lines_in_body(content)
+    if headings:
+        first = headings[0]
+        return {
+            "code": SECTION_BODY_HEADING,
+            "line": first.line,
+            "text": first.text,
+            "message": (
+                f'Line {first.line} is a heading ("{_quoted(first.text)}"). '
+                "The section heading comes from the outline; use bold text "
+                "for sub-labels." + fix_by_editing
+            ),
+        }
+    fence = unclosed_fence_in_body(content)
+    if fence is not None:
+        return {
+            "code": SECTION_BODY_UNCLOSED_FENCE,
+            "line": fence.line,
+            "text": fence.text,
+            "message": (
+                f"Line {fence.line} opens a code block that is never closed "
+                f'("{_quoted(fence.text)}"). Close it with a matching fence '
+                "line, or the rest of the document would be read as code."
+                + fix_by_editing
+            ),
+        }
+    return None
+
+
+def _refuse_structural_body(content: str, *, stored: bool = False) -> None:
+    refusal = section_body_refusal(content, stored=stored)
+    if refusal is not None:
+        raise HTTPException(status_code=422, detail=refusal)
+
+
+async def generated_layer_markdown(
+    db: AsyncSession, document: GeneratedDocument
+) -> Optional[str]:
+    """The generated layer the operative document was merged from.
+
+    That is the ``DocumentVersion`` numbered ``document.generation_version``:
+    the pipeline writes that snapshot and ``merged_content`` in the same
+    transaction. ``None`` when there is no such snapshot or it cannot be read,
+    and the caller then falls back to rebuilding around the operative
+    document, as before -- a save must not fail because history is missing.
+    """
+    try:
+        snapshot = (await db.execute(
+            select(DocumentVersion).where(
+                DocumentVersion.document_id == document.id,
+                DocumentVersion.version == document.generation_version,
+            )
+        )).scalar_one_or_none()
+        return await _version_markdown(snapshot) if snapshot is not None else None
+    except HTTPException:
+        # An unreadable blob is a 503 for a reader asking for the generated
+        # text; for a save it only means the legacy rebuild applies.
+        return None
+
+
 def _rebuild_merged(
     document: GeneratedDocument,
     overrides: Optional[Dict[str, str]] = None,
+    generated: Optional[str] = None,
 ) -> str:
     """Reassemble the operative document from its stored layers.
 
-    The current merged content supplies the skeleton — headings, ordering,
-    preamble — and every section carrying an edit contributes its body. Bodies
-    only: a human editing a section must not be able to renumber the document
-    out from under the next regeneration, because section identity is derived
-    from headings.
+    With ``generated`` -- the generated layer, from
+    :func:`generated_layer_markdown` -- the document is rebuilt from that
+    snapshot plus the human layer
+    (:func:`~services.doc_gen.three_layer.rebuild_operative_document`). The
+    previous ``merged_content`` supplies nothing structural, so one bad edit
+    cannot lodge in the skeleton, and saving the same body twice gives the same
+    bytes (#1406).
+
+    Without it (no snapshot, or one that shares no section with the rows) the
+    legacy rebuild below runs: the current merged content supplies the
+    skeleton -- headings, ordering, preamble -- and every section carrying an
+    edit contributes its body. Bodies only: a human editing a section must not
+    be able to renumber the document out from under the next regeneration,
+    because section identity is derived from headings.
 
     ``overrides`` substitutes a body for a section that carries no human edit.
     Exactly one caller needs it: ``take_generated`` clears the human layer and
@@ -1214,7 +1484,26 @@ def _rebuild_merged(
         pair_sections_to_headings,
         parse_markdown_sections,
     )
-    from services.doc_gen.three_layer import build_merged_document
+    from services.doc_gen.three_layer import (
+        build_merged_document,
+        rebuild_operative_document,
+    )
+
+    if generated:
+        generated_ids = {
+            s.section_id
+            for s in flatten_sections(parse_markdown_sections(generated))
+        }
+        if any(s.section_id in generated_ids for s in document.sections):
+            return rebuild_operative_document(
+                generated, document.merged_content, document.sections, overrides
+            )
+        logger.warning(
+            "doc_gen: generated version %s of document %s shares no section "
+            "with its rows; rebuilding around the operative document",
+            document.generation_version,
+            document.id,
+        )
 
     human_edits = {
         s.section_id: s.edited_content
@@ -1483,6 +1772,7 @@ async def resolve_document_section(
     section = next((s for s in document.sections if s.section_id == section_id), None)
     if section is None:
         raise HTTPException(status_code=404, detail="Section not found")
+    await _refuse_edit_under_review(db, document)
 
     choice = payload.choice
     prior_status = section.status
@@ -1500,11 +1790,17 @@ async def resolve_document_section(
             ),
         )
 
+    if choice == "keep_mine" and section.edited_content:
+        # Keeping an edit re-affirms its text; an edit saved before the body
+        # guard existed may carry a heading line, which must not be kept.
+        _refuse_structural_body(section.edited_content, stored=True)
+
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     removed = False
 
     if choice in ("keep_mine", "take_generated"):
         generated_body: Optional[str] = None
+        generated_layer: Optional[str] = None
         if choice == "take_generated":
             snapshot = (await db.execute(
                 select(DocumentVersion)
@@ -1529,6 +1825,10 @@ async def resolve_document_section(
                     ),
                 )
             generated_body = parsed.content
+            if snapshot.version == document.generation_version:
+                generated_layer = markdown
+        else:
+            generated_layer = await generated_layer_markdown(db, document)
 
         row = {
             "status": section.status,
@@ -1549,6 +1849,7 @@ async def resolve_document_section(
         document.merged_content = _rebuild_merged(
             document,
             overrides={section_id: generated_body} if generated_body is not None else None,
+            generated=generated_layer,
         )
 
     elif choice == "keep":
@@ -1629,8 +1930,12 @@ async def resolve_document_section(
         action_source=detect_action_source(request),
     )
     # A linked document is evidence: write this version into every
-    # evidence item it is linked to (services/evidence_document_snapshots).
-    snapshotted = await _snapshot_linked(db, membership, document, request)
+    # evidence item it is linked to (services/evidence_document_snapshots) --
+    # unless a published copy is live, which the evidence keeps (#1404).
+    snapshotted = (
+        await _snapshot_linked(db, membership, document, request)
+        if await _snapshot_allowed(db, document) else []
+    )
     await db.commit()
     await schedule_assessments(membership.organization_id, snapshotted)
 
@@ -1655,50 +1960,15 @@ async def resolve_document_section(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/organizations/{org_id}/documents/{document_id}/transition")
-async def transition_document(
-    org_id: UUID,
-    document_id: UUID,
-    payload: TransitionRequest,
+async def _apply_lifecycle_step(
+    db: AsyncSession,
+    membership: OrgMembership,
+    document: GeneratedDocument,
     request: Request,
-    membership: OrgMembership = Depends(require_org_role("viewer")),
-    db: AsyncSession = Depends(get_db),
-):
-    """Move a document through its lifecycle.
-
-    The role requirement is per transition, not per endpoint: submitting for
-    review needs editor, approving and publishing need admin. Enforcing it here
-    rather than in the dependency is what lets one endpoint serve the whole
-    state machine while still refusing an editor's attempt to approve their own
-    document.
-    """
-    document = await _load_document(db, document_id, membership.organization_id,
-                                    with_sections=False)
-    try:
-        lifecycle.validate_transition(
-            document.lifecycle_status, payload.to_status, membership.role
-        )
-    except lifecycle.TransitionError as exc:
-        # 403 when the transition is legal but the role is insufficient,
-        # 409 when the transition itself is not permitted from this state.
-        status_code = 403 if lifecycle.can_transition(
-            document.lifecycle_status, payload.to_status
-        ) else 409
-        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
-
-    from_status = document.lifecycle_status
-    document.lifecycle_status = payload.to_status
-    document.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
-
-    db.add(DocumentTransition(
-        document_id=document.id,
-        from_status=from_status,
-        to_status=payload.to_status,
-        actor_user_id=_actor_id(membership),
-        actor_email=membership.user.email,
-        trigger="manual",
-        reason=payload.reason,
-    ))
+    from_status: str,
+    action: str,
+) -> Dict[str, Any]:
+    """Audit, snapshot, commit, notify: the tail every lifecycle step shares."""
     await create_audit_entry(
         db,
         organization_id=membership.organization_id,
@@ -1708,22 +1978,245 @@ async def transition_document(
         changed_by_user_id=_actor_id(membership),
         field_name="lifecycle_status",
         old_value=from_status,
-        new_value=payload.to_status,
+        new_value=document.lifecycle_status,
         action_source=detect_action_source(request),
     )
-    # A linked document is evidence: write this version into every
-    # evidence item it is linked to (services/evidence_document_snapshots).
-    snapshotted = await _snapshot_linked(db, membership, document, request)
+    # A linked document is evidence: write this version into every evidence
+    # item it is linked to -- unless a published copy is live and this step is
+    # not the publish that replaces it (#1404).
+    snapshotted = (
+        await _snapshot_linked(db, membership, document, request)
+        if await _snapshot_allowed(db, document) else []
+    )
     await db.commit()
     await schedule_assessments(membership.organization_id, snapshotted)
     return {
         "ok": True,
+        "action": action,
         "from_status": from_status,
-        "to_status": payload.to_status,
+        "to_status": document.lifecycle_status,
         "available_transitions": lifecycle.available_transitions(
-            payload.to_status, membership.role
+            document.lifecycle_status, membership.role
         ),
     }
+
+
+async def _notify_approvers(
+    db: AsyncSession,
+    membership: OrgMembership,
+    document: GeneratedDocument,
+    approval: DocumentApprovalRequest,
+) -> None:
+    """In-app notification (and e-mail where the user wants it) to each approver.
+
+    Uses the shared notification writer; it commits on its own, so this runs
+    after the request is committed and can never roll it back. Never raises.
+    """
+    try:
+        from services.notifications import _emit, _get_user_name
+
+        requester = await _get_user_name(db, _actor_id(membership))
+        message = f'{requester} asked you to approve "{document.title}"'
+        if approval.note:
+            message += f': "{approval.note[:200]}"'
+        await _emit(
+            db,
+            notification_type="document_approval_requested",
+            reference_type="document",
+            reference_id=document.id,
+            organization_id=membership.organization_id,
+            message=message,
+            recipient_ids=[UUID(str(u)) for u in approval.approver_user_ids or []],
+            email_subject=f'Approval requested: {document.title}',
+        )
+    except Exception as exc:  # noqa: BLE001 -- a notification must not fail the request
+        logger.warning("Approval notifications not sent for document %s: %s", document.id, exc)
+
+
+def _signoff_http(exc: "signoff.SignoffError") -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@router.post("/organizations/{org_id}/documents/{document_id}/transition")
+async def transition_document(
+    org_id: UUID,
+    document_id: UUID,
+    payload: TransitionRequest,
+    request: Request,
+    membership: OrgMembership = Depends(require_org_role("viewer")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Move a document through its lifecycle (the original, generic door).
+
+    Kept for existing callers, including the MCP server, and held to the same
+    sign-off rules as the dedicated endpoints below, because it calls the same
+    functions (:mod:`services.doc_gen.signoff`):
+
+    - ``-> in_review`` opens an approval request. ``approver_user_ids`` names
+      the approvers; omitted, every admin who did not prepare the document is
+      asked. ``reason`` becomes the note.
+    - ``in_review -> draft`` is a withdrawal from the requester, or a request
+      for changes (``reason`` required) from a named approver.
+    - ``in_review -> approved`` needs ``attestation: true`` and
+      ``signature_name``, from an admin named on the request who did not
+      prepare the document (unless the organisation allows self-approval).
+    - ``approved -> published`` is any admin who did not prepare it (same
+      exception), and writes the live publication.
+    - ``approved -> draft`` voids the approval.
+
+    403 when the rule is about who you are, 409 when it is about the state the
+    document is in, 422 when something required is missing.
+    """
+    document = await _load_document(db, document_id, membership.organization_id,
+                                    with_sections=False)
+    actor = _actor(membership)
+    from_status = document.lifecycle_status
+    to_status = payload.to_status
+    opened: Optional[DocumentApprovalRequest] = None
+    action = "transition"
+    try:
+        # Legality and the role floor first, so the old 403/409 split holds.
+        signoff._check(document, to_status, actor)
+        if to_status == lifecycle.STATUS_IN_REVIEW:
+            opened = await signoff.request_approval(
+                db, document, actor, payload.approver_user_ids, payload.reason
+            )
+            action = "request_approval"
+        elif from_status == lifecycle.STATUS_IN_REVIEW and to_status == lifecycle.STATUS_DRAFT:
+            req = await signoff.open_request(db, document)
+            if req is None or (actor.user_id is not None and req.requested_by_user_id == actor.user_id):
+                await signoff.withdraw(db, document, actor)
+                action = "withdraw"
+            else:
+                await signoff.request_changes(
+                    db, document, actor, payload.reason or "Changes requested"
+                )
+                action = "request_changes"
+        elif to_status == lifecycle.STATUS_APPROVED:
+            await signoff.approve(db, document, actor, payload.attestation, payload.signature_name)
+            action = "approve"
+        elif to_status == lifecycle.STATUS_PUBLISHED:
+            await signoff.publish(db, document, actor)
+            action = "publish"
+        else:
+            await signoff.return_to_draft(db, document, actor, payload.reason)
+            action = "return_to_draft"
+    except signoff.SignoffError as exc:
+        raise _signoff_http(exc) from exc
+
+    result = await _apply_lifecycle_step(db, membership, document, request, from_status, action)
+    if opened is not None:
+        await _notify_approvers(db, membership, document, opened)
+    return result
+
+
+@router.post("/organizations/{org_id}/documents/{document_id}/approval-request")
+async def request_document_approval(
+    org_id: UUID,
+    document_id: UUID,
+    payload: ApprovalRequestIn,
+    request: Request,
+    membership: OrgMembership = Depends(require_org_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ask named admins to approve and sign (#1405). ``draft`` or ``published`` -> ``in_review``."""
+    document = await _load_document(db, document_id, membership.organization_id,
+                                    with_sections=False)
+    from_status = document.lifecycle_status
+    try:
+        opened = await signoff.request_approval(
+            db, document, _actor(membership), payload.approver_user_ids, payload.note
+        )
+    except signoff.SignoffError as exc:
+        raise _signoff_http(exc) from exc
+    result = await _apply_lifecycle_step(
+        db, membership, document, request, from_status, "request_approval")
+    await _notify_approvers(db, membership, document, opened)
+    return result
+
+
+@router.post("/organizations/{org_id}/documents/{document_id}/approval-request/withdraw")
+async def withdraw_document_approval(
+    org_id: UUID,
+    document_id: UUID,
+    request: Request,
+    membership: OrgMembership = Depends(require_org_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    """The requester takes the request back: ``in_review`` -> ``draft``."""
+    document = await _load_document(db, document_id, membership.organization_id,
+                                    with_sections=False)
+    from_status = document.lifecycle_status
+    try:
+        await signoff.withdraw(db, document, _actor(membership))
+    except signoff.SignoffError as exc:
+        raise _signoff_http(exc) from exc
+    return await _apply_lifecycle_step(db, membership, document, request, from_status, "withdraw")
+
+
+@router.post("/organizations/{org_id}/documents/{document_id}/approval-request/request-changes")
+async def request_document_changes(
+    org_id: UUID,
+    document_id: UUID,
+    payload: RequestChangesIn,
+    request: Request,
+    membership: OrgMembership = Depends(require_org_role("admin")),
+    db: AsyncSession = Depends(get_db),
+):
+    """A named approver sends it back with a reason: ``in_review`` -> ``draft``."""
+    document = await _load_document(db, document_id, membership.organization_id,
+                                    with_sections=False)
+    from_status = document.lifecycle_status
+    try:
+        await signoff.request_changes(db, document, _actor(membership), payload.reason)
+    except signoff.SignoffError as exc:
+        raise _signoff_http(exc) from exc
+    return await _apply_lifecycle_step(
+        db, membership, document, request, from_status, "request_changes")
+
+
+@router.post("/organizations/{org_id}/documents/{document_id}/approve")
+async def approve_document(
+    org_id: UUID,
+    document_id: UUID,
+    payload: ApproveIn,
+    request: Request,
+    membership: OrgMembership = Depends(require_org_role("admin")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Approve and sign: attestation, typed name, and a sha256 of the text approved."""
+    document = await _load_document(db, document_id, membership.organization_id,
+                                    with_sections=False)
+    from_status = document.lifecycle_status
+    try:
+        await signoff.approve(
+            db, document, _actor(membership), payload.attestation, payload.signature_name
+        )
+    except signoff.SignoffError as exc:
+        raise _signoff_http(exc) from exc
+    return await _apply_lifecycle_step(db, membership, document, request, from_status, "approve")
+
+
+@router.post("/organizations/{org_id}/documents/{document_id}/publish")
+async def publish_document(
+    org_id: UUID,
+    document_id: UUID,
+    request: Request,
+    membership: OrgMembership = Depends(require_org_role("admin")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Publish the approved text as the new live publication (#1404)."""
+    document = await _load_document(db, document_id, membership.organization_id,
+                                    with_sections=False)
+    from_status = document.lifecycle_status
+    try:
+        publication = await signoff.publish(db, document, _actor(membership))
+    except signoff.SignoffError as exc:
+        raise _signoff_http(exc) from exc
+    result = await _apply_lifecycle_step(db, membership, document, request, from_status, "publish")
+    result["publication_id"] = str(publication.id)
+    result["version_label"] = publication.version_label
+    return result
 
 
 @router.get("/organizations/{org_id}/documents/{document_id}/history")
@@ -1751,6 +2244,22 @@ async def document_history(
         .where(DocumentVersion.document_id == document.id)
         .order_by(DocumentVersion.version)
     )).scalars().all()
+    requests = (await db.execute(
+        select(DocumentApprovalRequest)
+        .where(
+            DocumentApprovalRequest.document_id == document.id,
+            DocumentApprovalRequest.organization_id == membership.organization_id,
+        )
+        .order_by(DocumentApprovalRequest.created_at)
+    )).scalars().all()
+    publications = (await db.execute(
+        select(DocumentPublication)
+        .where(
+            DocumentPublication.document_id == document.id,
+            DocumentPublication.organization_id == membership.organization_id,
+        )
+        .order_by(DocumentPublication.publication_number)
+    )).scalars().all()
     return {
         "transitions": [
             {
@@ -1758,9 +2267,17 @@ async def document_history(
                 "actor_email": t.actor_email, "reason": t.reason,
                 "trigger": t.trigger,
                 "created_at": t.created_at.isoformat() if t.created_at else None,
+                # Sign-off record (#1405): present on approval rows.
+                "actor_role": t.actor_role,
+                "attestation": t.attestation,
+                "signature_name": t.signature_name,
+                "content_sha256": t.content_sha256,
+                "self_approved": bool(t.self_approved),
             }
             for t in transitions
         ],
+        "approval_requests": [await signoff.describe_request(db, r) for r in requests],
+        "publications": [await signoff.describe_publication(db, p) for p in publications],
         "versions": [
             {
                 "version": v.version, "model_id": v.model_id,
@@ -1794,6 +2311,9 @@ async def export_document(
     org_id: UUID,
     document_id: UUID,
     format: str = Query("md", pattern="^(md|pdf|html|docx)$"),
+    publication: Optional[str] = Query(
+        None, description="A publication id, or 'live', to export a published copy (#1404)."
+    ),
     membership: OrgMembership = Depends(require_org_role("viewer")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1809,8 +2329,16 @@ async def export_document(
     document = await _load_document(db, document_id, membership.organization_id,
                                     with_sections=False)
 
+    # Which copy: an asked-for publication, else the live one for a viewer
+    # while a draft is open, else the working copy.
+    pub = await _requested_publication(db, membership, document, publication)
+    record = (
+        await signoff.describe_publication(db, pub)
+        if pub is not None and format in ("pdf", "docx") else None
+    )
+
     if format == "md":
-        body = export_markdown(_operative_markdown(document), title=document.title)
+        body = export_markdown(_operative_markdown(document, pub), title=document.title)
         return Response(
             content=body,
             media_type="text/markdown; charset=utf-8",
@@ -1823,7 +2351,7 @@ async def export_document(
     if format == "html":
         from services.doc_gen.renderer import markdown_to_html
         return Response(
-            content=markdown_to_html(_operative_markdown(document), title=document.title),
+            content=markdown_to_html(_operative_markdown(document, pub), title=document.title),
             media_type="text/html; charset=utf-8",
         )
 
@@ -1835,7 +2363,7 @@ async def export_document(
     if format == "docx":
         from services.doc_gen.renderer import render_docx
         return Response(
-            content=render_docx(_operative_markdown(document), title=document.title),
+            content=render_docx(_operative_markdown(document, pub, record), title=document.title),
             media_type=(
                 "application/vnd.openxmlformats-officedocument"
                 ".wordprocessingml.document"
@@ -1881,15 +2409,19 @@ async def export_document(
         part
         for part in (
             type_label,
-            f"Version {display_doc_version(document.generation_version)}" if document.generation_version else "",
-            (document.lifecycle_status or "").replace("_", " ").title(),
+            (
+                f"Version {pub.version_label}" if pub else
+                f"Version {display_doc_version(document.generation_version)}"
+                if document.generation_version else ""
+            ),
+            "Published" if pub else (document.lifecycle_status or "").replace("_", " ").title(),
         )
         if part
     )
 
     try:
         pdf = render_pdf(
-            _operative_markdown(document),
+            _operative_markdown(document, pub, record),
             title=document.title,
             organisation=org_name,
             subtitle=subtitle,
@@ -1931,6 +2463,9 @@ async def preview_document(
 
     document = await _load_document(db, document_id, membership.organization_id,
                                     with_sections=True)
+    viewer_pub = await _viewer_publication(db, membership, document)
+    if viewer_pub is not None:
+        return _publication_preview(document, viewer_pub)
     return {
         "html": markdown_to_reader_fragment(
             _operative_markdown(document), document.sections
@@ -1938,3 +2473,103 @@ async def preview_document(
         "title": document.title,
         "lifecycle_status": document.lifecycle_status,
     }
+
+
+@router.get("/organizations/{org_id}/documents/{document_id}/publications/{publication_id}/preview")
+async def preview_publication(
+    org_id: UUID,
+    document_id: UUID,
+    publication_id: str,
+    membership: OrgMembership = Depends(require_org_role("viewer")),
+    db: AsyncSession = Depends(get_db),
+):
+    """The reader fragment for one published copy (``live`` for the live one)."""
+    document = await _load_document(db, document_id, membership.organization_id,
+                                    with_sections=True)
+    pub = await _requested_publication(db, membership, document, publication_id)
+    if pub is None:
+        raise HTTPException(status_code=404, detail="Publication not found")
+    return _publication_preview(document, pub)
+
+
+def _publication_preview(document: GeneratedDocument, pub: DocumentPublication) -> Dict[str, Any]:
+    """Same renderer as the working copy. Section rows are passed as plain
+    ``unchanged`` stand-ins: the reader still gets ids for its contents rail,
+    but none of the draft's merge state is painted onto the published text."""
+    from types import SimpleNamespace
+
+    from services.doc_gen.renderer import markdown_to_reader_fragment
+
+    rows = [
+        SimpleNamespace(
+            section_id=s.section_id, heading_text=s.heading_text,
+            heading_level=s.heading_level, ordinal=s.ordinal,
+            status="unchanged", control_ids=s.control_ids or [],
+        )
+        for s in document.sections
+    ]
+    return {
+        "html": markdown_to_reader_fragment(_operative_markdown(document, pub), rows),
+        "title": pub.title,
+        "lifecycle_status": lifecycle.STATUS_PUBLISHED,
+        "publication_id": str(pub.id),
+        "version_label": pub.version_label,
+    }
+
+
+async def _requested_publication(
+    db: AsyncSession,
+    membership: OrgMembership,
+    document: GeneratedDocument,
+    requested: Optional[str],
+) -> Optional[DocumentPublication]:
+    """Resolve ``?publication=<id|live>``; a viewer falls back to the live copy."""
+    if requested:
+        if requested == "live":
+            pub = await signoff.live_publication(db, document)
+        else:
+            try:
+                pub = await signoff.get_publication(db, document, UUID(requested))
+            except ValueError:
+                raise HTTPException(status_code=422, detail="publication must be an id or 'live'")
+        if pub is None:
+            raise HTTPException(status_code=404, detail="Publication not found")
+        return pub
+    return await _viewer_publication(db, membership, document)
+
+
+def _with_signoff_block(markdown: str, record: Optional[Dict[str, Any]]) -> str:
+    """Append the Prepared / Approved / Published record to an exported publication.
+
+    Appended as an ordinary Markdown table so the PDF and Word renderers need
+    no change. Self-approval is said in words, so an auditor sees it.
+    """
+    if not record:
+        return markdown
+
+    def day(value: Optional[str]) -> str:
+        return value[:16].replace("T", " ") if value else ""
+
+    approved = record.get("approved_by_name") or record.get("approved_by_email") or ""
+    if record.get("signature_name"):
+        approved += f' · signed "{record["signature_name"]}"'
+    if record.get("self_approved"):
+        approved += " · Self-approved"
+    rows = [
+        ("Prepared", record.get("prepared_by_name") or record.get("prepared_by_email") or "", ""),
+        ("Approved", approved, day(record.get("approved_at"))),
+        ("Published", record.get("published_by_name") or record.get("published_by_email") or "",
+         day(record.get("published_at"))),
+    ]
+    lines = [
+        "",
+        f"## Sign-off record · v{record.get('label', '')}",
+        "",
+        "| Step | By | When |",
+        "| --- | --- | --- |",
+        *(f"| {step} | {who.replace('|', '/')} | {when} |" for step, who, when in rows),
+        "",
+        f"Text sha256: `{record.get('content_sha256', '')}`",
+        "",
+    ]
+    return markdown.rstrip() + "\n" + "\n".join(lines)

@@ -176,9 +176,9 @@ describe('leaving the tasks tab', () => {
     expect(readAppLocation(left).tab).toBe('evidence')
   })
 
-  it('the tasks tab owns exactly the item and the eight list params', () => {
+  it('the tasks tab owns exactly the item, full and the eight list params', () => {
     expect([...(TAB_OWNED_PARAMS.tasks ?? [])].sort()).toEqual(
-      ['dir', 'q', 'scope', 'sort', 'status', 'task', 'team', 'type', 'view'].sort()
+      ['dir', 'full', 'q', 'scope', 'sort', 'status', 'task', 'team', 'type', 'view'].sort()
     )
   })
 })

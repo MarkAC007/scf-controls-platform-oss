@@ -128,7 +128,7 @@ describe('TasksPage list — grouped by how soon the work is due', () => {
     // No due date is not urgent: it waits with Later.
     expect(titlesIn('Later')).toEqual(['Quarterly policy review', 'Undated inventory'])
 
-    const counts = [...document.querySelectorAll('.tasks-group-count')].map(el => el.textContent)
+    const counts = [...document.querySelectorAll('.work-list-group-count')].map(el => el.textContent)
     expect(counts).toEqual(['2', '1', '2', '2'])
   })
 
@@ -397,7 +397,7 @@ describe('TasksPage list — the Created column', () => {
     rows = [task('1', 'Created late in the evening', 'not_started', inDays(30), { created_at: '2026-12-05T02:00:00Z' })]
 
     renderPage()
-    const row = (await screen.findByText('Created late in the evening')).closest('.tasks-row') as HTMLElement
+    const row = (await screen.findByText('Created late in the evening')).closest('.work-list-row') as HTMLElement
     expect(row.querySelector('.tasks-created-date')).toHaveTextContent('Dec 4, 2026')
   })
 })

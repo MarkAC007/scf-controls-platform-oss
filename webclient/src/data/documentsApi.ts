@@ -191,10 +191,100 @@ export interface TransitionOption {
   label: string
 }
 
+/** What the signed-in user may do next (#1405). Reasons are shown as titles. */
+export interface SignoffActions {
+  can_edit: boolean
+  edit_blocked_reason: string | null
+  can_request_approval: boolean
+  can_withdraw: boolean
+  can_request_changes: boolean
+  can_approve: boolean
+  approve_blocked_reason: string | null
+  can_publish: boolean
+  publish_blocked_reason: string | null
+  you_prepared: boolean
+  allow_self_approval: boolean
+}
+
+export interface ApprovalRequest {
+  id: string
+  status: 'open' | 'approved' | 'changes_requested' | 'withdrawn'
+  requested_by_user_id: string | null
+  requested_by_email: string | null
+  requested_by_name: string | null
+  approvers: Array<{ user_id: string; email: string | null; name: string | null }>
+  note: string | null
+  resolution_reason: string | null
+  created_at: string | null
+  resolved_at: string | null
+  resolved_by_email: string | null
+}
+
+export interface ApproverCandidate {
+  user_id: string
+  email: string
+  name: string
+  is_you: boolean
+  is_preparer: boolean
+  eligible: boolean
+}
+
+export interface SignoffRecord {
+  prepared: { name: string | null; email: string | null; at: string | null } | null
+  approved: {
+    name: string | null
+    email: string | null
+    role: string | null
+    at: string | null
+    signature_name: string | null
+    content_sha256: string | null
+    self_approved: boolean
+  } | null
+  published: {
+    name: string | null
+    email: string | null
+    at: string | null
+    label: string
+    self_approved: boolean
+  } | null
+}
+
+/** A published copy (#1404). The live one stays live while a new draft is worked on. */
+export interface DocumentPublication {
+  id: string
+  publication_number: number
+  label: string
+  title: string
+  content_sha256: string
+  published_at: string | null
+  published_by_email: string | null
+  published_by_name: string | null
+  approved_at: string | null
+  approved_by_email: string | null
+  approved_by_name: string | null
+  signature_name: string | null
+  self_approved: boolean
+  prepared_by_email: string | null
+  prepared_by_name: string | null
+  superseded_at: string | null
+}
+
 export interface DocumentDetail extends DocumentSummary {
   merged_content: string
   sections: DocumentSection[]
   available_transitions: TransitionOption[]
+  /** Optional: an older backend omits the sign-off fields. */
+  available_actions?: SignoffActions
+  approval_request?: ApprovalRequest | null
+  approver_candidates?: ApproverCandidate[]
+  signoff?: SignoffRecord | null
+  live_publication?: DocumentPublication | null
+  next_version_label?: string | null
+  changed_since_publication?: number | null
+  /** True when merged_content is the live publication (a viewer, draft open). */
+  showing_publication?: boolean
+  /** sha256 of the text an approver signs now. */
+  content_sha256?: string | null
 }
 
 export interface DocGenSettings {
@@ -210,6 +300,8 @@ export interface DocGenSettings {
   /** Optional: an older backend omits both and is treated as granular. */
   document_profile?: string
   profiles?: DocumentProfile[]
+  /** #1405: a preparer may approve and publish their own document. */
+  allow_self_approval?: boolean
 }
 
 export interface GenerationRequestItem {
@@ -284,7 +376,14 @@ export interface DocumentHistory {
     reason: string | null
     trigger: string
     created_at: string | null
+    actor_role?: string | null
+    attestation?: boolean | null
+    signature_name?: string | null
+    content_sha256?: string | null
+    self_approved?: boolean
   }>
+  approval_requests?: ApprovalRequest[]
+  publications?: DocumentPublication[]
   versions: Array<{
     version: number
     model_id: string | null
@@ -318,8 +417,27 @@ async function fetchWithAuthRetry(
   return response
 }
 
-async function errorMessageFrom(response: Response): Promise<string> {
+/**
+ * A non-OK response. `detail` keeps an object detail as sent, so a caller can
+ * act on its machine-readable fields (see `sectionBodyRefusal`); `message` is
+ * always the human sentence, so every existing `error.message` reader is
+ * unchanged.
+ */
+export class DocApiError extends Error {
+  status: number
+  detail: Record<string, unknown> | null
+
+  constructor(message: string, status: number, detail: Record<string, unknown> | null) {
+    super(message)
+    this.name = 'DocApiError'
+    this.status = status
+    this.detail = detail
+  }
+}
+
+async function errorFrom(response: Response): Promise<DocApiError> {
   let message = `API Error: ${response.status} ${response.statusText}`
+  let objectDetail: Record<string, unknown> | null = null
   try {
     const body = await response.json()
     const detail = body.detail
@@ -327,11 +445,44 @@ async function errorMessageFrom(response: Response): Promise<string> {
       message = detail
     } else if (Array.isArray(detail)) {
       message = detail.map((e: { msg?: string }) => e.msg || 'Validation error').join('; ')
+    } else if (detail && typeof detail === 'object') {
+      objectDetail = detail as Record<string, unknown>
+      if (typeof objectDetail.message === 'string') message = objectDetail.message
     }
   } catch {
     // non-JSON error body — keep status text
   }
-  return message
+  return new DocApiError(message, response.status, objectDetail)
+}
+
+async function errorMessageFrom(response: Response): Promise<string> {
+  return (await errorFrom(response)).message
+}
+
+/**
+ * Why the backend refused a section body (#1406): a heading line, or a code
+ * fence the body never closes. `line` counts from 1, as the editor does.
+ */
+export interface SectionBodyRefusal {
+  code: 'section_body_heading' | 'section_body_unclosed_fence'
+  line: number
+  text: string
+  message: string
+}
+
+const SECTION_BODY_CODES = new Set(['section_body_heading', 'section_body_unclosed_fence'])
+
+/** The refusal carried by a save or keep-mine error, or `null` for any other error. */
+export function sectionBodyRefusal(error: unknown): SectionBodyRefusal | null {
+  if (!(error instanceof DocApiError) || error.status !== 422 || !error.detail) return null
+  const { code, line, text } = error.detail
+  if (typeof code !== 'string' || !SECTION_BODY_CODES.has(code)) return null
+  return {
+    code: code as SectionBodyRefusal['code'],
+    line: typeof line === 'number' ? line : 0,
+    text: typeof text === 'string' ? text : '',
+    message: error.message,
+  }
 }
 
 async function docFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
@@ -346,7 +497,7 @@ async function docFetch<T>(endpoint: string, options: RequestInit = {}): Promise
     })
   )
   if (!response.ok) {
-    throw new Error(await errorMessageFrom(response))
+    throw await errorFrom(response)
   }
   return response.json()
 }
@@ -391,6 +542,7 @@ export async function updateDocGenSettings(
     derivative_generators_enabled?: boolean
     acknowledge_licence?: boolean
     document_profile?: string
+    allow_self_approval?: boolean
   }
 ): Promise<DocGenSettings> {
   return docFetch(`/organizations/${orgId}/documents/settings`, {
@@ -554,6 +706,65 @@ export async function transitionDocument(
   })
 }
 
+export interface LifecycleStepResult {
+  ok: boolean
+  action: string
+  from_status: string
+  to_status: string
+  available_transitions: TransitionOption[]
+  publication_id?: string
+  version_label?: string
+}
+
+function signoffPost(orgId: string, documentId: string, path: string, body?: unknown) {
+  return docFetch<LifecycleStepResult>(`/organizations/${orgId}/documents/${documentId}/${path}`, {
+    method: 'POST',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
+/** Ask named admins to approve and sign: draft (or published) -> in review. */
+export function requestApproval(
+  orgId: string,
+  documentId: string,
+  approverUserIds: string[],
+  note: string,
+) {
+  return signoffPost(orgId, documentId, 'approval-request', {
+    approver_user_ids: approverUserIds,
+    note: note || null,
+  })
+}
+
+export function withdrawApproval(orgId: string, documentId: string) {
+  return signoffPost(orgId, documentId, 'approval-request/withdraw')
+}
+
+export function requestChanges(orgId: string, documentId: string, reason: string) {
+  return signoffPost(orgId, documentId, 'approval-request/request-changes', { reason })
+}
+
+export function approveDocument(orgId: string, documentId: string, signatureName: string) {
+  return signoffPost(orgId, documentId, 'approve', {
+    attestation: true,
+    signature_name: signatureName,
+  })
+}
+
+export function publishDocument(orgId: string, documentId: string) {
+  return signoffPost(orgId, documentId, 'publish')
+}
+
+export async function previewPublication(
+  orgId: string,
+  documentId: string,
+  publication: string,
+): Promise<{ html: string; title: string; lifecycle_status: LifecycleStatus; version_label: string }> {
+  return docFetch(
+    `/organizations/${orgId}/documents/${documentId}/publications/${encodeURIComponent(publication)}/preview`,
+  )
+}
+
 export async function getDocumentHistory(
   orgId: string,
   documentId: string
@@ -577,10 +788,13 @@ export async function downloadDocument(
   orgId: string,
   documentId: string,
   format: ExportFormat,
-  fallbackName: string
+  fallbackName: string,
+  /** A publication id or 'live' exports that published copy (#1404). */
+  publication?: string
 ): Promise<void> {
+  const pub = publication ? `&publication=${encodeURIComponent(publication)}` : ''
   const response = await fetchWithAuthRetry((bearer) =>
-    fetch(`${API_BASE_URL}/organizations/${orgId}/documents/${documentId}/export?format=${format}`, {
+    fetch(`${API_BASE_URL}/organizations/${orgId}/documents/${documentId}/export?format=${format}${pub}`, {
       headers: { Authorization: `Bearer ${bearer}` },
     })
   )

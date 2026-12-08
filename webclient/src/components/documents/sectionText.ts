@@ -210,3 +210,32 @@ export function sliceSections(
 
   return { bodies, unmatched }
 }
+
+/**
+ * Turn every heading line of a section body into a bold line (#1406).
+ *
+ * A section body cannot carry headings — the heading comes from the outline,
+ * and the backend refuses a save with one. This is the editor's one-click fix:
+ * `### 5.1 Receipt` becomes `**5.1 Receipt**`. Same line rules as
+ * `parseHeadings` (and `section_parser.demote_heading_lines`): fenced code is
+ * left alone, and a heading that is already bold is not wrapped twice.
+ */
+export function demoteHeadingLines(body: string): string {
+  let inFence = false
+  return (body || '')
+    .split('\n')
+    .map((line) => {
+      if (/^(`{3,}|~{3,})/.test(line.trimStart())) {
+        inFence = !inFence
+        return line
+      }
+      if (inFence) return line
+      const match = /^(#{1,6})\s+(.+)$/.exec(line)
+      if (!match) return line
+      const text = match[2].trim()
+      return text.startsWith('**') && text.endsWith('**') && text.length > 4
+        ? text
+        : `**${text}**`
+    })
+    .join('\n')
+}

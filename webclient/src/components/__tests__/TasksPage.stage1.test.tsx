@@ -435,7 +435,7 @@ describe('TasksPage — New task', () => {
     try {
       const user = userEvent.setup()
       await createThroughTheForm(user)
-      const row = (await screen.findByText('Brand new task')).closest('.tasks-row')
+      const row = (await screen.findByText('Brand new task')).closest('.work-list-row')
       expect(row).not.toBeNull()
       // The group still pages: the rest stay behind "Show more".
       expect(screen.queryByText('Later task 30')).toBeNull()
@@ -451,7 +451,7 @@ describe('TasksPage — New task', () => {
     try {
       const user = userEvent.setup()
       await createThroughTheForm(user)
-      const card = (await screen.findByText('Brand new task')).closest('.tasks-card')
+      const card = (await screen.findByText('Brand new task')).closest('.work-card')
       expect(card).not.toBeNull()
       expect(screen.queryByText('Later task 30')).toBeNull()
     } finally {

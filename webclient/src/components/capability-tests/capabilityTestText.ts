@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { CapabilityTestResult, CapabilityTestType } from '../../types'
+import type { StatusTone } from '../kit/statusTone'
 
 export { RESULT_LABELS, TEST_TYPE_LABELS } from '../../data/domainLabels'
 
 export const TEST_TYPES: CapabilityTestType[] = ['incident_response', 'continuity', 'other']
 
 export const RESULTS: CapabilityTestResult[] = ['passed', 'passed_with_findings', 'failed']
+
+/** A result as the kit's tones, for its pill: a record's outcome, not a stage it moves through. */
+export const RESULT_TONES: Record<CapabilityTestResult, StatusTone> = {
+  passed: 'done',
+  passed_with_findings: 'action',
+  failed: 'failed',
+}
 
 /**
  * Why `result` cannot stand with this many findings, or null: the server's

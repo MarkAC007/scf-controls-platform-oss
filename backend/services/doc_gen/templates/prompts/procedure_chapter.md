@@ -20,7 +20,7 @@ A policy says what must be true. This chapter says who does what, when, and what
 - For each sequence give, in this order:
   - **Trigger** — what causes the sequence to run (an event, a schedule, a request)
   - **Responsible function** — who performs it
-  - **Steps** — numbered, imperative, each independently verifiable
+  - **Steps** — numbered, imperative, each independently verifiable; write them as a Markdown numbered list, one step per line, with a blank line before the list, never run together in one paragraph
   - **Record produced** — the artefact that evidences execution
   - **Controls satisfied** — SCF control identifiers in square brackets, e.g. [{example_id}]
 - End with a final "#### Records and Verification" subsection: a Markdown table with columns Record | Owner function | How a reviewer verifies it, one row per record the sequences produce, with the check derived from the assessment objectives.

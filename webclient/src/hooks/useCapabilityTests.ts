@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getCapabilityTest, listCapabilityTests } from '../data/apiClient'
 import type { CapabilityTest, CapabilityTestFilters } from '../types'
@@ -42,24 +41,4 @@ export function latestTestDay(now: Date = new Date()): string {
   const local = localIsoDate(now)
   const server = now.toISOString().slice(0, 10)
   return server < local ? server : local
-}
-
-/**
- * The test a finding's link names (`?test=`), kept in step with the address:
- * read on arrival and on Back or Forward, and dropped on leaving the tab, so
- * returning through the sidebar does not reopen it. `readItem` reads it from
- * a search string; App, which owns the URL, supplies it, defined once so the
- * listener is too.
- */
-export function useFocusTestFromUrl(activeTab: string, readItem: (search: string) => string | null): string | null {
-  const [item, setItem] = useState<string | null>(() => readItem(window.location.search))
-  useEffect(() => {
-    if (activeTab !== 'capability-tests') setItem(null)
-  }, [activeTab])
-  useEffect(() => {
-    const onPopState = () => setItem(readItem(window.location.search))
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
-  }, [readItem])
-  return item
 }

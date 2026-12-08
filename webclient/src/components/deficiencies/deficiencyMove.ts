@@ -20,11 +20,11 @@
  * version it was refused at so a later change clears it.
  */
 import { useEffect, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { toast } from 'react-hot-toast'
 import { updateDeficiency } from '../../data/apiClient'
 import { useConfirm, type ConfirmOptions } from '../../contexts/ConfirmContext'
-import { invalidateDeficiencies, isOpenDeficiency } from '../../hooks/useDeficiencies'
+import { deficienciesRoot, invalidateDeficiencies, isOpenDeficiency } from '../../hooks/useDeficiencies'
 import type { ActionItemStatus, Deficiency } from '../../types'
 import { STATUS_LABELS, cancelConfirm, reopenConfirm } from './deficiencyText'
 
@@ -42,6 +42,22 @@ export function planMove(d: Pick<Deficiency, 'title' | 'status'>, target: Action
   return { kind: 'write', confirm: null, done: `Moved to ${STATUS_LABELS[target]}` }
 }
 
+/**
+ * Moves a deficiency in every cached list at once, before the server answers. Returns the way
+ * back: the lists as they were, to put back if the server refuses.
+ */
+async function moveInCache(client: QueryClient, orgId: string, id: string, status: ActionItemStatus) {
+  const lists = [...deficienciesRoot(orgId), 'list']
+  // A refetch already on its way would land the old status on top of the move.
+  await client.cancelQueries({ queryKey: lists })
+  const before = client.getQueriesData<Deficiency[]>({ queryKey: lists })
+  client.setQueriesData<Deficiency[]>({ queryKey: lists }, rows =>
+    rows?.map(row => (row.id === id ? { ...row, status } : row)))
+  return () => {
+    for (const [key, rows] of before) client.setQueryData(key, rows)
+  }
+}
+
 interface Refusal {
   updatedAt: string
   message: string
@@ -56,7 +72,17 @@ interface Refusal {
  * Moves on different rows run side by side: each row has its own busy flag
  * and its own refusal. A second move of a row already being written is ignored.
  */
-export function useDeficiencyMove(organizationId: string, rows: Deficiency[], onComplete: (d: Deficiency) => void) {
+export function useDeficiencyMove(
+  organizationId: string,
+  rows: Deficiency[],
+  onComplete: (d: Deficiency) => void,
+  /**
+   * Move the card or row at once, before the server answers, and put it back (with a toast) if
+   * the server refuses: the board and list of the Deficiencies page. Off, nothing moves before the
+   * server agrees.
+   */
+  { optimistic = false }: { optimistic?: boolean } = {},
+) {
   const queryClient = useQueryClient()
   const confirm = useConfirm()
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set())
@@ -105,6 +131,7 @@ export function useDeficiencyMove(organizationId: string, rows: Deficiency[], on
     if (inFlight.current.has(d.id)) return false
     setBusy(d.id, true)
     clearError(d)
+    const undo = optimistic ? await moveInCache(queryClient, organizationId, d.id, target) : null
     try {
       // The status alone: the audit log records one change, of `status`.
       await updateDeficiency(organizationId, d.id, { status: target })
@@ -112,6 +139,10 @@ export function useDeficiencyMove(organizationId: string, rows: Deficiency[], on
       toast.success(plan.done)
       return true
     } catch (err) {
+      if (undo) {
+        undo()
+        toast.error(`"${d.title}" stayed ${STATUS_LABELS[d.status]}: ${err instanceof Error ? err.message : 'the change was refused'}`)
+      }
       // The row may have changed while the question was open: pin the
       // refusal to the version on screen now, or it would never show.
       const current = rowsRef.current.find((x) => x.id === d.id) ?? d
@@ -127,5 +158,5 @@ export function useDeficiencyMove(organizationId: string, rows: Deficiency[], on
     }
   }
 
-  return { move, isBusy, errorFor, clearError }
+  return { move, isBusy, busyIds, errorFor, clearError }
 }

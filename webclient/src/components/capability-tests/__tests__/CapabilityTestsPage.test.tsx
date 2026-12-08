@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useState } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ConfirmProvider } from '../../../__tests__/confirmDialog'
 
 import CapabilityTestsPage from '../CapabilityTestsPage'
 import type { CapabilityTest, Deficiency } from '../../../types'
@@ -65,17 +68,38 @@ const FINDINGS = [
   finding({ id: 'f-2', title: 'Backups untested', status: 'completed', retest_note: 'Restored' }),
 ]
 
-function renderPage(props: Partial<Parameters<typeof CapabilityTestsPage>[0]> = {}) {
+/** The page with App's part played: the open test (`?test=`) and its full-page flag. */
+function Harness({ initial = null, onOpenFinding }: { initial?: string | null; onOpenFinding?: (id: string) => void }) {
+  const [item, setItem] = useState<string | null>(initial)
+  const [full, setFull] = useState(false)
+  return (
+    <CapabilityTestsPage
+      organizationId="org-one"
+      testItem={item}
+      testFull={full}
+      onTestItemChange={setItem}
+      onTestFullChange={setFull}
+      onOpenFinding={onOpenFinding}
+    />
+  )
+}
+
+function renderPage(props: { initial?: string | null; onOpenFinding?: (id: string) => void } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <CapabilityTestsPage organizationId="org-one" {...props} />
+      <ConfirmProvider>
+        <Harness {...props} />
+      </ConfirmProvider>
     </QueryClientProvider>,
   )
   return { client }
 }
 
 const stat = (id: string) => screen.getByTestId(id)
+/** Opens a test from its row's title, as a click anywhere on the row does. */
+const openTest = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const sheet = (title: string) => screen.findByRole('dialog', { name: title })
 
 describe('CapabilityTestsPage (PIG R11)', () => {
   beforeEach(() => {
@@ -113,17 +137,23 @@ describe('CapabilityTestsPage (PIG R11)', () => {
   it('asks the server for a type, and filters the result and search on the list', async () => {
     renderPage()
     await screen.findByText('Ransomware tabletop')
-    fireEvent.click(screen.getByRole('radio', { name: 'Continuity' }))
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'continuity' } })
     await waitFor(() => expect(api.listCapabilityTests).toHaveBeenCalledWith('org-one', { test_type: 'continuity' }))
     await waitFor(() => expect(screen.queryByText('Ransomware tabletop')).toBeNull())
     expect(screen.getByText('DR failover')).toBeInTheDocument()
     // The counts stay the whole record's.
     expect(stat('capability-stat-total')).toHaveTextContent('3')
 
-    // Back to every type (the unchecked "All" is TYPE's), then passed only.
-    fireEvent.click(screen.getByRole('radio', { name: 'All', checked: false }))
-    fireEvent.click(screen.getAllByRole('radio', { name: 'Passed' })[0])
-    await waitFor(() => expect(screen.queryByText('DR failover')).toBeNull())
+    // Back to every type, then passed only, from the filter and from its count.
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: '' } })
+    await screen.findByText('Ransomware tabletop')
+    fireEvent.change(screen.getByLabelText('Result'), { target: { value: 'passed' } })
+    expect(screen.queryByText('DR failover')).toBeNull()
+    expect(screen.getByText('Phishing drill')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Result'), { target: { value: '' } })
+    fireEvent.click(stat('capability-stat-passed'))
+    expect(stat('capability-stat-passed')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('DR failover')).toBeNull()
     expect(screen.getByText('Phishing drill')).toBeInTheDocument()
   })
 
@@ -137,49 +167,49 @@ describe('CapabilityTestsPage (PIG R11)', () => {
     expect(screen.getByText('No capability tests match these filters.')).toBeInTheDocument()
   })
 
-  it("opens a test's details: scenario, outcome, who recorded it on the server's day, and its findings with their root cause", async () => {
+  it("opens a test's details: scenario, outcome, who recorded it on the server's day, and its findings on a board", async () => {
     renderPage()
     await screen.findByText('Ransomware tabletop')
-    const toggle = screen.getByRole('button', { name: 'Details of "Ransomware tabletop"' })
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    openTest('Ransomware tabletop')
+    const panel = await sheet('Ransomware tabletop')
 
-    const row = screen.getByTestId('capability-test-t-1')
-    await within(row).findByText('No out-of-band comms')
+    await within(panel).findByText('No out-of-band comms')
     expect(api.getCapabilityTest).toHaveBeenCalledWith('org-one', 't-1')
-    expect(row).toHaveTextContent('A scenario')
-    expect(row).toHaveTextContent('An outcome')
+    expect(panel).toHaveTextContent('A scenario')
+    expect(panel).toHaveTextContent('An outcome')
     // 23:30 UTC on the 1st is the server's 1st, whatever the reader's zone.
-    expect(row).toHaveTextContent('Oct 1, 2026 by Ann')
-    expect(row).toHaveTextContent('Root cause. Plan assumed email')
-    expect(within(row).getByText('Backups untested')).toBeInTheDocument()
+    expect(panel).toHaveTextContent('Oct 1, 2026 by Ann')
+    expect(within(panel).getByText('Backups untested')).toBeInTheDocument()
+    // The findings are a deficiency board, a column per status.
+    expect(panel.querySelector('.capability-findings-board [data-card-id="f-2"]')?.closest('[data-board-column]'))
+      .toHaveAttribute('data-board-column', 'completed')
     // The finding is on its own test: no link back to it.
-    expect(within(row).queryByRole('link', { name: /open its test/ })).toBeNull()
+    expect(within(panel).queryAllByRole('link').some((a) => a.getAttribute('href')?.includes('test='))).toBe(false)
   })
 
   it('says a recorder who is not a member is outside the organisation, mid-sentence', async () => {
     api.getOrgMembers.mockResolvedValue([])
     renderPage()
     await screen.findByText('Phishing drill')
-    fireEvent.click(screen.getByRole('button', { name: 'Details of "Phishing drill"' }))
-    await screen.findByText('No findings recorded.')
-    expect(screen.getByTestId('capability-test-t-3')).toHaveTextContent('Oct 1, 2026 by a user outside this organisation')
+    openTest('Phishing drill')
+    const panel = await sheet('Phishing drill')
+    await within(panel).findByText('No findings recorded.')
+    expect(panel).toHaveTextContent('Oct 1, 2026 by a user outside this organisation')
   })
 
   it('says when a test has no findings', async () => {
     renderPage()
     await screen.findByText('Phishing drill')
-    fireEvent.click(screen.getByRole('button', { name: 'Details of "Phishing drill"' }))
+    openTest('Phishing drill')
     expect(await screen.findByText('No findings recorded.')).toBeInTheDocument()
   })
 
   it('opens the test a finding links to', async () => {
-    renderPage({ focusTestId: 't-2' })
-    await screen.findByText('DR failover')
-    expect(screen.getByRole('button', { name: 'Details of "DR failover"' })).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('button', { name: 'Details of "Ransomware tabletop"' })).toHaveAttribute('aria-expanded', 'false')
+    renderPage({ initial: 't-2' })
+    const panel = await sheet('DR failover')
+    expect(within(panel).getByTestId('detail-sheet-position')).toHaveTextContent('of 3 in view')
     await waitFor(() => expect(api.getCapabilityTest).toHaveBeenCalledWith('org-one', 't-2'))
+    expect(api.getCapabilityTest).not.toHaveBeenCalledWith('org-one', 't-1')
   })
 
   it('opens the record, correct and add-finding forms for an editor', async () => {
@@ -189,25 +219,32 @@ describe('CapabilityTestsPage (PIG R11)', () => {
     expect(screen.getByRole('dialog', { name: 'Record capability test' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Correct "DR failover"' }))
+    openTest('DR failover')
+    let panel = await sheet('DR failover')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Correct record' }))
     expect(screen.getByRole('dialog', { name: 'Correct capability test' })).toBeInTheDocument()
     expect(screen.getByLabelText('Title')).toHaveValue('DR failover')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'DR failover' })).toBeNull())
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add finding to "Phishing drill"' }))
+    openTest('Phishing drill')
+    panel = await sheet('Phishing drill')
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Add finding' }))
     const dialog = screen.getByRole('dialog', { name: 'Add finding' })
     expect(dialog).toHaveTextContent('Phishing drill')
     // Recorded as passed: the finding corrects the result.
     expect(within(dialog).getByLabelText("The test's result becomes")).toBeInTheDocument()
   })
 
-  it("edits a finding with the deficiency's own form", async () => {
-    renderPage()
+  it('opens a finding as the deficiency it is', async () => {
+    const onOpenFinding = vi.fn()
+    renderPage({ onOpenFinding })
     await screen.findByText('Ransomware tabletop')
-    fireEvent.click(screen.getByRole('button', { name: 'Details of "Ransomware tabletop"' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit "No out-of-band comms"' }))
-    const dialog = screen.getByRole('dialog', { name: 'Edit deficiency' })
-    expect(within(dialog).getByLabelText('Root cause')).toHaveValue('Plan assumed email')
+    openTest('Ransomware tabletop')
+    const panel = await sheet('Ransomware tabletop')
+    fireEvent.click(await within(panel).findByRole('button', { name: 'No out-of-band comms' }))
+    expect(onOpenFinding).toHaveBeenCalledWith('f-1')
   })
 
   it('shows a viewer the record, without the actions', async () => {
@@ -215,12 +252,13 @@ describe('CapabilityTestsPage (PIG R11)', () => {
     renderPage()
     await screen.findByText('Ransomware tabletop')
     expect(screen.queryByRole('button', { name: 'Record test' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Correct / })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Add finding/ })).toBeNull()
     expect(screen.getByText('Only an editor or admin can record a test, correct one or add a finding.')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Details of "Ransomware tabletop"' }))
-    await screen.findByText('No out-of-band comms')
-    expect(screen.queryByRole('button', { name: 'Edit "No out-of-band comms"' })).toBeNull()
+    openTest('Ransomware tabletop')
+    const panel = await sheet('Ransomware tabletop')
+    await within(panel).findByText('No out-of-band comms')
+    expect(within(panel).queryByRole('button', { name: 'Correct record' })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Add finding' })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: /^Move / })).toBeNull()
   })
 
   it('names tests that share a title apart (N2)', async () => {
@@ -233,34 +271,27 @@ describe('CapabilityTestsPage (PIG R11)', () => {
     renderPage()
     await screen.findByText('Phishing drill')
     for (const name of [
-      'Details of "DR failover" (tested Oct 10, 2026)',
-      'Correct "DR failover" (tested Oct 1, 2026, 1 of 2)',
-      'Add finding to "DR failover" (tested Oct 1, 2026, 2 of 2)',
-      'Details of "Phishing drill"',
+      'DR failover (tested Oct 10, 2026)',
+      'DR failover (tested Oct 1, 2026, 1 of 2)',
+      'DR failover (tested Oct 1, 2026, 2 of 2)',
+      'Phishing drill',
     ]) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
-    const names = screen.getAllByRole('button', { name: /^Details of / }).map((b) => b.getAttribute('aria-label'))
+    const names = [...document.querySelectorAll('.work-list-title-btn')].map((b) => b.getAttribute('aria-label'))
+    expect(names).toHaveLength(4)
     expect(new Set(names).size).toBe(names.length)
   })
 
-  it('scrolls to a linked test once, not again when a filter hides and shows it (L4)', async () => {
-    // jsdom has no scrollIntoView; the page calls it only where it exists.
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
-    try {
-      renderPage({ focusTestId: 't-1' })
-      await screen.findByText('Ransomware tabletop')
-      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1))
-      expect(scroll.mock.contexts[0]).toBe(screen.getByTestId('capability-test-t-1'))
-      fireEvent.click(screen.getByRole('radio', { name: 'Continuity' }))
-      await waitFor(() => expect(screen.queryByText('Ransomware tabletop')).toBeNull())
-      fireEvent.click(screen.getByRole('radio', { name: 'All', checked: false }))
-      await screen.findByText('Ransomware tabletop')
-      expect(scroll).toHaveBeenCalledTimes(1)
-    } finally {
-      delete (Element.prototype as Partial<Element>).scrollIntoView
-    }
+  it('keeps a linked test open when a filter hides it (L4)', async () => {
+    renderPage({ initial: 't-1' })
+    const panel = await sheet('Ransomware tabletop')
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'continuity' } })
+    // The continuity list has loaded, and the open test is not in it.
+    await screen.findByTestId('capability-test-t-2')
+    expect(screen.queryByTestId('capability-test-t-1')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Ransomware tabletop' })).toBe(panel)
+    expect(within(panel).getByTestId('detail-sheet-position')).toHaveTextContent('— of 1 in view')
   })
 
   it('keeps the counts through a failed refresh, as the list keeps its rows (L5)', async () => {
@@ -278,9 +309,10 @@ describe('CapabilityTestsPage (PIG R11)', () => {
     api.getOrgMembers.mockRejectedValue(new Error('Members down'))
     renderPage()
     await screen.findByText('Phishing drill')
-    fireEvent.click(screen.getByRole('button', { name: 'Details of "Phishing drill"' }))
-    await screen.findByText('No findings recorded.')
-    expect(screen.getByTestId('capability-test-t-3')).toHaveTextContent('Oct 1, 2026 by someone')
+    openTest('Phishing drill')
+    const panel = await sheet('Phishing drill')
+    await within(panel).findByText('No findings recorded.')
+    expect(panel).toHaveTextContent('Oct 1, 2026 by someone')
   })
 
   it('says when the tests cannot be loaded', async () => {

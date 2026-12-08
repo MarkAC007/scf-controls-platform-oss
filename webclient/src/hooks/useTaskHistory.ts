@@ -15,11 +15,8 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { apiClient } from '../data/apiClient'
-import { TASK_AUDIT_ENTITY_TYPE } from '../data/taskHistory'
-import type { AuditLogEntry, AuditLogListResponse, Team } from '../types'
-
-/** The most rows the audit log returns in one page. */
-const HISTORY_PAGE = 200
+import { useEntityHistory } from '../components/kit/ActivityFeed'
+import type { AuditLogEntry, Team } from '../types'
 
 export interface TaskHistoryState {
   entries: AuditLogEntry[]
@@ -35,38 +32,9 @@ export function useTaskHistory(
   organizationId: string | null | undefined,
   taskId: string | null | undefined,
 ): TaskHistoryState {
-  const [entries, setEntries] = useState<AuditLogEntry[]>([])
-  const [failed, setFailed] = useState(false)
+  // The rows themselves: the kit's reader, the same one a deficiency's activity uses.
+  const { entries, failed, refresh } = useEntityHistory(organizationId, 'task', taskId)
   const [teamNames, setTeamNames] = useState<Map<string, string>>(new Map())
-  const [version, setVersion] = useState(0)
-
-  // Another task's lines must not sit under this one while its own are fetched.
-  useEffect(() => {
-    setEntries([])
-    setFailed(false)
-  }, [organizationId, taskId])
-
-  useEffect(() => {
-    if (!organizationId || !taskId) return
-    let cancelled = false
-    const query = new URLSearchParams({
-      entity_type: TASK_AUDIT_ENTITY_TYPE,
-      entity_id: taskId,
-      limit: String(HISTORY_PAGE),
-    })
-    apiClient
-      .get<AuditLogListResponse>(`/organizations/${organizationId}/audit-log?${query}`)
-      .then(response => {
-        if (cancelled) return
-        setEntries(Array.isArray(response?.entries) ? response.entries : [])
-        setFailed(false)
-      })
-      .catch(err => {
-        console.error('Failed to load the task history:', err)
-        if (!cancelled) setFailed(true)
-      })
-    return () => { cancelled = true }
-  }, [organizationId, taskId, version])
 
   useEffect(() => {
     if (!organizationId) {
@@ -89,7 +57,6 @@ export function useTaskHistory(
   }, [organizationId])
 
   const teamNameOf = useCallback((teamId: string) => teamNames.get(String(teamId)), [teamNames])
-  const refresh = useCallback(() => setVersion(v => v + 1), [])
 
   return { entries, teamNameOf, failed, refresh }
 }

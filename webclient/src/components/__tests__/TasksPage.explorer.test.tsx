@@ -365,11 +365,11 @@ describe('TasksPage — row display fields', () => {
 
     const overdue = screen.getByRole('region', { name: 'Overdue' })
     const row = within(overdue).getByText('Sign off quarterly review').closest('[role="listitem"]')
-    expect(row).toHaveClass('tasks-row--overdue')
+    expect(row).toHaveClass('work-list-row--overdue')
     expect(within(row as HTMLElement).getByText(/overdue/i)).toBeInTheDocument()
     // The one that is not late is not marked.
     const later = screen.getByText('Collect CloudTrail logs').closest('[role="listitem"]')
-    expect(later).not.toHaveClass('tasks-row--overdue')
+    expect(later).not.toHaveClass('work-list-row--overdue')
   })
 
   it('renders type badge for each row', async () => {
@@ -491,7 +491,7 @@ describe('TasksPage — row display fields', () => {
     await waitFor(() =>
       expect(within(teamCell('Collect CloudTrail logs')).getByText('Security Operations')).toBeInTheDocument()
     )
-    expect(document.querySelectorAll('.tasks-row-main').length).toBeGreaterThan(1)
+    expect(document.querySelectorAll('.work-list-row-main').length).toBeGreaterThan(1)
     // One row names a person (the test above); the others are with their team and say only that.
     expect(document.querySelectorAll('.tasks-row-assignee')).toHaveLength(1)
     expect(screen.queryByText('Unassigned')).not.toBeInTheDocument()

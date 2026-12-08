@@ -247,7 +247,7 @@ describe("TasksPage — won't do", () => {
     expect(within(row).getByText('Charlie task')).toBeInTheDocument()
     expect(within(row).getByRole('combobox', { name: 'Status of Charlie task' })).toHaveValue('wont_do')
     expect(within(row).queryByText(/overdue/i)).toBeNull()
-    expect(row).not.toHaveClass('tasks-row--overdue')
+    expect(row).not.toHaveClass('work-list-row--overdue')
   })
 
   it("offers Won't do in the row's status select", async () => {

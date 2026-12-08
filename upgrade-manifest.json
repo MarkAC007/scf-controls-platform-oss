@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": "1.13.0",
-  "released": "2026-12-08T13:10:27Z",
+  "version": "1.14.0",
+  "released": "2026-12-08T18:09:51Z",
   "min_upgradable_version": "0.0.0",
   "breaking": false,
   "required_stops": [],
-  "release_url": "https://github.com/MarkAC007/scf-controls-platform-oss/releases/tag/v1.13.0",
+  "release_url": "https://github.com/MarkAC007/scf-controls-platform-oss/releases/tag/v1.14.0",
   "summary": ".",
   "migration_range": [
     "20260119_000000_62bdef86f249_initial_schema",
@@ -122,7 +122,8 @@
     "20261205_090000_evidence_task_checklist",
     "20261208_100000_deficiency_numbers",
     "20261208_120000_evidence_document_links",
-    "20261208_140000_evidence_file_source_document"
+    "20261208_140000_evidence_file_source_document",
+    "20261208_160000_document_signoff_publications"
   ],
   "env_added": [],
   "min_compose_action": "rebuild"

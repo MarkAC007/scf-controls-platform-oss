@@ -44,6 +44,8 @@ const AUDIT_ENTITY_KINDS: Record<string, Exclude<AppDestination['kind'], 'contro
   vendor: 'vendor',
   system: 'system',
   evidence_collection_task: 'task',
+  deficiency: 'deficiency',
+  capability_test: 'capability-test',
 }
 
 function shortId(id: string): string {

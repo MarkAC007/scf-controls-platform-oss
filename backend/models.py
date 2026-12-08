@@ -4273,11 +4273,110 @@ class DocumentTransition(Base):
     trigger = Column(String(20), nullable=False, server_default="manual", default="manual")
     created_at = Column(DateTime(timezone=False), server_default=func.now())
 
+    # Sign-off (#1405). Set on the ``in_review -> approved`` row only: the
+    # approval *is* this transition, so the signature lives on it rather than in
+    # a second table that could disagree with the log.
+    approval_request_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("document_approval_requests.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    actor_role = Column(String(20), nullable=True)
+    attestation = Column(Boolean, nullable=True)
+    signature_name = Column(String(255), nullable=True)
+    #: sha256 of the exact ``merged_content`` the approver signed.
+    content_sha256 = Column(String(64), nullable=True)
+    self_approved = Column(Boolean, nullable=False, server_default="false", default=False)
+
     document = relationship("GeneratedDocument", back_populates="transitions")
     actor = relationship("User", foreign_keys=[actor_user_id])
 
     def __repr__(self):
         return f"<DocumentTransition({self.from_status} -> {self.to_status})>"
+
+
+#: Approval request states. ``open`` is the only one that locks the document.
+APPROVAL_REQUEST_STATUSES = ("open", "approved", "changes_requested", "withdrawn")
+
+
+class DocumentApprovalRequest(Base):
+    """A request for named admins to approve and sign a document (#1405).
+
+    At most one ``open`` request per document (partial unique index). While it
+    is open the document is ``in_review`` and refuses edits; it closes as
+    ``approved``, ``changes_requested`` or ``withdrawn``.
+    """
+    __tablename__ = "document_approval_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('open', 'approved', 'changes_requested', 'withdrawn')",
+            name="ck_document_approval_requests_status",
+        ),
+        Index("ix_document_approval_requests_doc", "organization_id", "document_id", "created_at"),
+        Index("uq_document_approval_requests_one_open", "document_id", unique=True,
+              postgresql_where=text("status = 'open'")),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id = Column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    document_id = Column(UUID(as_uuid=True), ForeignKey("generated_documents.id", ondelete="CASCADE"), nullable=False)
+    requested_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    requested_by_email = Column(String(255), nullable=True)
+    #: User ids (as strings) of the admins asked to approve.
+    approver_user_ids = Column(JSONB, nullable=False, server_default="[]", default=list)
+    note = Column(Text, nullable=True)
+    status = Column(String(24), nullable=False, server_default="open", default="open")
+    resolution_reason = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=False), server_default=func.now(), nullable=False)
+    resolved_at = Column(DateTime(timezone=False), nullable=True)
+    resolved_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    resolved_by_email = Column(String(255), nullable=True)
+
+    def __repr__(self):
+        return f"<DocumentApprovalRequest(document={self.document_id}, status={self.status})>"
+
+
+class DocumentPublication(Base):
+    """The exact text of a document at each publish (#1404).
+
+    The live publication (``superseded_at IS NULL``, one per document) is what
+    viewers, exports and auditors get while a new draft of the same document is
+    worked on. Publishing again supersedes it. Never edited after insert apart
+    from ``superseded_at``.
+    """
+    __tablename__ = "document_publications"
+    __table_args__ = (
+        UniqueConstraint("document_id", "publication_number",
+                         name="uq_document_publications_doc_number"),
+        Index("ix_document_publications_doc", "organization_id", "document_id"),
+        Index("uq_document_publications_one_live", "document_id", unique=True,
+              postgresql_where=text("superseded_at IS NULL")),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id = Column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    document_id = Column(UUID(as_uuid=True), ForeignKey("generated_documents.id", ondelete="CASCADE"), nullable=False)
+    publication_number = Column(Integer, nullable=False)
+    version_label = Column(String(20), nullable=False)
+    generation_version = Column(Integer, nullable=False, server_default="0", default=0)
+    title = Column(String(500), nullable=False)
+    merged_content = Column(Text, nullable=False)
+    content_sha256 = Column(String(64), nullable=False)
+    published_at = Column(DateTime(timezone=False), nullable=False)
+    published_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    published_by_email = Column(String(255), nullable=True)
+    approved_at = Column(DateTime(timezone=False), nullable=True)
+    approved_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_by_email = Column(String(255), nullable=True)
+    signature_name = Column(String(255), nullable=True)
+    self_approved = Column(Boolean, nullable=False, server_default="false", default=False)
+    prepared_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    prepared_by_email = Column(String(255), nullable=True)
+    superseded_at = Column(DateTime(timezone=False), nullable=True)
+    created_at = Column(DateTime(timezone=False), server_default=func.now(), nullable=False)
+
+    def __repr__(self):
+        return f"<DocumentPublication(document={self.document_id}, v{self.version_label})>"
 
 
 #: How a document came to be linked to an evidence item.
@@ -4368,6 +4467,9 @@ class DocGenSettings(Base):
     disabled_at = Column(DateTime(timezone=False), nullable=True)
 
     daily_generation_limit = Column(Integer, nullable=False, server_default="25", default=25)
+    #: #1405: may the person who prepared a document approve and publish it?
+    #: Off by default; for organisations with one admin. Changes are audited.
+    allow_self_approval = Column(Boolean, nullable=False, server_default="false", default=False)
     created_at = Column(DateTime(timezone=False), server_default=func.now())
     updated_at = Column(DateTime(timezone=False), server_default=func.now(), onupdate=func.now())
 

@@ -421,12 +421,13 @@ class TestMisapplication:
 
 
 class TestLifecycleSideEffect:
-    def test_resolving_an_approved_document_returns_it_to_review(self):
+    def test_resolving_an_approved_document_returns_it_to_draft(self):
+        # #1404: an edit to approved text voids the approval and starts a draft.
         document, _ = _fixture()
         document.lifecycle_status = "approved"
         db = _Session([[document]])
         out = _resolve(db, f"{SID}.scope", "keep_mine")
-        assert out.lifecycle_status == "in_review"
+        assert out.lifecycle_status == "draft"
         assert any(
             getattr(t, "trigger", None) == "edit" for t in db.added
         )

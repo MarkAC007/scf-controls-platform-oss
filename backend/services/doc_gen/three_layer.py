@@ -398,6 +398,139 @@ def build_merged_document(generated_content: str, human_edits: Dict[str, str]) -
     return _render(split_preamble(generated_content), merged)
 
 
+#: Matches a NEW marker alone, for :func:`rebuild_operative_document`.
+_NEW_MARKER_RE = re.compile(r"<!--\s*NEW\b.*?-->", re.IGNORECASE | re.DOTALL)
+
+
+def _marker_for(status: Optional[str], operative_body: Optional[str]) -> Optional[str]:
+    """The merge marker a section of this status carries in the operative text.
+
+    ``conflict`` and ``pending_retirement`` describe open questions, so the
+    stored status alone decides them. ``new`` cannot be decided from status:
+    a first generation writes every row as ``new`` and its document carries
+    no markers at all, while a regeneration marks each added section. So a
+    NEW marker is kept exactly where the operative document already has one.
+    """
+    if status == STATUS_CONFLICT:
+        return CONFLICT_MARKER
+    if status == STATUS_PENDING_RETIREMENT:
+        return PENDING_RETIREMENT_MARKER
+    if status == STATUS_NEW and operative_body and _NEW_MARKER_RE.search(operative_body):
+        return NEW_SECTION_MARKER
+    return None
+
+
+def rebuild_operative_document(
+    generated_content: str,
+    operative_content: str,
+    rows: Sequence[Any],
+    overrides: Optional[Dict[str, str]] = None,
+) -> str:
+    """Rebuild the operative document from the generated layer and the human layer.
+
+    ``generated_content`` is the immutable ``DocumentVersion`` the current
+    ``merged_content`` was merged from; ``rows`` are the stored
+    ``document_sections`` (mappings or ORM objects). The result is what
+    :func:`three_way_merge` would have rendered from that generation with the
+    human layer as it stands now:
+
+    * every section of the generation, in generation order, under the
+      generation's heading, with the row's ``edited_content`` as its body if it
+      carries an edit and the generated body otherwise;
+    * then every row the generation does not contain -- a pending retirement,
+      or a retiree a human chose to keep -- in ordinal order, under the row's
+      own heading, with its edit or, failing that, the body it has in the
+      operative document now;
+    * markers from :func:`_marker_for`; the preamble from the generation.
+
+    **Why not use the operative document as the skeleton.** That is what the
+    edit path used to do, and a heading line inside one saved edit then became
+    part of the skeleton for good: the next parse read it as a section of its
+    own that no row owned and no later save removed, so each save added another
+    copy of the text (#1406). Here the operative document is consulted only for
+    the bodies of sections the generation does not contain and for whether a
+    ``new`` section is marked, both through
+    :func:`~.section_parser.pair_sections_to_headings`, so a stray heading can
+    no longer reach the structure. Rebuilding twice from the same layers gives
+    the same bytes.
+
+    ``overrides`` substitutes a body for a section, ahead of its edit; see the
+    ``take_generated`` caller in ``api.documents``.
+    """
+    from .section_parser import _row_field, pair_sections_to_headings
+
+    overrides = overrides or {}
+    generated = flatten_sections(parse_markdown_sections(generated_content))
+    generated_ids = {section.section_id for section in generated}
+
+    ordered_rows = sorted(rows, key=lambda r: _row_field(r, "ordinal") or 0)
+    row_by_id: Dict[str, Any] = {}
+    for row in ordered_rows:
+        row_by_id.setdefault(_row_field(row, "section_id") or "", row)
+
+    operative = flatten_sections(parse_markdown_sections(operative_content or ""))
+    pairing = pair_sections_to_headings(operative_content or "", ordered_rows, parsed=operative)
+
+    def operative_body(section_id: str) -> Optional[str]:
+        index = pairing.heading_index.get(section_id)
+        return operative[index].content if index is not None else None
+
+    def human_body(section_id: str) -> Optional[str]:
+        if section_id in overrides:
+            return overrides[section_id]
+        row = row_by_id.get(section_id)
+        if row is not None and _row_field(row, "human_edited"):
+            return _row_field(row, "edited_content")
+        return None
+
+    merged: List[_MergedSection] = []
+    for section in generated:
+        row = row_by_id.get(section.section_id)
+        status = _row_field(row, "status") if row is not None else None
+        marker = _marker_for(status, operative_body(section.section_id))
+        body = human_body(section.section_id)
+        if body is None:
+            body = section.content
+        elif marker:
+            # The marker is written by ``marker=``; a copy inside the body
+            # would make two.
+            body = strip_markers(body)
+        merged.append(_MergedSection(
+            section_id=section.section_id,
+            heading_text=section.heading_text,
+            heading_level=section.heading_level,
+            content=body,
+            control_ids=section.control_ids,
+            status=status or STATUS_UNCHANGED,
+            marker=marker,
+        ))
+
+    for row in ordered_rows:
+        section_id = _row_field(row, "section_id") or ""
+        if section_id in generated_ids:
+            continue
+        current = operative_body(section_id)
+        body = human_body(section_id)
+        if body is None:
+            if current is None:
+                # Neither layer holds text for this row: nothing to render,
+                # and inventing an empty section would be worse.
+                continue
+            body = current
+        status = _row_field(row, "status")
+        merged.append(_MergedSection(
+            section_id=section_id,
+            heading_text=_row_field(row, "heading_text") or "",
+            heading_level=int(_row_field(row, "heading_level") or 2),
+            content=strip_markers(body),
+            control_ids=list(_row_field(row, "control_ids") or []),
+            status=status or STATUS_UNCHANGED,
+            marker=_marker_for(status, current),
+        ))
+
+    return _render(split_preamble(generated_content), merged)
+
+
 # ---------------------------------------------------------------------------
 # The three-way merge
 # ---------------------------------------------------------------------------

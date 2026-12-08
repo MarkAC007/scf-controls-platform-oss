@@ -1,27 +1,30 @@
-# v1.13.0
+# v1.14.0
 
 .
 
 ## What's new
 
-- Assess linked documents as evidence files (PR 1390)
-- Suggest document links from the controls a document was written from (PR 1389)
-- One status palette, StatusPill and Avatar (board kit 1 of 6) (PR 1391)
-- DEF- short ids, history and comments (board kit 5a) (PR 1392)
-- Link generated documents to evidence; retire the control procedure link (PR 1388)
+- Sign-off with separation of duties; published copy stays live while drafting (`#1404`, `#1405`) (PR 1434)
+- Compact reader and steps as a numbered list (`#1401`, `#1403`) (PR 1433)
+- List, test sheet and findings board (board kit 6 of 6) (PR 1397)
+- Deficiencies on the board kit (board kit 5 of 6) (PR 1396)
+- DetailSheet and ActivityFeed; tasks open in a slide-over (board kit 4 of 6) (PR 1395)
 
 ## Fixes and improvements
 
-- Give the Link documents button its own class (PR 1399)
+- Hide the Side panel toggle on a phone so the task bar stays on one line (PR 1435)
+- Align the QA suite with the board kit; add suite 36 (PR 1431)
+- Refuse heading lines in section bodies; rebuild from the generated layer (PR 1432)
+- Deficiency row actions, board hidden count, owning team in the slide-over (PR 1430)
+- WorkList, WorkViewSwitch, FilterBar, StatStrip (board kit 3 of 6) (PR 1394)
+- WorkBoard, WorkCard, MoveMenu, useBoardDrag (board kit 2 of 6) (PR 1393)
 
 ## Migrations
 
-- `defnum001` — Short deficiency numbers (DEF-0031), unique inside an organisation.
-- `evdoclinks001` — Link managed documents to evidence; retire the control's procedure link.
-- `evfilesrcdoc001` — Record which generated document an evidence file was written from.
+- `docsignoff001` — Document sign-off with separation of duties, and live publications.
 
 `scripts/upgrade.sh` runs these after its backup. A plain `docker compose up -d` refuses to migrate an existing database until `SCF_MIGRATE_ACK` is set, so read `UPGRADING.md` before upgrading a deployment you cannot restore.
 
 ## Upgrading
 
-- Run `scripts/upgrade.sh v1.13.0` (read `UPGRADING.md` first).
+- Run `scripts/upgrade.sh v1.14.0` (read `UPGRADING.md` first).

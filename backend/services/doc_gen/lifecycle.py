@@ -6,9 +6,15 @@ Python port of ``scf-doc-gen`` ``src/meta/lifecycle.ts``, with the RBAC layer
 the standalone tool had no concept of.
 
     draft -> in_review -> approved -> published
-               ^   |         ^  |         |
-               |   v         |  v         v
-               +---+         +--+---------+
+      ^         |  ^          |           |
+      +---------+  |          |           |   (withdraw / request changes)
+      +------------|----------+           |   (return to draft: approval void)
+                   +----------------------+   (re-approval of a published text)
+
+Editing an approved or published document moves it to draft (trigger "edit");
+a published document's text stays live as its ``document_publications`` row.
+Who may take each step beyond the role floor below (the named approver, never
+the preparer) is decided in :mod:`services.doc_gen.signoff`.
 
 Every transition is validated here, recorded in ``document_transitions``
 (append-only) and mirrored into ``AuditLog``. A document's status is never set
@@ -32,7 +38,7 @@ LIFECYCLE_STATUSES = (STATUS_DRAFT, STATUS_IN_REVIEW, STATUS_APPROVED, STATUS_PU
 VALID_TRANSITIONS: Dict[str, List[str]] = {
     STATUS_DRAFT: [STATUS_IN_REVIEW],
     STATUS_IN_REVIEW: [STATUS_APPROVED, STATUS_DRAFT],
-    STATUS_APPROVED: [STATUS_PUBLISHED, STATUS_IN_REVIEW],
+    STATUS_APPROVED: [STATUS_PUBLISHED, STATUS_DRAFT],
     STATUS_PUBLISHED: [STATUS_IN_REVIEW],
 }
 
@@ -43,7 +49,7 @@ TRANSITION_ROLES: Dict[Tuple[str, str], str] = {
     (STATUS_IN_REVIEW, STATUS_APPROVED): "admin",
     (STATUS_IN_REVIEW, STATUS_DRAFT): "editor",
     (STATUS_APPROVED, STATUS_PUBLISHED): "admin",
-    (STATUS_APPROVED, STATUS_IN_REVIEW): "editor",
+    (STATUS_APPROVED, STATUS_DRAFT): "editor",
     (STATUS_PUBLISHED, STATUS_IN_REVIEW): "editor",
 }
 
@@ -52,7 +58,7 @@ TRANSITION_LABELS: Dict[Tuple[str, str], str] = {
     (STATUS_IN_REVIEW, STATUS_APPROVED): "Approve Document",
     (STATUS_IN_REVIEW, STATUS_DRAFT): "Return to Draft",
     (STATUS_APPROVED, STATUS_PUBLISHED): "Publish",
-    (STATUS_APPROVED, STATUS_IN_REVIEW): "Request Changes",
+    (STATUS_APPROVED, STATUS_DRAFT): "Return to Draft",
     (STATUS_PUBLISHED, STATUS_IN_REVIEW): "Request Re-review",
 }
 
@@ -230,10 +236,15 @@ def transition_on_edit(current_status: str) -> Optional[str]:
     """The status a document should fall back to when its content is edited.
 
     Editing an approved or published document invalidates the approval that
-    was granted against different text. Returning it to ``in_review`` is the
-    honest outcome; leaving it "approved" would let an edit launder itself
-    through a stale sign-off.
+    was granted against different text, so it becomes a new draft (#1404): the
+    approval is void and the next publish needs a fresh request and signature.
+    A published document's text stays live meanwhile, as its publication row.
+    Leaving it "approved" would let an edit launder itself through a stale
+    sign-off.
+
+    ``in_review`` returns None: with an open approval request the edit is
+    refused before this is asked (the API returns 409).
     """
     if current_status in (STATUS_APPROVED, STATUS_PUBLISHED):
-        return STATUS_IN_REVIEW
+        return STATUS_DRAFT
     return None
