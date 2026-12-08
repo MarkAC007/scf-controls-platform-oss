@@ -89,6 +89,14 @@ export interface DocumentSummary {
   superseded_under?: string | null
   /** For a superseded document: the current documents that now cover it. */
   superseded_by?: PreviewScope[]
+  /**
+   * Whether the delete route would accept this document. Only the library
+   * list reports it; `undefined` (an older backend, or the detail read) means
+   * "not reported", and delete is then not offered.
+   */
+  can_delete?: boolean
+  /** Why it cannot be deleted, in words fit to show. Null when it can. */
+  delete_blocked_reason?: string | null
 }
 
 export interface PreviewScope {
@@ -579,6 +587,18 @@ export async function listDocuments(
   if (filters.documentType) params.set('document_type', filters.documentType)
   const qs = params.toString()
   return docFetch(`/organizations/${orgId}/documents${qs ? `?${qs}` : ''}`)
+}
+
+/**
+ * Delete a document that was never relied on (admin). The backend refuses,
+ * with the reason, anything in review, approved, published, previously signed
+ * off, or linked as evidence; `DocumentSummary.can_delete` says which.
+ */
+export async function deleteDocument(
+  orgId: string,
+  documentId: string
+): Promise<{ ok: boolean; deleted: string }> {
+  return docFetch(`/organizations/${orgId}/documents/${documentId}`, { method: 'DELETE' })
 }
 
 export async function getDocument(orgId: string, documentId: string): Promise<DocumentDetail> {

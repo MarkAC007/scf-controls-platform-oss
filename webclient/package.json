@@ -2,7 +2,7 @@
   "name": "scf-controls-platform",
   "private": true,
   "license": "AGPL-3.0-only",
-  "version": "1.14.1",
+  "version": "1.15.0",
   "type": "module",
   "scripts": {
     "predev": "node scripts/copy-data.js",

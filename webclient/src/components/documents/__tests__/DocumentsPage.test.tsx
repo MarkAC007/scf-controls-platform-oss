@@ -21,17 +21,34 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import DocumentsPage from '../DocumentsPage'
-import { getDocGenSettings, listDocuments } from '../../../data/documentsApi'
+import {
+  getDocGenSettings,
+  getDocumentMap,
+  getGenerationStatus,
+  listDocumentScopes,
+  listDocuments,
+  listGenerators,
+} from '../../../data/documentsApi'
 import type { DocGenSettings, DocumentSummary } from '../../../data/documentsApi'
 
 vi.mock('../../../data/documentsApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../data/documentsApi')>()
-  return { ...actual, listDocuments: vi.fn(), getDocGenSettings: vi.fn() }
+  return {
+    ...actual,
+    listDocuments: vi.fn(),
+    getDocGenSettings: vi.fn(),
+    // The library's own reads. Left empty: a generated document is listed
+    // whether or not the catalogue reads have placed it.
+    listGenerators: vi.fn(),
+    listDocumentScopes: vi.fn(),
+    getDocumentMap: vi.fn(),
+    getGenerationStatus: vi.fn(),
+  }
 })
 
-// The reader, the editor and the generate panel each fetch their own data.
-// None of that is under test here, and mounting them for real would make these
-// cases depend on three other surfaces' contracts.
+// The reader and the editor each fetch their own data. None of that is under
+// test here, and mounting them for real would make these cases depend on two
+// other surfaces' contracts.
 vi.mock('../DocumentReader', () => ({
   default: ({ documentId }: { documentId: string }) => (
     <div data-testid="reader">reader:{documentId}</div>
@@ -42,7 +59,6 @@ vi.mock('../DocumentEditor', () => ({
     <div data-testid="editor">editor:{documentId}</div>
   ),
 }))
-vi.mock('../GeneratePanel', () => ({ default: () => <div data-testid="generate" /> }))
 
 const mockList = vi.mocked(listDocuments)
 const mockSettings = vi.mocked(getDocGenSettings)
@@ -94,6 +110,10 @@ function renderPage() {
 beforeEach(() => {
   vi.clearAllMocks()
   mockSettings.mockResolvedValue(SETTINGS)
+  vi.mocked(listGenerators).mockResolvedValue([])
+  vi.mocked(listDocumentScopes).mockResolvedValue({ profile: 'granular', fold_standards: false, generators: {} })
+  vi.mocked(getDocumentMap).mockRejectedValue(new Error('not under test'))
+  vi.mocked(getGenerationStatus).mockResolvedValue({ status: 'idle' })
   window.history.replaceState({}, '', '/')
 })
 
@@ -162,7 +182,16 @@ describe('count-bearing sentences agree in number', () => {
   it('uses a plural verb for several conflicted sections', async () => {
     mockList.mockResolvedValue([
       doc({ id: 'doc-1', conflict_count: 2 }),
-      doc({ id: 'doc-2', title: 'Access Control Policy', conflict_count: 1 }),
+      // Its own generator and scope: one document per generator and scope is
+      // the database's rule, and the library pairs documents on it.
+      doc({
+        id: 'doc-2',
+        generator_name: 'policy',
+        document_type: 'policy',
+        domain_id: 'IAC',
+        title: 'Access Control Policy',
+        conflict_count: 1,
+      }),
     ])
     renderPage()
     expect(

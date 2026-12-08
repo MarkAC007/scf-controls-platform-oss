@@ -655,8 +655,8 @@ export default function DocumentReader({
               <>It was produced under a document structure your organisation no longer uses.</>
             )}{' '}
             It is kept so you can read and export it, but it will not be
-            regenerated. The current documents for these controls are on the
-            Document map.
+            regenerated. To find the current document for a control, use Find
+            a control in the library.
           </p>
         </div>
       )}

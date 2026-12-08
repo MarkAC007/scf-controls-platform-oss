@@ -1,74 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Documents workspace — the library, the generate panel, and the editor.
+ * Documents workspace — the library, the reader and the editor.
  *
- * Documents are grouped by type rather than listed flat. An ISMS is a set of
- * related artefacts, and a reader looking for "the access control policy"
- * navigates by kind first.
+ * The page owns where the workspace is (which document is open, and in which
+ * mode) and the notices that concern every document. The list itself, with
+ * generation, the control search and delete, is `DocumentLibrary`.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import {
-  LIFECYCLE_LABELS,
-  getDocGenSettings,
-  listDocuments,
-  type DocumentSummary,
-  type LifecycleStatus,
-} from '../../data/documentsApi'
+import { getDocGenSettings, listDocuments } from '../../data/documentsApi'
 import DocumentEditor from './DocumentEditor'
-import DocumentMap from './DocumentMap'
+import DocumentLibrary from './DocumentLibrary'
 import DocumentReader from './DocumentReader'
-import GeneratePanel from './GeneratePanel'
-import GenerationRunCard from './GenerationRunCard'
-import { docVersionLabel } from './docVersion'
 
 interface Props {
   organizationId: string
   onOpenSettings?: () => void
 }
-
-const TYPE_LABELS: Record<string, string> = {
-  soa: 'Statement of Applicability',
-  report: 'Reports and Registers',
-  policy: 'Policies',
-  procedure: 'Procedures',
-  standard: 'Standards',
-  isms: 'ISMS Core (ISO/IEC 27001)',
-  register: 'Registers',
-  plan: 'Plans',
-  superseded: 'Superseded by a change of document structure',
-}
-
-/** Library order: the SoA and ISMS core first, superseded documents last. */
-const TYPE_ORDER = ['soa', 'isms', 'policy', 'standard', 'procedure', 'plan', 'register', 'report']
-const typeRank = (key: string) =>
-  key === SUPERSEDED ? 99 : TYPE_ORDER.indexOf(key) === -1 ? 50 : TYPE_ORDER.indexOf(key)
-
-/** Group key for documents from a document profile no longer in use. */
-const SUPERSEDED = 'superseded'
-
-/**
- * The card's scope label. A domain document shows its domain code as before;
- * a bundle shows how many domains it covers rather than an internal key like
- * "G-TECHOPS", and a topic says it is one.
- */
-function scopeLabel(d: DocumentSummary): string | null {
-  if (!d.domain_id) return null
-  if (d.scope_kind === 'bundle') {
-    const n = d.scope_domains?.length ?? 0
-    return n === 1 ? d.scope_domains![0] : `${n} domains`
-  }
-  if (d.scope_kind === 'topic') return 'Topic'
-  return d.domain_id
-}
-
-const STATUS_FILTERS: Array<{ value: string; label: string }> = [
-  { value: '', label: 'All' },
-  { value: 'draft', label: 'Draft' },
-  { value: 'in_review', label: 'In Review' },
-  { value: 'approved', label: 'Approved' },
-  { value: 'published', label: 'Published' },
-]
 
 export const DOC_GEN_USER_DOC_URL =
   'https://docs.scfcontrolsplatform.app/user-guide/document-generation/'
@@ -105,9 +53,6 @@ export default function DocumentsPage({ organizationId, onOpenSettings }: Props)
   )
   const [editing, setEditing] = useState(() => readDocLocation().editing)
   const [editSection, setEditSection] = useState<string | null>(null)
-  const [showGenerate, setShowGenerate] = useState(false)
-  const [statusFilter, setStatusFilter] = useState('')
-  const [view, setView] = useState<'library' | 'map'>('library')
 
   /**
    * Keep `?doc=…&mode=…` in step with what is open.
@@ -158,24 +103,12 @@ export default function DocumentsPage({ organizationId, onOpenSettings }: Props)
     queryFn: () => getDocGenSettings(organizationId),
   })
 
+  // Unfiltered: the library filters by status itself, so its counts cover
+  // every document and the reader's pager does not change with a filter.
   const { data: documents = [], isLoading } = useQuery({
-    queryKey: ['documents', organizationId, statusFilter],
-    queryFn: () => listDocuments(organizationId, { status: statusFilter || undefined }),
+    queryKey: ['documents', organizationId, ''],
+    queryFn: () => listDocuments(organizationId, {}),
   })
-
-  const grouped = useMemo(() => {
-    const out = new Map<string, DocumentSummary[]>()
-    for (const d of documents) {
-      const key = d.superseded ? SUPERSEDED : d.document_type
-      const list = out.get(key) ?? []
-      list.push(d)
-      out.set(key, list)
-    }
-    // Superseded documents last: they are kept, not current.
-    return [...out.entries()].sort(
-      (a, b) => typeRank(a[0]) - typeRank(b[0]) || a[0].localeCompare(b[0])
-    )
-  }, [documents])
 
   const totalConflicts = documents.reduce((sum, d) => sum + d.conflict_count, 0)
 
@@ -239,7 +172,6 @@ export default function DocumentsPage({ organizationId, onOpenSettings }: Props)
 
   return (
     <div className="docs-list-page">
-      {/* Library intro: description inline with generate action */}
       <div className="docs-list-intro">
         <p className="docs-list-description">
           ISMS documents generated from your scoped controls. Edit them here —
@@ -249,19 +181,7 @@ export default function DocumentsPage({ organizationId, onOpenSettings }: Props)
           </a>{' '}
           explains how edits survive a regeneration.
         </p>
-        <button
-          type="button"
-          className="btn-primary"
-          disabled={!settings?.enabled}
-          onClick={() => setShowGenerate(true)}
-        >
-          Generate documents
-        </button>
       </div>
-
-      {/* Run status sits under the page header, outside the Generate panel,
-          so it stays visible while the panel is closed. */}
-      <GenerationRunCard organizationId={organizationId} onOpenDocument={setOpenDocument} />
 
       {settings && !settings.enabled && (
         <div className="doc-notice doc-notice-warning">
@@ -291,172 +211,14 @@ export default function DocumentsPage({ organizationId, onOpenSettings }: Props)
         </div>
       )}
 
-      {/* Library or the control-to-document map of the current structure. */}
-      <div className="docs-view-tabs" role="tablist" aria-label="Documents view">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === 'library'}
-          className={`docs-view-tab${view === 'library' ? ' is-active' : ''}`}
-          onClick={() => setView('library')}
-        >
-          Library
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === 'map'}
-          className={`docs-view-tab${view === 'map' ? ' is-active' : ''}`}
-          onClick={() => setView('map')}
-        >
-          Document map
-        </button>
-      </div>
-
-      {showGenerate && (
-        <GeneratePanel
-          organizationId={organizationId}
-          onClose={() => setShowGenerate(false)}
-        />
-      )}
-
-      {view === 'map' ? (
-        <DocumentMap
-          organizationId={organizationId}
-          onOpenDocument={setOpenDocument}
-          onOpenSettings={onOpenSettings}
-        />
-      ) : (
-      <>
-      {/* Lifecycle status filter chips + document count */}
-      <div className="docs-list-filter-bar">
-        {STATUS_FILTERS.map((f) => (
-          <button
-            key={f.value}
-            type="button"
-            className={`docs-list-filter-chip${statusFilter === f.value ? ' is-active' : ''}`}
-            onClick={() => setStatusFilter(f.value)}
-          >
-            {f.label}
-          </button>
-        ))}
-        {!isLoading && documents.length > 0 && (
-          <span className="docs-list-filter-count">
-            {documents.length} document{documents.length === 1 ? '' : 's'}
-          </span>
-        )}
-      </div>
-
-      {isLoading ? (
-        <p className="docs-list-loading">Loading documents…</p>
-      ) : documents.length === 0 ? (
-        <div className="docs-list-empty">
-          <h2>No documents yet</h2>
-          <p>
-            {settings?.enabled
-              ? 'Generate a Statement of Applicability to start — it needs no AI and no additional licence position.'
-              : 'Enable document generation in Org Settings to begin.'}
-          </p>
-        </div>
-      ) : (
-        grouped.map(([type, docs]) => (
-          <section key={type} className="docs-list-group">
-            {/* Mono uppercase group label per artboard — replaces the old h2.
-                Kept as a <p> (not heading) so heading hierarchy is title→card only. */}
-            <p className="docs-list-group-label">{TYPE_LABELS[type] ?? type}</p>
-            <div className="docs-list-grid">
-              {docs.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  className="docs-list-card"
-                  onClick={() => setOpenDocument(d.id)}
-                >
-                  <div className="docs-list-card-head">
-                    <h3>{d.title}</h3>
-                    <span className={`doc-lifecycle-pill status-${d.lifecycle_status}`}>
-                      {LIFECYCLE_LABELS[d.lifecycle_status as LifecycleStatus]}
-                    </span>
-                  </div>
-                  {/* Meta line in mono: v4 · GOV · 14 sections · SCF 2025.4 */}
-                  <div className="docs-list-card-meta">
-                    <span>v{docVersionLabel(d.generation_version)}</span>
-                    {scopeLabel(d) && (
-                      <>
-                        <span className="docs-list-card-meta-sep">·</span>
-                        <span title={d.scope_domains?.join(', ')}>{scopeLabel(d)}</span>
-                      </>
-                    )}
-                    {/* Operative sections only — `section_count` excludes
-                        pending_retirement rows (backend `_section_stats`). The
-                        retiring tally is a separate badge below rather than a
-                        number folded in here, because a Statement of
-                        Applicability with 39 live sections and 30 retiring ones
-                        is a 39-section document, not a 69-section one. */}
-                    <span className="docs-list-card-meta-sep">·</span>
-                    <span>
-                      {d.section_count} section{d.section_count === 1 ? '' : 's'}
-                    </span>
-                    {d.catalog_version && (
-                      <>
-                        <span className="docs-list-card-meta-sep">·</span>
-                        <span>SCF {d.catalog_version}</span>
-                      </>
-                    )}
-                  </div>
-                  <div className="docs-list-card-flags">
-                    {d.superseded && (
-                      <span
-                        className="doc-section-badge status-superseded"
-                        title="Produced under a document structure your organisation no longer uses. It is kept and can still be read and exported."
-                      >
-                        Superseded
-                      </span>
-                    )}
-                    {d.conflict_count > 0 && (
-                      <span className="doc-section-badge status-conflict">
-                        {d.conflict_count} section
-                        {d.conflict_count === 1 ? '' : 's'}{' '}
-                        {d.conflict_count === 1 ? 'needs' : 'need'} a decision
-                      </span>
-                    )}
-                    {/* Same wording as OutlineCount's "+30 retiring", and the
-                        same `undefined` guard for the same reason: the field
-                        landed with the operative-only section_count, so an
-                        older backend that omits it must read as "not reported"
-                        rather than as zero. */}
-                    {d.pending_retirement_count !== undefined &&
-                      d.pending_retirement_count > 0 && (
-                        <span
-                          className="doc-section-badge status-pending_retirement"
-                          title={
-                            `${d.pending_retirement_count} section` +
-                            `${d.pending_retirement_count === 1 ? ' is' : 's are'} ` +
-                            'pending retirement, still in the document until you decide.'
-                          }
-                        >
-                          +{d.pending_retirement_count} retiring
-                        </span>
-                      )}
-                    {d.edited_count > 0 && (
-                      <span className="doc-section-badge status-human_preserved">
-                        {d.edited_count} edited
-                      </span>
-                    )}
-                  </div>
-                  {d.updated_at && (
-                    <span className="docs-list-card-when">
-                      Updated {new Date(d.updated_at).toLocaleDateString('en-GB')}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          </section>
-        ))
-      )}
-      </>
-      )}
+      <DocumentLibrary
+        organizationId={organizationId}
+        documents={documents}
+        isLoading={isLoading}
+        settings={settings}
+        onOpenDocument={setOpenDocument}
+        onOpenSettings={onOpenSettings}
+      />
     </div>
   )
 }

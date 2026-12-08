@@ -1,12 +1,11 @@
-# v1.14.1
+# v1.15.0
 
 .
 
-## Fixes and improvements
+## What's new
 
-- Document features merged 2026-12-04 to 2026-12-08; fix sign-off record on exports (PR 1438)
-- Never suggest superseded documents for evidence (PR 1437)
+- One view for the library, generation and the document map (PR 1440)
 
 ## Upgrading
 
-- Run `scripts/upgrade.sh v1.14.1` (read `UPGRADING.md` first).
+- Run `scripts/upgrade.sh v1.15.0` (read `UPGRADING.md` first).

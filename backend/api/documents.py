@@ -23,7 +23,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -31,12 +31,14 @@ from auth import OrgMembership, require_org_role
 from celery_app import celery_app
 from database import get_db
 from models import (
+    CustomRiskControlMapping,
     DocGenSettings,
     DocumentApprovalRequest,
     DocumentPublication,
     DocumentSection,
     DocumentTransition,
     DocumentVersion,
+    EvidenceDocumentLink,
     GeneratedDocument,
     Organization,
 )
@@ -266,6 +268,12 @@ class DocumentSummary(BaseModel):
     superseded_under: Optional[str] = None
     superseded_by: List[Dict[str, str]] = []
     updated_at: Optional[str] = None
+    #: Whether the delete route would accept this document, and when it would
+    #: not, the reason in words fit to show. Deleting is offered for a draft
+    #: that was never approved, and for a draft left behind by a change of
+    #: document structure. See :func:`_delete_blocks`.
+    can_delete: bool = False
+    delete_blocked_reason: Optional[str] = None
 
 
 class SectionOut(BaseModel):
@@ -503,6 +511,7 @@ def _summary(
     stats: Dict[str, int],
     staleness: Optional[Staleness] = None,
     profile: Optional["scopes.Profile"] = None,
+    delete_block: Optional[str] = "",
 ) -> DocumentSummary:
     staleness = staleness or NOT_STALE
     kind = _scope_kind(document)
@@ -542,7 +551,109 @@ def _summary(
             {"key": s.key, "title": s.document_title or s.title} for s in successors
         ],
         updated_at=document.updated_at.isoformat() if document.updated_at else None,
+        # ``""`` means the caller did not work it out: say nothing either way.
+        can_delete=delete_block is None,
+        delete_blocked_reason=delete_block or None,
     )
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+async def _delete_blocks(
+    db: AsyncSession,
+    organization_id: UUID,
+    documents: List[GeneratedDocument],
+    profile: "scopes.Profile",
+) -> Dict[UUID, Optional[str]]:
+    """Why each document cannot be deleted, or ``None`` when it can.
+
+    Deleting is for clearing out what was never relied on: a draft nobody
+    approved, or a draft left behind when the organisation changed its
+    document structure. A document somebody signed, or that something else
+    points at, is a record and stays:
+
+    * in review, approved or published: refused;
+    * a published copy is live (a published document being reworked): refused;
+    * approved or published at some point: refused, unless superseded;
+    * linked as evidence, or named on a risk's control link: refused, so the
+      link is removed deliberately rather than dropped by a cascade.
+
+    Four set-based reads serve the whole list. The same function decides for
+    the list (what the menu offers) and for the delete route (what is done),
+    so the two cannot disagree.
+    """
+    ids = [d.id for d in documents]
+    if not ids:
+        return {}
+
+    signed_before = set((await db.execute(
+        select(DocumentTransition.document_id).where(
+            DocumentTransition.document_id.in_(ids),
+            DocumentTransition.to_status.in_(
+                [lifecycle.STATUS_APPROVED, lifecycle.STATUS_PUBLISHED]
+            ),
+        ).distinct()
+    )).scalars().all())
+    published_before: set = set()
+    live: set = set()
+    for doc_id, superseded_at in (await db.execute(
+        select(DocumentPublication.document_id, DocumentPublication.superseded_at).where(
+            DocumentPublication.document_id.in_(ids)
+        )
+    )).all():
+        published_before.add(doc_id)
+        if superseded_at is None:
+            live.add(doc_id)
+    evidence_links = dict((await db.execute(
+        select(EvidenceDocumentLink.document_id, func.count()).where(
+            EvidenceDocumentLink.organization_id == organization_id,
+            EvidenceDocumentLink.document_id.in_(ids),
+        ).group_by(EvidenceDocumentLink.document_id)
+    )).all())
+    risk_links = dict((await db.execute(
+        select(CustomRiskControlMapping.document_id, func.count()).where(
+            CustomRiskControlMapping.organization_id == organization_id,
+            CustomRiskControlMapping.document_id.in_(ids),
+        ).group_by(CustomRiskControlMapping.document_id)
+    )).all())
+
+    out: Dict[UUID, Optional[str]] = {}
+    for d in documents:
+        superseded = not scopes.is_current(profile, d.generator_name, d.domain_id or "")
+        reason: Optional[str] = None
+        if d.lifecycle_status == lifecycle.STATUS_IN_REVIEW:
+            reason = (
+                "Delete is not offered while a document is in review. "
+                "Withdraw the request first."
+            )
+        elif d.lifecycle_status == lifecycle.STATUS_APPROVED:
+            reason = "An approved document is kept as a record and cannot be deleted."
+        elif d.lifecycle_status == lifecycle.STATUS_PUBLISHED:
+            reason = "A published document is kept as a record and cannot be deleted."
+        elif d.id in live:
+            reason = (
+                "A published copy of this document is live, so it is kept as a record "
+                "and cannot be deleted."
+            )
+        elif not superseded and (d.id in signed_before or d.id in published_before):
+            reason = (
+                "This document has been approved or published before, so it is kept "
+                "as a record and cannot be deleted."
+            )
+        elif evidence_links.get(d.id):
+            reason = (
+                "This document is linked as evidence to "
+                f"{_plural(evidence_links[d.id], 'evidence item')}. Remove the link first."
+            )
+        elif risk_links.get(d.id):
+            reason = (
+                "This document is named on "
+                f"{_plural(risk_links[d.id], 'risk control link')}. Remove it there first."
+            )
+        out[d.id] = reason
+    return out
 
 
 def _profile_of(settings: Optional[DocGenSettings]) -> "scopes.Profile":
@@ -1099,10 +1210,79 @@ async def list_documents(
     # why building a generation context per document would not be.
     stale = await assess_documents(db, membership.organization_id, documents)
     profile = _profile_of(await _get_settings(db, membership.organization_id))
+    blocks = await _delete_blocks(db, membership.organization_id, documents, profile)
     return [
-        _summary(d, stats.get(d.id, {}), stale.get(d.id), profile)
+        _summary(d, stats.get(d.id, {}), stale.get(d.id), profile, blocks.get(d.id))
         for d in documents
     ]
+
+
+@router.delete("/organizations/{org_id}/documents/{document_id}")
+async def delete_document(
+    org_id: UUID,
+    document_id: UUID,
+    request: Request,
+    membership: OrgMembership = Depends(require_org_role("admin")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete a document that was never relied on.
+
+    Admin only, and only where :func:`_delete_blocks` allows it; a refusal is
+    a 409 carrying the reason. The versions, sections and lifecycle log go
+    with the document (database cascade); the audit row written here is what
+    remains, and it names what was deleted. A current document comes back as
+    "not generated" in the library and can be generated again.
+    """
+    document = await _load_document(
+        db, document_id, membership.organization_id, with_sections=False
+    )
+    profile = _profile_of(await _get_settings(db, membership.organization_id))
+    reason = (
+        await _delete_blocks(db, membership.organization_id, [document], profile)
+    ).get(document.id)
+    if reason:
+        raise HTTPException(status_code=409, detail=reason)
+
+    # A run in progress may be writing this very document.
+    from tasks_doc_gen import get_status
+
+    run = get_status(str(membership.organization_id)) or {}
+    if run.get("status") in ("queued", "running"):
+        raise HTTPException(
+            status_code=409,
+            detail="A generation run is in progress. Delete the document when it has finished.",
+        )
+
+    await create_audit_entry(
+        db,
+        organization_id=membership.organization_id,
+        entity_type="generated_document",
+        entity_id=document.id,
+        action="delete",
+        changed_by_user_id=_actor_id(membership),
+        field_name="document",
+        old_value=json.dumps({
+            "title": document.title,
+            "generator": document.generator_name,
+            "scope": document.domain_id or "",
+            "lifecycle_status": document.lifecycle_status,
+            "generation_version": document.generation_version,
+            "superseded": not scopes.is_current(
+                profile, document.generator_name, document.domain_id or ""
+            ),
+        }),
+        ip_address=get_client_ip(request),
+        user_agent=get_user_agent(request),
+        action_source=detect_action_source(request),
+    )
+    await db.execute(
+        sa_delete(GeneratedDocument).where(
+            GeneratedDocument.id == document.id,
+            GeneratedDocument.organization_id == membership.organization_id,
+        )
+    )
+    await db.commit()
+    return {"ok": True, "deleted": str(document_id)}
 
 
 @router.get("/organizations/{org_id}/documents/{document_id}", response_model=DocumentDetail)
