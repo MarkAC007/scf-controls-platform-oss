@@ -137,6 +137,10 @@ TENANT_SCOPED_EXCLUDED_TABLES: Dict[str, str] = {
     # by scripts/backup.sh; their rows are not part of the migration export.
     "evidence_files": "blob metadata; blobs live in MinIO (scripts/backup.sh)",
     "generated_documents": "generated artifacts; re-generated from primary data",
+    # Links from evidence to generated documents. The documents themselves are
+    # excluded above, so a carried link would point at no document on the
+    # destination; links are re-made there once the documents are regenerated.
+    "evidence_document_links": "references generated_documents, which are not exported",
     # Derived / recomputable analytics — rebuilt from the primary tables.
     "control_assessment_composites": "derived from control + evidence state",
     "evidence_assessments": "derived assessment output; recomputable",
@@ -167,6 +171,9 @@ TENANT_SCOPED_EXCLUDED_TABLES: Dict[str, str] = {
     # highest number the restored tasks carry (services/task_numbers.py), and
     # carrying the source's value would let a restore turn the counter back.
     "evidence_task_counters": "derived from the tasks' numbers; rebuilt on restore",
+    # The last deficiency number handed out. Derived from the deficiencies'
+    # numbers, which travel with vendor_action_items (not yet exported).
+    "deficiency_counters": "derived from the deficiencies' numbers; deficiencies are not yet in the export set",
     # Teams & team assignments — collaboration tables not yet in the export set.
     "teams": "not yet represented in the export set",
     "team_members": "not yet represented in the export set",

@@ -1,0 +1,401 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Write linked documents into their evidence items as Markdown files.
+
+A generated document linked to an evidence item is assessed the way an
+uploaded file is (decided 2026-12-08). Rather than teach the assessments a
+second kind of input, the platform writes the document's operative text into
+the evidence as an ordinary ``EvidenceFile``: the per-file assessment, the
+window assessment, the preview and the download all read it unchanged.
+
+* **When.** On link, and for every evidence item a document is linked to when
+  the document changes: a human edit, a regeneration, a resolved section or a
+  lifecycle transition. A write whose text and status match the item's latest
+  live snapshot of that document is skipped, so a save that changes nothing
+  adds nothing. Older snapshots stay: each linked version is its own piece of
+  evidence.
+* **What.** A short header (title, version, lifecycle status, a line saying
+  the platform generated it, the snapshot date) and then the document as its
+  Markdown export, with the live lifecycle status applied, as every reader of
+  a document sees it.
+* **Integrity.** The platform hashes the bytes it writes (``computed_sha256``,
+  status ``unasserted``: no one else asserted a digest) and records the
+  malware scan as ``skipped`` with the reason: the bytes are the platform's
+  own text, never a person's upload. No integrity task is enqueued, so the
+  scan state is not overwritten.
+* **Storage.** Through :mod:`services.storage_service` only.
+* **Unlink** soft-deletes that link's snapshots, one audit row each.
+* **Effective period** is left null: a document asserts no period.
+* **Assessment.** As an upload: after commit the window assessment is
+  scheduled for the item (``trigger="linked_document"``). The per-file
+  assessment runs on demand, as it does for an upload.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Iterable, List, Optional
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from models import (
+    DocumentVersion,
+    EvidenceDocumentLink,
+    EvidenceFile,
+    EvidenceTracking,
+    GeneratedDocument,
+)
+from services import storage_service
+from services.audit_service import EVIDENCE_FILE_TRACKED_FIELDS, log_entity_changes
+from services.collection_date import advance_last_collection_date, collection_date_from
+from services.evidence_integrity_service import (
+    HASH_UNASSERTED,
+    SCAN_SKIPPED,
+    compute_sha256,
+)
+
+logger = logging.getLogger(__name__)
+
+CONTENT_TYPE = "text/markdown"
+WINDOW_TRIGGER = "linked_document"
+SCAN_SKIP_REASON = (
+    "Platform-generated snapshot of a linked document; the bytes are the "
+    "platform's own text, not an upload, so no malware scan is run."
+)
+
+
+@dataclass
+class AuditContext:
+    """Who is acting, for the audit rows a snapshot writes."""
+    user_id: Optional[UUID] = None
+    ip_address: Optional[str] = None
+    user_agent: Optional[str] = None
+    action_source: Optional[str] = None
+    request_id: Optional[UUID] = None
+
+    def kwargs(self) -> dict:
+        return dict(
+            ip_address=self.ip_address,
+            user_agent=self.user_agent,
+            action_source=self.action_source,
+            request_id=self.request_id,
+        )
+
+
+def _version_label(document: GeneratedDocument) -> str:
+    from services.doc_gen.tier2 import display_doc_version
+
+    return display_doc_version(document.generation_version) or "1.0"
+
+
+def _body(document: GeneratedDocument) -> str:
+    """The document as a reader sees it now: live status applied, exported."""
+    from services.doc_gen import lifecycle
+    from services.doc_gen.renderer import export_markdown
+
+    operative = lifecycle.apply_lifecycle_status(
+        document.merged_content or "", document.lifecycle_status
+    )
+    return export_markdown(operative, title=document.title or "")
+
+
+def _fingerprint(document: GeneratedDocument, body: str) -> str:
+    """What a new snapshot must differ in: the text, the version, the status.
+
+    The file's own digest cannot serve, because the header carries the
+    snapshot date and so differs on every write.
+    """
+    basis = "\n".join([
+        document.lifecycle_status or "",
+        str(document.generation_version or 0),
+        body,
+    ])
+    return hashlib.sha256(basis.encode("utf-8")).hexdigest()
+
+
+def render_snapshot(document: GeneratedDocument, taken_at: datetime) -> tuple[str, str]:
+    """The snapshot text and its fingerprint."""
+    body = _body(document)
+    header = "\n".join([
+        "<!-- Platform-generated snapshot of a linked document -->",
+        f"> - **Linked document:** {document.title}",
+        f"> - **Version:** {_version_label(document)}",
+        f"> - **Lifecycle status:** {document.lifecycle_status}",
+        "> - **Source:** generated by the platform from the organisation's managed document; not an upload",
+        f"> - **Snapshot taken:** {taken_at.strftime('%Y-%m-%d %H:%M UTC')}",
+        "",
+        "---",
+        "",
+        "",
+    ])
+    return header + body, _fingerprint(document, body)
+
+
+def _filename(document: GeneratedDocument) -> str:
+    title = re.sub(r"[\\/\x00-\x1f]+", " ", document.title or "Document").strip() or "Document"
+    suffix = f" v{_version_label(document)}.md"
+    return title[: 255 - len(suffix)] + suffix
+
+
+def _object_key(org_id: UUID, document_id: UUID, filename: str) -> str:
+    safe = re.sub(r"_+", "_", re.sub(r"[^\w\-.]", "_", filename)).strip("_")
+    return f"evidence/{org_id}/linked-documents/{document_id}/{uuid.uuid4().hex[:12]}_{safe}"
+
+
+def _storage_config_id(org_id: UUID) -> Optional[UUID]:
+    try:
+        raw = storage_service.current_config_row_id(str(org_id))
+        return UUID(raw) if raw else None
+    except Exception:  # noqa: BLE001 — a stamp is not worth failing a snapshot
+        return None
+
+
+async def _latest_version_id(db: AsyncSession, document_id: UUID) -> Optional[UUID]:
+    return (await db.execute(
+        select(DocumentVersion.id)
+        .where(DocumentVersion.document_id == document_id)
+        .order_by(DocumentVersion.version.desc())
+        .limit(1)
+    )).scalar_one_or_none()
+
+
+async def _latest_snapshot(
+    db: AsyncSession, org_id: UUID, evidence_id: str, document_id: UUID,
+) -> Optional[EvidenceFile]:
+    return (await db.execute(
+        select(EvidenceFile)
+        .where(
+            EvidenceFile.organization_id == org_id,
+            EvidenceFile.evidence_id == evidence_id,
+            EvidenceFile.source_document_id == document_id,
+            EvidenceFile.is_deleted == False,  # noqa: E712 — SQL, not Python
+        )
+        .order_by(EvidenceFile.uploaded_at.desc())
+        .limit(1)
+    )).scalar_one_or_none()
+
+
+async def write_snapshot(
+    db: AsyncSession,
+    *,
+    tracking: EvidenceTracking,
+    document: GeneratedDocument,
+    actor: AuditContext,
+) -> Optional[EvidenceFile]:
+    """Write ``document`` into ``tracking``'s evidence, unless nothing changed.
+
+    Flushes, does not commit. Returns the new file, or None when the latest
+    live snapshot already holds this text and status. Raises
+    ``StorageNotConfigured`` when the organisation has no evidence store.
+    """
+    org_id = tracking.organization_id
+    taken_at = datetime.utcnow()
+    text, fingerprint = render_snapshot(document, taken_at)
+
+    latest = await _latest_snapshot(db, org_id, tracking.evidence_id, document.id)
+    if latest is not None and (latest.hash_verification_details or {}).get(
+        "source_fingerprint"
+    ) == fingerprint:
+        return None
+
+    data = text.encode("utf-8")
+    digest = compute_sha256(data)
+    filename = _filename(document)
+    s3_key = _object_key(org_id, document.id, filename)
+    await asyncio.to_thread(storage_service.put_bytes, s3_key, data, CONTENT_TYPE, str(org_id))
+
+    evidence_file = EvidenceFile(
+        organization_id=org_id,
+        evidence_id=tracking.evidence_id,
+        filename=filename,
+        s3_key=s3_key,
+        content_type=CONTENT_TYPE,
+        storage_config_id=_storage_config_id(org_id),
+        file_size_bytes=len(data),
+        computed_sha256=digest,
+        hash_verification_status=HASH_UNASSERTED,
+        hash_verified_at=taken_at,
+        hash_verification_details={
+            "message": "Digest computed by the platform from the bytes it wrote.",
+            "source_fingerprint": fingerprint,
+        },
+        scan_status=SCAN_SKIPPED,
+        scan_details={"engine": "platform", "message": SCAN_SKIP_REASON},
+        uploaded_by_user_id=actor.user_id,
+        uploaded_at=taken_at,
+        source_document_id=document.id,
+        source_document_version_id=await _latest_version_id(db, document.id),
+    )
+    db.add(evidence_file)
+    await db.flush()
+
+    # As an upload with no asserted period: collected on the day it was written.
+    advance_last_collection_date(tracking, collection_date_from(None, uploaded_at=taken_at))
+
+    await log_entity_changes(
+        db=db,
+        organization_id=org_id,
+        entity_type="evidence_file",
+        entity_id=evidence_file.id,
+        action="create",
+        changed_by_user_id=actor.user_id,
+        old_values={},
+        new_values={f: getattr(evidence_file, f) for f in EVIDENCE_FILE_TRACKED_FIELDS},
+        tracked_fields=EVIDENCE_FILE_TRACKED_FIELDS,
+        **actor.kwargs(),
+    )
+    logger.info(
+        "Linked-document snapshot written: document=%s evidence=%s org=%s file=%s",
+        document.id, tracking.evidence_id, org_id, evidence_file.id,
+    )
+    return evidence_file
+
+
+async def retire_snapshots(
+    db: AsyncSession,
+    *,
+    org_id: UUID,
+    evidence_id: str,
+    document_id: UUID,
+    actor: AuditContext,
+) -> int:
+    """Soft-delete every live snapshot of ``document_id`` on one evidence item.
+
+    One audit row per file. Flushes, does not commit. Returns the count.
+    """
+    files = (await db.execute(
+        select(EvidenceFile).where(
+            EvidenceFile.organization_id == org_id,
+            EvidenceFile.evidence_id == evidence_id,
+            EvidenceFile.source_document_id == document_id,
+            EvidenceFile.is_deleted == False,  # noqa: E712 — SQL, not Python
+        )
+    )).scalars().all()
+    now = datetime.utcnow()
+    for evidence_file in files:
+        old_values = {f: getattr(evidence_file, f) for f in EVIDENCE_FILE_TRACKED_FIELDS}
+        evidence_file.is_deleted = True
+        evidence_file.deleted_at = now
+        evidence_file.deleted_by_user_id = actor.user_id
+        await log_entity_changes(
+            db=db,
+            organization_id=org_id,
+            entity_type="evidence_file",
+            entity_id=evidence_file.id,
+            action="update",
+            changed_by_user_id=actor.user_id,
+            old_values=old_values,
+            new_values={f: getattr(evidence_file, f) for f in EVIDENCE_FILE_TRACKED_FIELDS},
+            tracked_fields=EVIDENCE_FILE_TRACKED_FIELDS,
+            **actor.kwargs(),
+        )
+    return len(files)
+
+
+async def refresh_linked_snapshots(
+    db: AsyncSession,
+    *,
+    org_id: UUID,
+    document_id: UUID,
+    actor: AuditContext,
+) -> List[str]:
+    """Snapshot ``document_id`` into every evidence item it is linked to.
+
+    Called after a document change has been flushed, before commit. Returns
+    the evidence ids that received a new file. Never raises: a document save
+    must not fail because the evidence store is down; the next change, or a
+    re-link, writes the snapshot.
+    """
+    try:
+        document = (await db.execute(
+            select(GeneratedDocument).where(
+                GeneratedDocument.id == document_id,
+                GeneratedDocument.organization_id == org_id,
+            )
+        )).scalar_one_or_none()
+        if document is None:
+            return []
+        trackings = (await db.execute(
+            select(EvidenceTracking)
+            .join(EvidenceDocumentLink, EvidenceDocumentLink.evidence_tracking_id == EvidenceTracking.id)
+            .where(
+                EvidenceDocumentLink.organization_id == org_id,
+                EvidenceDocumentLink.document_id == document_id,
+                EvidenceTracking.organization_id == org_id,
+            )
+        )).scalars().all()
+    except Exception as exc:  # noqa: BLE001 — see docstring
+        logger.warning(
+            "Linked-document snapshots not written for document=%s org=%s: %s",
+            document_id, org_id, exc,
+        )
+        return []
+
+    written: List[str] = []
+    for tracking in trackings:
+        evidence_id = tracking.evidence_id
+        try:
+            # A savepoint per item: one failed write leaves the others, and
+            # the document change around them, intact.
+            async with db.begin_nested():
+                if await write_snapshot(db, tracking=tracking, document=document, actor=actor):
+                    written.append(evidence_id)
+        except Exception as exc:  # noqa: BLE001 — see docstring
+            logger.warning(
+                "Linked-document snapshot not written for document=%s evidence=%s org=%s: %s",
+                document_id, evidence_id, org_id, exc,
+            )
+    return written
+
+
+async def schedule_assessments(org_id: UUID, evidence_ids: Iterable[str]) -> None:
+    """After commit: schedule the window assessment for each item, as an upload does."""
+    from services.window_assessment_trigger import schedule_window_assessment_on_ingest
+
+    for evidence_id in dict.fromkeys(evidence_ids):
+        await schedule_window_assessment_on_ingest(org_id, evidence_id, trigger=WINDOW_TRIGGER)
+
+
+def refresh_linked_snapshots_sync(
+    organization_id: str, document_id: str, user_id: Optional[str],
+) -> List[str]:
+    """The Celery (sync) entry: regeneration commits in a sync session.
+
+    Runs the async writer in its own session and loop, commits, schedules the
+    assessments, and disposes the async engine inside the loop (the
+    tasks_reconciliation.py pattern). Never raises.
+    """
+    async def _run() -> List[str]:
+        from database import AsyncSessionLocal, engine
+
+        try:
+            async with AsyncSessionLocal() as session:
+                written = await refresh_linked_snapshots(
+                    session,
+                    org_id=UUID(str(organization_id)),
+                    document_id=UUID(str(document_id)),
+                    actor=AuditContext(
+                        user_id=UUID(str(user_id)) if user_id else None,
+                        action_source="system",
+                    ),
+                )
+                await session.commit()
+            await schedule_assessments(UUID(str(organization_id)), written)
+            return written
+        finally:
+            await engine.dispose()
+
+    try:
+        return asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 — a snapshot must not fail a generation
+        logger.warning(
+            "Linked-document snapshots not written after regeneration of document=%s: %s",
+            document_id, exc,
+        )
+        return []

@@ -13,7 +13,7 @@ from typing import List, Optional, Literal, Tuple
 from uuid import UUID
 
 from database import get_db
-from models import GeneratedDocument, ImplementationStatus, ScopedControl, Organization, OrganizationFrameworkSelection, assessment_is_stale
+from models import ImplementationStatus, ScopedControl, Organization, OrganizationFrameworkSelection, assessment_is_stale
 from catalog_models import SCFCatalogControl
 from schemas import (
     ScopedControlResponse,
@@ -37,7 +37,6 @@ from schemas import (
     FrameworkScopeSummaryItem,
     ControlBasisOverrideRequest,
     ControlMaterialityRequest,
-    ControlProcedureDocumentRequest,
     ControlTargetMaturityRequest,
 )
 from auth import require_org_role, OrgMembership
@@ -65,7 +64,6 @@ from services.materiality import (
     material_not_applicable_message,
     resolve_material,
     set_material_override,
-    set_procedure_document,
     unscope_touches_material,
 )
 from services.target_maturity import (
@@ -373,15 +371,6 @@ async def list_scoped_controls_paginated(
         SCFCatalogControl.control_weighting >= MATERIAL_WEIGHTING,
         false(),
     )
-    # The linked procedure's lifecycle status now, scoped to this org.
-    procedure_status_col = (
-        select(GeneratedDocument.lifecycle_status)
-        .where(
-            GeneratedDocument.id == ScopedControl.procedure_document_id,
-            GeneratedDocument.organization_id == org_id,
-        )
-        .scalar_subquery()
-    )
 
     # Build the base query with LEFT JOIN
     # We need catalog controls with optional scoping data
@@ -410,8 +399,6 @@ async def list_scoped_controls_paginated(
             org_settings_col.label("org_settings"),
             ScopedControl.material_override,
             ScopedControl.material_reason,
-            ScopedControl.procedure_document_id,
-            procedure_status_col.label("procedure_document_status"),
         )
         .outerjoin(
             ScopedControl,
@@ -588,8 +575,6 @@ async def list_scoped_controls_paginated(
         target_reason = row[17] if len(row) > 17 else None
         material_override = row[19] if len(row) > 19 else None
         material_reason = row[20] if len(row) > 20 else None
-        procedure_document_id = row[21] if len(row) > 21 else None
-        procedure_document_status = row[22] if len(row) > 22 else None
         # A property of the control, so it reads the same scoped or not: a
         # control with no scope record follows its catalogue weighting.
         is_material_row, material_source = resolve_material(
@@ -644,8 +629,6 @@ async def list_scoped_controls_paginated(
             "material": is_material_row,
             "material_source": material_source,
             "material_reason": material_reason if material_source == "control" else None,
-            "procedure_document_id": procedure_document_id,
-            "procedure_document_status": procedure_document_status if procedure_document_id else None,
             # Re-scope staleness (same rule as ScopedControl.assessment_stale)
             "scope_restored_at": scope_restored_at,
             "assessment_recorded_at": assessment_recorded_at,
@@ -1383,32 +1366,6 @@ async def put_control_materiality(
         return await set_material_override(
             db, org_id, scf_id, body.material, body.reason, user_id
         )
-
-    return await _audited_control_write(db, org_id, scf_id, request, user_id, write)
-
-
-@router.put(
-    "/organizations/{org_id}/scoped-controls/{scf_id}/procedure-document",
-    response_model=ScopedControlResponse,
-)
-async def put_control_procedure_document(
-    org_id: UUID,
-    scf_id: str,
-    body: ControlProcedureDocumentRequest,
-    request: Request,
-    membership: OrgMembership = Depends(require_org_role("editor")),
-    db: AsyncSession = Depends(get_db),
-):
-    """Link the approved procedure document for one control (PIG R6, step 2d).
-
-    Editors and above, since control owners hold that role. The document must
-    be one of this organisation's procedures and approved when linked.
-    ``document_id: null`` unlinks it.
-    """
-    user_id = _member_user_id(membership)
-
-    async def write():
-        return await set_procedure_document(db, org_id, scf_id, body.document_id, user_id)
 
     return await _audited_control_write(db, org_id, scf_id, request, user_id, write)
 

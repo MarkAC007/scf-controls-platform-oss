@@ -90,6 +90,7 @@ from models import (
     OrganizationMember,
     RiskAssessment,
     ScopedControl,
+    VendorActionItem,
 )
 from services.notification_escalation import pending_escalation_threshold
 from services.owner_resolution import (
@@ -329,6 +330,11 @@ async def _resolve_org_for(
         stmt = select(EvidenceTracking.organization_id).where(EvidenceTracking.id == item_id)
     elif item_type == 'task':
         stmt = select(EvidenceCollectionTask.organization_id).where(EvidenceCollectionTask.id == item_id)
+    elif item_type == 'deficiency':
+        # A mention in a comment on a deficiency (an action item with no vendor).
+        stmt = select(VendorActionItem.organization_id).where(
+            VendorActionItem.id == item_id, VendorActionItem.vendor_id.is_(None),
+        )
     elif item_type == 'engagement_query':
         stmt = (
             select(AuditEngagement.organization_id)

@@ -239,7 +239,6 @@ class TestResponseModelCoversEveryEmittedKey:
             "obligation_basis", "basis_source", "basis_override_reason",
             "target_maturity", "target_source", "target_maturity_reason",
             "material", "material_source", "material_reason",
-            "procedure_document_id", "procedure_document_status",
             "pptdf_applicability",
             "cmm_maturity", "business_size_guidance", "scrm_focus",
             "risk_threat_mapping",

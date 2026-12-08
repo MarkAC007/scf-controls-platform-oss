@@ -268,7 +268,6 @@ class ScopedControlResponse(ScopedControlBase):
     material_reason: Optional[str] = None
     material_set_at: Optional[datetime] = None
     material_set_by: Optional[UUID] = None
-    procedure_document_id: Optional[UUID] = None
     # Re-scope staleness: status/maturity recorded before the control was
     # restored to scope. Values are kept on un-scope by design; this says
     # whether they pre-date the latest return to scope.
@@ -386,11 +385,6 @@ class ScopedControlListItem(BaseModel):
     material: bool = False
     material_source: Optional[Literal["control", "weighting"]] = None
     material_reason: Optional[str] = None
-    # The signed-off procedure linked to this control, and that document's
-    # lifecycle status now: "approved" or "published" is signed off; an edit
-    # after linking sends it back to "in_review", which is the drift to show.
-    procedure_document_id: Optional[UUID] = None
-    procedure_document_status: Optional[str] = None
     # Re-scope staleness (see ScopedControlResponse)
     scope_restored_at: Optional[datetime] = None
     assessment_recorded_at: Optional[datetime] = None
@@ -956,7 +950,7 @@ class CommentBase(BaseModel):
 
 
 class CommentCreate(CommentBase):
-    commentable_type: str = Field(..., pattern="^(control|evidence|task)$")
+    commentable_type: str = Field(..., pattern="^(control|evidence|task|deficiency)$")
     commentable_id: UUID
 
 
@@ -1965,11 +1959,6 @@ class ControlMaterialityRequest(BaseModel):
         if self.material is not None and not (self.reason or "").strip():
             raise ValueError("Changing whether a control is material needs a reason")
         return self
-
-
-class ControlProcedureDocumentRequest(BaseModel):
-    """Link the approved procedure document for one control; null unlinks it."""
-    document_id: Optional[UUID] = None
 
 
 class BasisDowngrade(BaseModel):
@@ -3416,6 +3405,11 @@ class DeficiencyUpdate(BaseModel):
 
 class DeficiencyResponse(BaseModel):
     id: UUID
+    #: The deficiency's number inside its organisation, and the same number as
+    #: people read it (``DEF-0031``). ``id`` stays the key for every call;
+    #: these two are for showing and quoting.
+    deficiency_number: int
+    display_id: str
     organization_id: UUID
     title: str
     description: Optional[str] = None
@@ -4478,6 +4472,12 @@ class EvidenceFileResponse(PreparerAssertionFields):
     reviewed_at: Optional[datetime] = None
     review_notes: Optional[str] = None
     reviewed_by: Optional[UserSimple] = None
+    # Set when the platform wrote this file from a linked generated document
+    # (services/evidence_document_snapshots). ``source_document_version`` is
+    # the stored generation number; the app labels it as documents do.
+    source_document_id: Optional[UUID] = None
+    source_document_version_id: Optional[UUID] = None
+    source_document_version: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 

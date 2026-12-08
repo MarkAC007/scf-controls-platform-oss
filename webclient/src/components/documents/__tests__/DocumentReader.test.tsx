@@ -37,6 +37,11 @@ vi.mock('../SectionDiff', () => ({
   default: () => <div data-testid="section-diff" />,
 }))
 
+// Reads the person's role (needs AuthProvider); covered on its own, not here.
+vi.mock('../LinkedEvidenceList', () => ({
+  default: () => <div data-testid="doc-linked-evidence" />,
+}))
+
 vi.mock('../useResolveSection', () => ({
   useResolveSection: () => ({ mutate: vi.fn(), isPending: false }),
 }))

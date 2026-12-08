@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """
-Comments API endpoints - manage comments on controls and evidence with history tracking.
+Comments API endpoints - manage comments on controls, evidence, tasks and
+deficiencies with history tracking.
 """
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +14,7 @@ from database import get_db
 from auth import require_auth, get_accessible_org_ids, User
 from models import (
     Comment, CommentHistory, User as DBUser, ScopedControl, EvidenceTracking, EvidenceCollectionTask,
-    EngagementQuery, EngagementEvidenceReview,
+    EngagementQuery, EngagementEvidenceReview, VendorActionItem,
 )
 from schemas import (
     CommentCreate,
@@ -44,6 +45,23 @@ def _refuse_engagement_comment(commentable_type: Optional[str]) -> None:
         raise HTTPException(status_code=404, detail="Comment not found")
 
 
+#: A deficiency (an organisation's action item with no vendor, see
+#: ``services/deficiencies.py``) is commented on under this type. Access is
+#: the organisation's, as for a control or an evidence item; a vendor action
+#: item is not a deficiency and cannot be reached through it.
+DEFICIENCY_COMMENTABLE_TYPE = "deficiency"
+
+
+def _deficiency_in(commentable_id: UUID, org_ids):
+    """The deficiency with this id in one of ``org_ids``, as a select."""
+    return (
+        select(VendorActionItem)
+        .where(VendorActionItem.id == commentable_id)
+        .where(VendorActionItem.vendor_id.is_(None))
+        .where(VendorActionItem.organization_id.in_(org_ids))
+    )
+
+
 @router.post("/api/comments", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)
 async def create_comment(
     request: Request,
@@ -51,7 +69,7 @@ async def create_comment(
     current_user: User = Depends(require_auth),
     db: AsyncSession = Depends(get_db)
 ):
-    """Create a comment on a control, evidence, or task."""
+    """Create a comment on a control, evidence, a task or a deficiency."""
     # CommentCreate's pattern already rejects these types (422); kept so a
     # widened pattern can never let engagement content in through here.
     _refuse_engagement_comment(comment_data.commentable_type)
@@ -86,8 +104,14 @@ async def create_comment(
             .where(EvidenceTracking.organization_id.in_(accessible_org_ids))
         )
         commentable = result.scalar_one_or_none()
+    elif comment_data.commentable_type == DEFICIENCY_COMMENTABLE_TYPE:
+        result = await db.execute(_deficiency_in(comment_data.commentable_id, accessible_org_ids))
+        commentable = result.scalar_one_or_none()
     else:
-        raise HTTPException(status_code=400, detail="Invalid commentable_type. Must be 'control', 'evidence', or 'task'")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid commentable_type. Must be 'control', 'evidence', 'task' or 'deficiency'",
+        )
 
     if not commentable:
         raise HTTPException(status_code=404, detail=f"{comment_data.commentable_type.capitalize()} not found")
@@ -180,12 +204,14 @@ async def create_comment(
 
 @router.get("/api/comments", response_model=List[CommentResponse])
 async def list_comments(
-    commentable_type: str = Query(..., regex="^(control|evidence|task|engagement_query|engagement_evidence_review)$"),
+    commentable_type: str = Query(
+        ..., regex="^(control|evidence|task|deficiency|engagement_query|engagement_evidence_review)$"
+    ),
     commentable_id: UUID = Query(...),
     current_user: User = Depends(require_auth),
     db: AsyncSession = Depends(get_db)
 ):
-    """List comments for a control, evidence, or task."""
+    """List comments for a control, evidence, a task or a deficiency."""
     _refuse_engagement_comment(commentable_type)
     # Get user's accessible organisation IDs for tenant isolation
     accessible_org_ids = await get_accessible_org_ids(current_user, db)
@@ -213,6 +239,9 @@ async def list_comments(
             .where(EvidenceCollectionTask.id == commentable_id)
             .where(EvidenceTracking.organization_id.in_(accessible_org_ids))
         )
+        entity = entity_result.scalar_one_or_none()
+    elif commentable_type == DEFICIENCY_COMMENTABLE_TYPE:
+        entity_result = await db.execute(_deficiency_in(commentable_id, accessible_org_ids))
         entity = entity_result.scalar_one_or_none()
     else:
         entity = None
@@ -293,6 +322,9 @@ async def _verify_comment_access(
             .where(EvidenceCollectionTask.id == comment.commentable_id)
             .where(EvidenceTracking.organization_id.in_(accessible_org_ids))
         )
+        return result.scalar_one_or_none() is not None
+    elif comment.commentable_type == DEFICIENCY_COMMENTABLE_TYPE:
+        result = await db.execute(_deficiency_in(comment.commentable_id, accessible_org_ids))
         return result.scalar_one_or_none() is not None
     return False
 
@@ -375,6 +407,10 @@ async def update_comment(
         )
         ev = ev_result.scalar_one_or_none()
         audit_org_id = ev.organization_id if ev else None
+    elif comment.commentable_type == DEFICIENCY_COMMENTABLE_TYPE:
+        audit_org_id = await db.scalar(
+            select(VendorActionItem.organization_id).where(VendorActionItem.id == comment.commentable_id)
+        )
     else:
         audit_org_id = None
 
@@ -489,6 +525,10 @@ async def delete_comment(
         )
         ev = ev_result.scalar_one_or_none()
         audit_org_id = ev.organization_id if ev else None
+    elif comment.commentable_type == DEFICIENCY_COMMENTABLE_TYPE:
+        audit_org_id = await db.scalar(
+            select(VendorActionItem.organization_id).where(VendorActionItem.id == comment.commentable_id)
+        )
     else:
         audit_org_id = None
 

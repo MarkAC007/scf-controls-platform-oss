@@ -955,19 +955,6 @@ export async function setControlMateriality(
   )
 }
 
-/** PIG R6: link one control's approved or published procedure document
- *  (editor and above); `documentId: null` unlinks it. */
-export async function setControlProcedureDocument(
-  orgId: string,
-  scfId: string,
-  documentId: string | null,
-): Promise<ScopedControl> {
-  return apiFetch<ScopedControl>(
-    `/organizations/${orgId}/scoped-controls/${encodeURIComponent(scfId)}/procedure-document`,
-    { method: 'PUT', body: JSON.stringify({ document_id: documentId }) },
-  )
-}
-
 export async function fetchFrameworkScopeSummary(
   orgId: string,
 ): Promise<FrameworkScopeSummaryResponse> {
@@ -1051,11 +1038,6 @@ export interface ScopedControlWithCatalog {
   material_source?: 'control' | 'weighting' | null
   /** The override's reason; null unless `material_source` is 'control'. */
   material_reason?: string | null
-  /** The signed-off procedure linked to this control (playbook step 2d). */
-  procedure_document_id?: string | null
-  /** That document's lifecycle status now; anything but approved or published
-   *  means it was edited after it was linked. */
-  procedure_document_status?: string | null
   control_name: string
   control_description: string
   control_question?: string | null
@@ -3586,6 +3568,13 @@ export interface EvidenceFileResponse extends PreparerAssertions {
   reviewed_at: string | null
   review_notes: string | null
   reviewed_by: { id: string; display_name: string; email: string } | null
+  /**
+   * Set when the platform wrote this file from a linked generated document.
+   * The version is the stored generation number; label it with docVersionLabel.
+   */
+  source_document_id?: string | null
+  source_document_version_id?: string | null
+  source_document_version?: number | null
 }
 
 export interface EvidenceFileListResponse {

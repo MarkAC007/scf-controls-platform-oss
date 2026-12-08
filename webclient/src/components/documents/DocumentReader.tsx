@@ -43,6 +43,7 @@ import {
   type ExportFormat,
   type LifecycleStatus,
 } from '../../data/documentsApi'
+import LinkedEvidenceList from './LinkedEvidenceList'
 import OutlineCount from './OutlineCount'
 import SectionDecision from './SectionDecision'
 import SectionDiff from './SectionDiff'
@@ -661,6 +662,8 @@ export default function DocumentReader({
           )}
         </div>
       )}
+
+      <LinkedEvidenceList organizationId={organizationId} documentId={documentId} />
 
       {diffSection && (
         <SectionDiff

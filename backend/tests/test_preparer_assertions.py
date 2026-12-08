@@ -282,6 +282,8 @@ class TestResponseCarriesAssertionsBack:
         f.reviewed_at = None
         f.review_notes = None
         f.reviewed_by = None
+        f.source_document_id = None
+        f.source_document_version_id = None
 
         asserted = {
             "effective_period_start": date(2026, 1, 1),

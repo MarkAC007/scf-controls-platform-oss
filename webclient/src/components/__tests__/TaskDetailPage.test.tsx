@@ -471,7 +471,7 @@ describe('TaskDetailPage — the assignee', () => {
     expect(screen.queryByLabelText('Assignee')).toBeNull()
     const details = screen.getByRole('complementary', { name: 'Task properties' })
     expect(within(details).getByText('Neve')).toBeInTheDocument()
-    expect(details.querySelector('.task-assignee-mark')).toHaveTextContent('N')
+    expect(details.querySelector('.avatar')).toHaveTextContent('N')
   })
 
   it('a viewer of a task with nobody named reads "Unassigned" and where the task is', async () => {

@@ -47,10 +47,11 @@ SCOPED_CONTROL_TRACKED_FIELDS: set = {
     # PIG R5: per-control target maturity override.
     'target_maturity_override',
     'target_maturity_reason',
-    # PIG R6: materiality override and the linked procedure document.
+    # PIG R6: materiality override. The control's procedure link was retired
+    # for links on evidence (evidence_document_links); old audit rows that
+    # name procedure_document_id still render through the webclient label.
     'material_override',
     'material_reason',
-    'procedure_document_id',
     # PIG R10: the control's last validation.
     'last_validated_at',
     'last_validated_by',

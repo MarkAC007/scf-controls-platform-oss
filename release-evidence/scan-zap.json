@@ -3,10 +3,10 @@
   "tool": "zap",
   "scanner": "ZAP baseline",
   "version": "2.17.0",
-  "commit": "bae077496a11333b6cb82128253670bc50ea42c1",
+  "commit": "0e863506f267b8cb913fed485a57212fbc12a21b",
   "workflow": "CI",
   "job": "Docker Build",
-  "run_id": 48027614416,
+  "run_id": 48064244591,
   "run_attempt": 1,
   "event": "push",
   "job_conclusion": "success",
@@ -22,7 +22,7 @@
     "informational": 4
   },
   "totals": {
-    "instances": 33
+    "instances": 34
   },
   "reason": null
 }

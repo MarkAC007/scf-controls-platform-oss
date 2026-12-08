@@ -41,7 +41,10 @@ const FIELD_LABELS: Record<string, string> = {
   target_maturity_reason: 'Target Maturity Reason',
   material_override: 'Materiality Override',
   material_reason: 'Materiality Reason',
+  // Retired control procedure link, kept so old audit rows still read.
   procedure_document_id: 'Procedure Document',
+  // A document linked to an evidence item.
+  linked_document: 'Linked Document',
   last_validated_at: 'Last Validated',
   last_validated_by: 'Last Validated By',
   last_validation_note: 'Validation Note',
@@ -124,6 +127,7 @@ export function auditFieldLabel(field: string): string {
 export const AUDIT_ENTITY_TYPES: readonly string[] = [
   'scoped_control',
   'evidence',
+  'evidence_document_link',
   'risk',
   'vendor',
   'system',

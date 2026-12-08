@@ -27,7 +27,6 @@ import {
   dueText,
   formatTaskDate,
   getDaysUntilDue,
-  initialsOf,
   isClosedStatus,
   isTaskOverdue,
   personName,
@@ -37,6 +36,7 @@ import {
 import { BOARD_COLUMNS, BOARD_PAGE_SIZE, canMoveOnBoard, groupByBoardColumn, pageOf } from '../../data/taskViews'
 import { DUE_TONE_CLASS, priorityClass, typeClass } from './taskClasses'
 import TaskChecklistMark from './TaskChecklistMark'
+import Avatar from '../kit/Avatar'
 
 /** What a card needs to know about a task. */
 export interface BoardTask {
@@ -532,7 +532,7 @@ export default function TaskBoard<T extends BoardTask>({
 
         {assignee && (
           <div className="task-assignee tasks-card-assignee">
-            <span className="task-assignee-mark" aria-hidden="true">{initialsOf(assignee)}</span>
+            <Avatar name={assignee} />
             <span className="tasks-sr-only">Assignee: </span>
             <span className="task-assignee-name" title={assignee}>{assignee}</span>
           </div>

@@ -21,7 +21,7 @@ export function useCustomRiskLinks(orgId: string | undefined, riskCode: string, 
 /**
  * Every document in the organisation, for a custom risk's supporting
  * document. Keyed under ['documents', orgId] so the document pages'
- * invalidations refresh it too, as useProcedureDocuments is.
+ * invalidations refresh it too.
  */
 export function useOrgDocuments(orgId: string | undefined, enabled = true) {
   return useQuery<DocumentSummary[]>({

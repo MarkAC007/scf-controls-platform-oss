@@ -90,6 +90,9 @@ vi.mock('../../ModernCommentThread', () => ({
 vi.mock('../../EvidenceTaskList', () => ({
   EvidenceTaskList: () => <div data-testid="evidence-task-list" />,
 }))
+vi.mock('../LinkedDocumentsCard', () => ({
+  default: () => <div data-testid="linked-documents-card" />,
+}))
 vi.mock('../../provenance/ScfReference', () => ({
   ScfReference: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }))

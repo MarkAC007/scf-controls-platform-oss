@@ -27,4 +27,8 @@ def unasserted(mock_file):
     """
     for field in PREPARER_ASSERTION_FIELDS:
         setattr(mock_file, field, None)
+    # Nor was it written from a linked document: those columns are NULL for
+    # every upload.
+    mock_file.source_document_id = None
+    mock_file.source_document_version_id = None
     return mock_file

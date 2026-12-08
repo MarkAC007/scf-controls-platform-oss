@@ -405,6 +405,17 @@ def generate_documents_task(
                 )
                 session.commit()
                 outcome = result.to_dict()
+                if result.action == "updated" and outcome.get("document_id"):
+                    # A regenerated document linked to evidence is a new
+                    # version of that evidence: write it into each linked item
+                    # (services/evidence_document_snapshots). Never raises.
+                    from services.evidence_document_snapshots import (
+                        refresh_linked_snapshots_sync,
+                    )
+
+                    refresh_linked_snapshots_sync(
+                        organization_id, str(outcome["document_id"]), user_id,
+                    )
                 results.append(outcome)
                 items[index].update({
                     "state": result.action, "title": outcome.get("title"),

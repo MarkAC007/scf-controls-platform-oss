@@ -10,7 +10,7 @@ as of v4.0.0. The scf_id field replaces the former ccf_id field.
 from datetime import datetime
 from enum import Enum
 from typing import Optional, List, Tuple
-from sqlalchemy import Column, String, Boolean, Text, Date, ForeignKey, ForeignKeyConstraint, DateTime, JSON, Integer, Numeric, UniqueConstraint, Index, BigInteger, Float, LargeBinary, CheckConstraint, Computed, SmallInteger, Table
+from sqlalchemy import Column, String, Boolean, Text, Date, ForeignKey, ForeignKeyConstraint, DateTime, JSON, Integer, Numeric, UniqueConstraint, Index, BigInteger, Float, LargeBinary, CheckConstraint, Computed, SmallInteger, Table, DDL, FetchedValue, event
 from sqlalchemy.dialects.postgresql import UUID, JSONB, ARRAY, TSVECTOR
 from sqlalchemy.sql import func, text
 from sqlalchemy.orm import relationship
@@ -464,8 +464,6 @@ class ScopedControl(Base):
             "AND length(btrim(material_reason)) > 0)",
             name='ck_scoped_controls_material_reason',
         ),
-        # A document delete sets the link NULL; this keeps that lookup cheap.
-        Index('ix_scoped_controls_procedure_document_id', 'procedure_document_id'),
         Index('ix_scoped_controls_org_scope_override', 'organization_id', 'scope_override'),
         # Redundant against the primary key as a uniqueness statement, and not
         # redundant at all as a foreign-key target: it is what lets
@@ -511,9 +509,6 @@ class ScopedControl(Base):
     material_reason = Column(Text, nullable=True)
     material_set_at = Column(DateTime(timezone=False), nullable=True)
     material_set_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    # The approved procedure document describing how this control is operated
-    # (PIG R6, playbook step 2d).
-    procedure_document_id = Column(UUID(as_uuid=True), ForeignKey("generated_documents.id", ondelete="SET NULL"), nullable=True)
     # The control's last validation (PIG R10): with its validation cadence it
     # gives the next validation date; see services/due_care.py.
     last_validated_at = Column(DateTime(timezone=False), nullable=True)
@@ -2590,11 +2585,30 @@ class VendorActionItem(Base):
         Index("ix_vendor_action_items_org_status", "organization_id", "status"),
         Index("ix_vendor_action_items_scoped_control_id", "scoped_control_id"),
         Index("ix_vendor_action_items_capability_test_id", "capability_test_id"),
+        #: A deficiency has a number (DEF-0031) and a vendor action item has
+        #: none. The column cannot be NOT NULL because both share the table.
+        CheckConstraint(
+            "(vendor_id IS NULL) = (deficiency_number IS NOT NULL)",
+            name="ck_vendor_action_items_deficiency_number",
+        ),
+        #: Unique inside an organisation, not across the deployment.
+        UniqueConstraint(
+            "organization_id", "deficiency_number",
+            name="uq_vendor_action_items_org_deficiency_number",
+        ),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id = Column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
     vendor_id = Column(UUID(as_uuid=True), ForeignKey("vendors.id", ondelete="CASCADE"), nullable=True)
+    #: A deficiency's number inside its organisation, shown as DEF-0031. The
+    #: UUID stays the key; this is for reading aloud and writing down. Never
+    #: set by the application: the database's BEFORE INSERT trigger takes the
+    #: next number from ``deficiency_counters`` for every deficiency inserted
+    #: without one (revision ``defnum001``), and the value is read back on
+    #: insert. NULL on a vendor action item. A number is never changed and
+    #: never given to another deficiency.
+    deficiency_number = Column(Integer, nullable=True, server_default=FetchedValue())
     scoped_control_id = Column(UUID(as_uuid=True), ForeignKey("scoped_controls.id", ondelete="SET NULL"), nullable=True)
     # The control's SCF id, kept when the control is deleted (domain, gates).
     scf_id = Column(String(50), nullable=True)
@@ -2638,6 +2652,62 @@ class VendorActionItem(Base):
 
     def __repr__(self):
         return f"<VendorActionItem(vendor={self.vendor_id}, title={self.title}, status={self.status})>"
+
+
+class DeficiencyCounter(Base):
+    """The last deficiency number handed out in an organisation.
+
+    One row per organisation that has ever had a deficiency. The insert
+    trigger on ``vendor_action_items`` increments it in the inserting
+    transaction, so the row lock makes two deficiencies raised at once take
+    different numbers, and one that rolls back gives its number back.
+    Deleting a deficiency does not touch it (none is deleted today), which is
+    what keeps a number from being given to a second one.
+    """
+    __tablename__ = "deficiency_counters"
+
+    organization_id = Column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True,
+    )
+    last_number = Column(Integer, nullable=False)
+
+    def __repr__(self):
+        return f"<DeficiencyCounter(org={self.organization_id}, last={self.last_number})>"
+
+
+# A database built with ``create_all`` (DB_INIT_MODE other than alembic) gets
+# the same numbering trigger as a migrated one; without it the check above
+# would refuse every deficiency. Same SQL as revision ``defnum001``.
+_DEFICIENCY_NUMBER_FN = DDL("""
+CREATE OR REPLACE FUNCTION vendor_action_items_number_deficiency() RETURNS trigger AS $fn$
+BEGIN
+    IF NEW.vendor_id IS NOT NULL THEN
+        RETURN NEW;
+    END IF;
+    IF NEW.deficiency_number IS NULL THEN
+        INSERT INTO deficiency_counters AS c (organization_id, last_number)
+        VALUES (NEW.organization_id, 1)
+        ON CONFLICT (organization_id) DO UPDATE SET last_number = c.last_number + 1
+        RETURNING c.last_number INTO NEW.deficiency_number;
+    ELSE
+        INSERT INTO deficiency_counters AS c (organization_id, last_number)
+        VALUES (NEW.organization_id, NEW.deficiency_number)
+        ON CONFLICT (organization_id)
+        DO UPDATE SET last_number = greatest(c.last_number, EXCLUDED.last_number);
+    END IF;
+    RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql
+""")
+_DEFICIENCY_NUMBER_TRIGGER = DDL(
+    "CREATE OR REPLACE TRIGGER trg_vendor_action_items_number_deficiency "
+    "BEFORE INSERT ON vendor_action_items "
+    "FOR EACH ROW EXECUTE FUNCTION vendor_action_items_number_deficiency()"
+)
+# After every table exists (the trigger sits on one table and writes the
+# other). Both statements replace, so a second create_all is harmless.
+event.listen(Base.metadata, "after_create", _DEFICIENCY_NUMBER_FN.execute_if(dialect="postgresql"))
+event.listen(Base.metadata, "after_create", _DEFICIENCY_NUMBER_TRIGGER.execute_if(dialect="postgresql"))
 
 
 class VendorCompensatingControl(Base):
@@ -2927,6 +2997,18 @@ class EvidenceFile(Base):
     reviewed_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     reviewed_at = Column(DateTime(timezone=False), nullable=True)
     review_notes = Column(Text, nullable=True)
+
+    # Written from a linked generated document (decided 2026-12-08): the
+    # platform snapshots each linked version into the evidence as a Markdown
+    # file so the assessments read it as they read an upload. NULL for every
+    # upload and webhook file. SET NULL on delete: the evidence outlives its
+    # source. See services/evidence_document_snapshots.py.
+    source_document_id = Column(
+        UUID(as_uuid=True), ForeignKey("generated_documents.id", ondelete="SET NULL"), nullable=True,
+    )
+    source_document_version_id = Column(
+        UUID(as_uuid=True), ForeignKey("document_versions.id", ondelete="SET NULL"), nullable=True,
+    )
 
     # Relationships
     organization = relationship("Organization", back_populates="evidence_files")
@@ -4196,6 +4278,50 @@ class DocumentTransition(Base):
 
     def __repr__(self):
         return f"<DocumentTransition({self.from_status} -> {self.to_status})>"
+
+
+#: How a document came to be linked to an evidence item.
+EVIDENCE_DOCUMENT_LINK_SOURCES = ("manual", "suggested", "migrated")
+
+
+class EvidenceDocumentLink(Base):
+    """A generated document linked to a tracked evidence item.
+
+    Many-to-many: an evidence item links to any number of documents, of any
+    type and in any lifecycle status, and a document to any number of
+    evidence items. The document's status is never stored here; every read
+    joins ``generated_documents.lifecycle_status`` so it is always current.
+
+    ``(organization_id, evidence_tracking_id)`` reaches ``evidence_tracking``
+    through its ``uq_evidence_tracking_org_id`` key, so a link cannot name
+    another tenant's evidence item. The document's organisation is checked by
+    the service.
+    """
+    __tablename__ = "evidence_document_links"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ['organization_id', 'evidence_tracking_id'],
+            ['evidence_tracking.organization_id', 'evidence_tracking.id'],
+            name='fk_evidence_document_links_evidence_org', ondelete='CASCADE',
+        ),
+        UniqueConstraint(
+            'evidence_tracking_id', 'document_id',
+            name='uq_evidence_document_links_evidence_document',
+        ),
+        CheckConstraint(
+            "source IN ('manual', 'suggested', 'migrated')",
+            name='ck_evidence_document_links_source',
+        ),
+        Index('ix_evidence_document_links_document_id', 'document_id'),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id = Column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    evidence_tracking_id = Column(UUID(as_uuid=True), nullable=False)
+    document_id = Column(UUID(as_uuid=True), ForeignKey("generated_documents.id", ondelete="CASCADE"), nullable=False)
+    source = Column(String(16), nullable=False, server_default="manual", default="manual")
+    created_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=False), server_default=func.now(), nullable=False)
 
 
 class DocGenSettings(Base):

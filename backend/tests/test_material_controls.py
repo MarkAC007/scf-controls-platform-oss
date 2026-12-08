@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Material controls, the approved procedure link and weighting order (#1126, PIG R6).
+"""Material controls and weighting order (#1126, PIG R6).
 
 The playbook treats some controls as material: they cannot leave scope, or
 be marked not applicable, without an approver. These tests pin:
@@ -9,7 +9,6 @@ be marked not applicable, without an approver. These tests pin:
 * the guard on every write path that could exclude a material control, or
   mark it not applicable, and the one path (an admin's scope-override
   exclusion) that may;
-* the link to an approved procedure document in the same organisation;
 * the scoping list and the work queue carrying materiality and ordering by
   weighting;
 * the gate ``material_controls_at_status``, which counts material in-scope
@@ -39,7 +38,6 @@ from auth import OrgMembership
 from catalog_models import SCFCatalogControl
 from models import (
     AuditLog,
-    GeneratedDocument,
     Organization,
     OrganizationFrameworkSelection,
     OrganizationMember,
@@ -51,7 +49,6 @@ from schemas import (
     BatchScopedControlRequest,
     BulkUnscopeFrameworkRequest,
     ControlMaterialityRequest,
-    ControlProcedureDocumentRequest,
     ScopedControlCreate,
     ScopedControlsPaginatedResponse,
     ScopedControlUpdate,
@@ -144,17 +141,15 @@ def test_an_override_needs_a_reason():
 
 
 @pytest.mark.parametrize("material", [True, False])
-def test_catalogue_migration_carries_materiality_and_the_procedure_to_the_successor(material):
+def test_catalogue_migration_carries_materiality_to_the_successor(material):
     from unittest.mock import MagicMock
 
     from services import reconciliation_service
 
-    procedure = _uuid.uuid4()
-
     def migrate(successor):
         scoped = SimpleNamespace(
             selected=True, material_override=material, material_reason="Holds card data",
-            material_set_at=None, material_set_by=None, procedure_document_id=procedure,
+            material_set_at=None, material_set_by=None,
         )
         by_id = {"ctl-old": scoped}
         if successor is not None:
@@ -174,16 +169,11 @@ def test_catalogue_migration_carries_materiality_and_the_procedure_to_the_succes
     assert (new.material_override, new.material_reason) == (
         material, "Carried from ctl-old: Holds card data",
     )
-    assert new.procedure_document_id == procedure
-    # A successor with its own decision and procedure keeps them.
-    own = _uuid.uuid4()
+    # A successor with its own decision keeps it.
     _, kept = migrate(SimpleNamespace(
         selected=True, material_override=not material, material_reason="Own",
-        procedure_document_id=own,
     ))
-    assert (kept.material_override, kept.material_reason, kept.procedure_document_id) == (
-        not material, "Own", own,
-    )
+    assert (kept.material_override, kept.material_reason) == (not material, "Own")
 
 
 # ---------------------------------------------------------------------------
@@ -291,16 +281,6 @@ async def _scope(db, org, scf_id, **kwargs):
 async def _row(db, org, scf_id):
     return await db.scalar(select(ScopedControl).where(
         ScopedControl.organization_id == org.id, ScopedControl.scf_id == scf_id))
-
-
-async def _document(db, org, document_type="procedure", lifecycle_status="approved"):
-    doc = GeneratedDocument(
-        organization_id=org.id, generator_name="test", document_type=document_type,
-        title="Operating procedure", filename="procedure.md", lifecycle_status=lifecycle_status,
-    )
-    db.add(doc)
-    await db.flush()
-    return doc
 
 
 async def _gate(db, org, check):
@@ -725,99 +705,6 @@ class TestExclusionGuard:
             org.id, BulkUnscopeFrameworkRequest(frameworks=[fw]), _membership(org, editor, "editor"), db,
         )
         assert out.removed == 0 and (await _row(db, org, heavy)).selected is True
-
-
-@requires_postgres
-@pytest.mark.asyncio
-class TestProcedureLink:
-
-    async def test_an_approved_procedure_is_linked_audited_and_unlinked(self, db, no_commit):
-        org = await _org(db)
-        editor = await _user(db, org, "editor")
-        (scf_id,) = await _weighted(db, True, 1)
-        row = await _scope(db, org, scf_id)
-        doc = await _document(db, org)
-
-        out = await scoped_api.put_control_procedure_document(
-            org.id, scf_id, ControlProcedureDocumentRequest(document_id=doc.id),
-            _request(), _membership(org, editor, "editor"), db,
-        )
-        assert out.procedure_document_id == doc.id
-        assert (await _audited(db, org, row.id))["procedure_document_id"][1] == json.dumps(str(doc.id))
-
-        page = ScopedControlsPaginatedResponse.model_validate(await _list(db, org, editor))
-        item = next(c for c in page.controls if c.scf_id == scf_id)
-        assert (item.procedure_document_id, item.procedure_document_status) == (doc.id, "approved")
-
-        # Edited after linking, it loses its approval; the link stays and the
-        # list shows the drift.
-        doc.lifecycle_status = "draft"
-        await db.flush()
-        page = ScopedControlsPaginatedResponse.model_validate(await _list(db, org, editor))
-        item = next(c for c in page.controls if c.scf_id == scf_id)
-        assert (item.procedure_document_id, item.procedure_document_status) == (doc.id, "draft")
-
-        out = await scoped_api.put_control_procedure_document(
-            org.id, scf_id, ControlProcedureDocumentRequest(document_id=None),
-            _request(), _membership(org, editor, "editor"), db,
-        )
-        assert out.procedure_document_id is None
-
-    async def test_a_published_procedure_is_signed_off_too(self, db, no_commit):
-        org = await _org(db)
-        editor = await _user(db, org, "editor")
-        (scf_id,) = await _weighted(db, True, 1)
-        await _scope(db, org, scf_id)
-        doc = await _document(db, org, lifecycle_status="published")
-        out = await scoped_api.put_control_procedure_document(
-            org.id, scf_id, ControlProcedureDocumentRequest(document_id=doc.id),
-            _request(), _membership(org, editor, "editor"), db,
-        )
-        assert out.procedure_document_id == doc.id
-
-    @pytest.mark.parametrize("document_type,status,fragment", [
-        ("policy", "approved", "Only a procedure"),
-        ("procedure", "draft", "Only an approved or published procedure"),
-        ("procedure", "in_review", "Only an approved or published procedure"),
-    ])
-    async def test_only_an_approved_procedure_can_be_linked(self, db, no_commit, document_type, status, fragment):
-        org = await _org(db)
-        editor = await _user(db, org, "editor")
-        (scf_id,) = await _weighted(db, True, 1)
-        await _scope(db, org, scf_id)
-        doc = await _document(db, org, document_type, status)
-        with pytest.raises(HTTPException) as exc:
-            await scoped_api.put_control_procedure_document(
-                org.id, scf_id, ControlProcedureDocumentRequest(document_id=doc.id),
-                _request(), _membership(org, editor, "editor"), db,
-            )
-        assert exc.value.status_code == 400 and fragment in exc.value.detail
-        assert (await _row(db, org, scf_id)).procedure_document_id is None
-
-    async def test_another_organisations_document_cannot_be_linked(self, db, no_commit):
-        org, other = await _org(db), await _org(db)
-        editor = await _user(db, org, "editor")
-        (scf_id,) = await _weighted(db, True, 1)
-        await _scope(db, org, scf_id)
-        theirs = await _document(db, other)
-        with pytest.raises(HTTPException) as exc:
-            await scoped_api.put_control_procedure_document(
-                org.id, scf_id, ControlProcedureDocumentRequest(document_id=theirs.id),
-                _request(), _membership(org, editor, "editor"), db,
-            )
-        assert exc.value.status_code == 404
-        assert (await _row(db, org, scf_id)).procedure_document_id is None
-
-    async def test_a_control_with_no_scope_record_cannot_be_linked(self, db, no_commit):
-        org = await _org(db)
-        (scf_id,) = await _weighted(db, True, 1)
-        doc = await _document(db, org)
-        with pytest.raises(HTTPException) as exc:
-            await scoped_api.put_control_procedure_document(
-                org.id, scf_id, ControlProcedureDocumentRequest(document_id=doc.id),
-                _request(), _membership(org, await _user(db, org, "editor"), "editor"), db,
-            )
-        assert exc.value.status_code == 404
 
 
 @requires_postgres

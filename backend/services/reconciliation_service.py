@@ -1635,11 +1635,6 @@ def _execute_control_action(
             )
             successor.material_set_at = scoped.material_set_at
             successor.material_set_by = scoped.material_set_by
-        if getattr(scoped, "procedure_document_id", None) and getattr(
-            successor, "procedure_document_id", None
-        ) is None:
-            # The procedure that operates the requirement still does (step 2d).
-            successor.procedure_document_id = scoped.procedure_document_id
         scoped.selected = False
         scoped.out_of_scope_justification = action.justification or (
             f"Retired in catalog {to_version}; migrated to {successor_id}"

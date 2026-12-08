@@ -13,9 +13,6 @@ Whether a control is material, in precedence order:
 The default is computed from the catalogue on every read, never stored, so a
 catalogue update that reweights a control is reflected without a backfill,
 and an override survives it.
-
-This module also links a control to the approved procedure document that
-describes how it is operated (playbook step 2d).
 """
 from __future__ import annotations
 
@@ -28,20 +25,11 @@ from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalog_models import SCFCatalogControl
-from models import GeneratedDocument, OrganizationFrameworkSelection, ScopedControl
-from services.doc_gen.lifecycle import STATUS_APPROVED, STATUS_PUBLISHED
+from models import OrganizationFrameworkSelection, ScopedControl
 
 #: Catalogue weighting at and above which a control is material by default.
 #: SCF weights run 0 to 10, so this is "the top weighting".
 MATERIAL_WEIGHTING = 10
-
-#: The document type a procedure link must point at.
-PROCEDURE_DOCUMENT_TYPE = "procedure"
-
-#: Lifecycle statuses that count as signed off. Publishing follows approval,
-#: so a published procedure is still the approved one; an edit sends either
-#: back to review, which is the drift the scoping list shows.
-SIGNED_OFF_STATUSES = (STATUS_APPROVED, STATUS_PUBLISHED)
 
 
 def default_material(weighting: Optional[int]) -> bool:
@@ -222,42 +210,4 @@ async def set_material_override(
         control.material_set_at = datetime.utcnow()
         control.material_set_by = approver_user_id
     control.updated_by_user_id = approver_user_id
-    return control
-
-
-async def set_procedure_document(
-    db: AsyncSession,
-    org_id: UUID,
-    scf_id: str,
-    document_id: Optional[UUID],
-    user_id: Optional[UUID],
-) -> ScopedControl:
-    """Link a control to an approved procedure document, or unlink it.
-
-    The document must belong to the organisation, be a procedure, and be
-    approved or published when it is linked. A document edited after linking
-    goes back to review through the document lifecycle; the link stays and the
-    list reports the document's current status, so the drift is visible.
-    """
-    control = await _scoped(db, org_id, scf_id)
-    if document_id is not None:
-        doc = (await db.execute(
-            select(GeneratedDocument).where(
-                GeneratedDocument.id == document_id,
-                GeneratedDocument.organization_id == org_id,
-            )
-        )).scalar_one_or_none()
-        if doc is None:
-            raise LookupError("No such document in this organisation")
-        if doc.document_type != PROCEDURE_DOCUMENT_TYPE:
-            raise ValueError(
-                f"Only a procedure document can be linked; this is a {doc.document_type}"
-            )
-        if doc.lifecycle_status not in SIGNED_OFF_STATUSES:
-            raise ValueError(
-                "Only an approved or published procedure can be linked; "
-                f"this one is {doc.lifecycle_status}"
-            )
-    control.procedure_document_id = document_id
-    control.updated_by_user_id = user_id
     return control
