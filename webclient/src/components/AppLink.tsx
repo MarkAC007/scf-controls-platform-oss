@@ -16,6 +16,7 @@
 import type { MouseEvent, ReactNode } from 'react'
 import {
   controlItemSearch,
+  documentReaderSearch,
   evidenceItemSearch,
   navigateToSearch,
   toSearchString,
@@ -39,6 +40,8 @@ export type AppDestination =
   /** `mode` defaults to in-scope; pass full-library for a control outside scope. */
   | { kind: 'control'; id: string; mode?: LibraryMode }
   | { kind: 'evidence' | 'risk' | 'vendor' | 'system' | 'task' | 'capability-test'; id: string }
+  /** One generated document, open in the reader. */
+  | { kind: 'document'; id: string }
   /** The library list, with no control selected. */
   | { kind: 'library'; mode?: LibraryMode }
   /** One security objective, focused in the ISMS profile's register. */
@@ -61,6 +64,8 @@ export function destinationSearch(search: string, to: AppDestination): string {
       return controlItemSearch(search, to.id, to.mode)
     case 'evidence':
       return evidenceItemSearch(search, to.id)
+    case 'document':
+      return documentReaderSearch(search, to.id)
     case 'risk':
       return withRiskItem(search, to.id)
     case 'vendor':

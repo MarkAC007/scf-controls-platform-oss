@@ -37,6 +37,7 @@ import { WindowReviewPanel } from '../evidence/WindowReviewPanel'
 import OwningTeams from '../OwningTeams'
 import { ModernCommentThread } from '../ModernCommentThread'
 import { EvidenceTaskList } from '../EvidenceTaskList'
+import LinkedDocumentsCard from './LinkedDocumentsCard'
 import { ScfReference } from '../provenance/ScfReference'
 import { frequencyOptionsFor } from '../../data/frequencyVocabulary'
 import { userLabel } from '../../data/userDisplay'
@@ -399,6 +400,16 @@ export default function EvidenceDetailPage({
         onTaskChange={() => {}}
         disabled={!evidenceDbId || !scopingData.organizationId}
       />
+
+      {/* ── Linked Documents: disabled with a reason until a tracking row exists, as Tasks is. */}
+      {scopingData.organizationId && (
+        <LinkedDocumentsCard
+          key={evidenceItem.id}
+          organizationId={scopingData.organizationId}
+          evidenceId={evidenceItem.id}
+          disabled={!evidenceDbId}
+        />
+      )}
 
       {/* ── Evidence Files ─────────────────────────────────────────────────── */}
       {scopingData.organizationId && (

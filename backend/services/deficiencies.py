@@ -81,6 +81,22 @@ DEFICIENCY_TRACKED_FIELDS = frozenset({
 
 ENTITY_TYPE = "deficiency"
 
+#: A deficiency's short id is ``DEF-`` and its number, as a task's is ``TSK-``.
+DEFICIENCY_ID_PREFIX = "DEF-"
+#: Padded so a short list lines up; a number past 9999 is simply longer.
+DEFICIENCY_ID_MIN_DIGITS = 4
+
+
+def deficiency_display_id(deficiency_number: Optional[int]) -> Optional[str]:
+    """``31`` -> ``DEF-0031``. ``None`` stays ``None``.
+
+    The number itself is taken by the database when the row is inserted (the
+    trigger of revision ``defnum001``), never by the application.
+    """
+    if deficiency_number is None:
+        return None
+    return f"{DEFICIENCY_ID_PREFIX}{deficiency_number:0{DEFICIENCY_ID_MIN_DIGITS}d}"
+
 
 def is_deficiency():
     """SQL: an action item that is a deficiency, over VendorActionItem rows."""

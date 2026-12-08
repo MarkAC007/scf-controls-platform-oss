@@ -41,6 +41,7 @@ from services.deficiencies import (
     apply_status,
     blank_to_none,
     closure_problem,
+    deficiency_display_id,
     domain_of,
     is_deficiency,
     is_open,
@@ -90,6 +91,8 @@ def _caller_id(membership: OrgMembership) -> Optional[UUID]:
 def deficiency_response(item: VendorActionItem) -> DeficiencyResponse:
     return DeficiencyResponse(
         id=item.id,
+        deficiency_number=item.deficiency_number,
+        display_id=deficiency_display_id(item.deficiency_number),
         organization_id=item.organization_id,
         title=item.title,
         description=item.description,

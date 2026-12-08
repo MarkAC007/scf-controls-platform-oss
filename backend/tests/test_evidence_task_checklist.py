@@ -169,7 +169,7 @@ class TestMigration:
         assert 'revision = "taskcheck001"' in source
         assert 'down_revision = "tasknum001"' in source
 
-    def test_it_is_the_only_head(self):
+    def test_it_follows_tasknum001(self):
         versions = MIGRATION.parent
         downs = set()
         for path in versions.glob("*.py"):
@@ -177,7 +177,6 @@ class TestMigration:
             for line in text.splitlines():
                 if line.startswith("down_revision = "):
                     downs.add(line.split("=", 1)[1].strip().strip('"\''))
-        assert "taskcheck001" not in downs, "a later revision already follows this one"
         assert "tasknum001" in downs
 
     def test_it_only_adds(self, source):

@@ -30,6 +30,7 @@ from auth import require_auth, require_org_role, OrgMembership, _current_org_rol
 from database import get_db
 from models import (
     AuditEngagement,
+    DocumentVersion,
     EngagementAuditor,
     EngagementAuditorStatus,
     EngagementEvidenceReview,
@@ -407,10 +408,21 @@ async def list_evidence_files(
     )
     files = result.unique().scalars().all()
 
+    # The generation number behind each linked-document snapshot, for the
+    # "Linked document · vN" tag. One query for the page.
+    version_ids = {f.source_document_version_id for f in files if f.source_document_version_id}
+    versions = dict((await db.execute(
+        select(DocumentVersion.id, DocumentVersion.version).where(
+            DocumentVersion.id.in_(version_ids)
+        )
+    )).all()) if version_ids else {}
+
     file_responses = []
     for f in files:
         download_url = _proxy_download_url(org_id, evidence_id, f.id, membership)
-        file_responses.append(_to_response(f, download_url))
+        file_responses.append(
+            _to_response(f, download_url, versions.get(f.source_document_version_id))
+        )
 
     return EvidenceFileListResponse(files=file_responses, total=len(file_responses))
 
@@ -775,6 +787,14 @@ async def delete_evidence_file(
 
     if evidence_file.is_deleted:
         raise HTTPException(status_code=410, detail="Evidence file already deleted")
+
+    # A snapshot of a linked document follows the link: deleting it here would
+    # only be undone by the next document change, so the link owns its removal.
+    if evidence_file.source_document_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="This file is a snapshot of a linked document. Unlink the document from this evidence item to remove it.",
+        )
 
     # Capture before state
     old_values = {f: getattr(evidence_file, f) for f in EVIDENCE_FILE_TRACKED_FIELDS}
@@ -1148,7 +1168,11 @@ def _proxy_download_url(
     return f"/api/organizations/{org_id}/evidence/{evidence_id}/files/{file_id}/download?token={token}&expires={expires}"
 
 
-def _to_response(evidence_file: EvidenceFile, download_url: str | None) -> EvidenceFileResponse:
+def _to_response(
+    evidence_file: EvidenceFile,
+    download_url: str | None,
+    source_document_version: Optional[int] = None,
+) -> EvidenceFileResponse:
     """Convert an EvidenceFile ORM instance to a response schema."""
     return EvidenceFileResponse(
         id=evidence_file.id,
@@ -1186,6 +1210,9 @@ def _to_response(evidence_file: EvidenceFile, download_url: str | None) -> Evide
         reviewed_at=evidence_file.reviewed_at,
         review_notes=evidence_file.review_notes,
         reviewed_by=getattr(evidence_file, 'reviewed_by', None),
+        source_document_id=evidence_file.source_document_id,
+        source_document_version_id=evidence_file.source_document_version_id,
+        source_document_version=source_document_version,
     )
 
 

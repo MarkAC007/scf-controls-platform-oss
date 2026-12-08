@@ -60,6 +60,22 @@
   --muted-bg: hsl(210, 40%, 98%);
   --purple: hsl(262, 80%, 57%);       /* #7c3aed */
   --purple-bg: hsl(262, 100%, 97%);   /* #f5f3ff */
+
+  /* One status palette for every board and list (components/kit/statusTone.ts). Each tone is an
+     ink that holds AA as small bold text on its own -bg, and works as a fill (dots, edges).
+     Values follow the engagement review board's palette, the first to carry all six. */
+  --status-open: #475569;              /* not started, open: slate */
+  --status-open-bg: #eef2f6;
+  --status-progress: #2563eb;          /* in progress: blue, everywhere */
+  --status-progress-bg: #e8f0fe;
+  --status-action: #c2410c;            /* action required: orange */
+  --status-action-bg: #fdeee6;
+  --status-submitted: #7c3aed;         /* submitted: purple (= --purple) */
+  --status-submitted-bg: #f1eafe;
+  --status-done: #15803d;              /* completed, accepted: green */
+  --status-done-bg: #e6f4ea;
+  --status-closed: #6b7280;            /* won't do, cancelled: muted grey */
+  --status-closed-bg: #f3f4f6;
   --card-hover: hsl(214.3, 31.8%, 96%);
   --accent-muted: rgba(37, 99, 235, 0.1);
 
@@ -225,6 +241,20 @@
   --muted-bg: #131b2e;
   --purple: #d4bbff;                   /* tertiary */
   --purple-bg: rgba(212, 187, 255, 0.12);
+
+  /* The status palette, dark (see the :root note) */
+  --status-open: #9aa4b2;
+  --status-open-bg: rgba(154, 164, 178, 0.14);
+  --status-progress: #7fb0ff;
+  --status-progress-bg: rgba(127, 176, 255, 0.14);
+  --status-action: #ff9a66;
+  --status-action-bg: rgba(255, 154, 102, 0.14);
+  --status-submitted: #b99cff;
+  --status-submitted-bg: rgba(185, 156, 255, 0.14);
+  --status-done: #5fd38a;
+  --status-done-bg: rgba(95, 211, 138, 0.14);
+  --status-closed: #7c8698;
+  --status-closed-bg: rgba(124, 134, 152, 0.1);
   --card-hover: #31394d;              /* surface-bright */
   --accent-muted: rgba(153, 203, 255, 0.1);
 
@@ -27495,6 +27525,13 @@ textarea.org-meta-input { resize: vertical; }
   white-space: nowrap;
 }
 
+/* "Linked document · vN": a file the platform wrote from a linked document. */
+.evidence-files-linked-doc {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 /* ============================================
    TEAM MANAGEMENT STYLES (Issue #822, phase 1)
 
@@ -31193,20 +31230,10 @@ button.risk-list-header-cell:hover {
 
 .tasks-ws .tasks-stat-in-progress { color: var(--primary-ink); }
 
-/* In progress is blue here, as in the mock-up; done is green, the rest neutral */
-.tasks-ws .task-status-in_progress {
-  background: var(--primary-bg);
-  color: var(--primary-ink);
-}
-
-/* A viewer's status is a pill too, written as the editor's is, so the two lists look alike */
-.tasks-ws .task-status-badge {
-  border-radius: 999px;
+/* A viewer's status is a pill too, sized as the editor's is, so the two lists look alike */
+.tasks-ws .status-pill {
   padding: 5px 12px;
   font-size: 12px;
-  font-weight: 600;
-  letter-spacing: normal;
-  text-transform: none;
 }
 
 /* ── Status, changed in the row ─────────────────────────── */
@@ -31218,8 +31245,22 @@ button.risk-list-header-cell:hover {
   height: 30px;
   box-sizing: border-box;
   border-radius: 15px;
+  background: var(--tone-bg);
+  color: var(--tone);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
   transition: box-shadow 0.1s;
+}
+
+/* The status pill's dot, where StatusPill draws its own */
+.tasks-ws .tasks-status-pill::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  pointer-events: none;
 }
 
 .tasks-ws .tasks-status-pill:hover { box-shadow: inset 0 0 0 1px currentColor; }
@@ -31230,7 +31271,7 @@ button.risk-list-header-cell:hover {
   height: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  padding: 0 28px 0 12px;
+  padding: 0 28px 0 24px;
   border: 0;
   border-radius: 15px;
   background: transparent;
@@ -31904,20 +31945,40 @@ button.risk-list-header-cell:hover {
 .task-type-documentation { background: var(--task-documentation-bg); color: var(--task-documentation); }
 .task-type-issue         { background: var(--task-issue-bg); color: var(--task-issue); }
 
-/* ── Status badge ────────────────────────────────────────── */
-.task-status-badge {
-  display: inline-block;
-  border-radius: 4px;
-  padding: 2px 8px;
+/* ── Board kit: status tones and the status pill (components/kit) ──
+   A tone class sets --tone (the ink) and --tone-bg for the element and what is inside it, so a
+   pill, a column's dot or a select drawn as a pill all read the one palette. */
+.status-tone--open      { --tone: var(--status-open);      --tone-bg: var(--status-open-bg); }
+.status-tone--progress  { --tone: var(--status-progress);  --tone-bg: var(--status-progress-bg); }
+.status-tone--action    { --tone: var(--status-action);    --tone-bg: var(--status-action-bg); }
+.status-tone--submitted { --tone: var(--status-submitted); --tone-bg: var(--status-submitted-bg); }
+.status-tone--done      { --tone: var(--status-done);      --tone-bg: var(--status-done-bg); }
+.status-tone--closed    { --tone: var(--status-closed);    --tone-bg: var(--status-closed-bg); }
+
+/* Every pill carries a faint edge of its own, so it stays a pill on a hovered row. */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--tone-bg);
+  color: var(--tone);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 22%, transparent);
   font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
   white-space: nowrap;
 }
 
-/* The neutral pills are drawn in the colour a hovered row takes, so they carry an
-   edge of their own and stay a pill when the row is under the pointer. */
-.task-status-not_started { background: var(--surface-hover); color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
-.task-status-in_progress { background: var(--priority-high-bg); color: var(--priority-high); }
-.task-status-completed   { background: var(--priority-low-bg); color: var(--priority-low); }
+.status-pill::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
 
 .task-overdue-badge {
   display: inline-block;
@@ -32054,10 +32115,10 @@ button.risk-list-header-cell:hover {
   border-radius: 50%;
 }
 
-.tasks-board-dot--not_started { background: var(--muted); }
-.tasks-board-dot--in_progress { background: var(--primary); }
-.tasks-board-dot--completed   { background: var(--success); }
-.tasks-board-dot--wont_do     { background: var(--border-visible); }
+.tasks-board-dot--not_started { background: var(--status-open); }
+.tasks-board-dot--in_progress { background: var(--status-progress); }
+.tasks-board-dot--completed   { background: var(--status-done); }
+.tasks-board-dot--wont_do     { background: var(--status-closed); }
 
 .tasks-board-col-title {
   margin: 0;
@@ -32321,7 +32382,8 @@ button.risk-list-header-cell:hover {
   color: var(--text);
 }
 
-.task-assignee-mark {
+/* ── Board kit: Avatar (components/kit/Avatar.tsx) ── */
+.avatar {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -32336,6 +32398,12 @@ button.risk-list-header-cell:hover {
   font-weight: 600;
   letter-spacing: 0.02em;
   line-height: 1;
+}
+
+.avatar--md {
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
 }
 
 .task-assignee-name {
@@ -39454,8 +39522,6 @@ span.rich-text p { display: inline; margin: 0; }
 .markdown-field-hint { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
 .markdown-field-hint code { font-family: 'IBM Plex Mono', monospace; font-size: 11px; }
 
-/* ── Won't-do task status ────────────────────────────────────────────────── */
-.task-status-wont_do { background: var(--surface-hover); color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
 
 /* ── Tasks page: created column + sortable headers ───────────────────────── */
 .tasks-created-date { font-size: 12px; color: var(--muted); white-space: nowrap; }
@@ -40239,9 +40305,11 @@ span.rich-text p { display: inline; margin: 0; }
   color: var(--muted);
   border: 1px solid var(--border);
 }
-.deficiency-chip--open { background: var(--info-bg); color: var(--priority-medium); border-color: transparent; }
-.deficiency-chip--in_progress { background: var(--warning-bg); color: var(--warning-ink); border-color: transparent; }
-.deficiency-chip--completed { background: var(--success-bg); color: var(--success-ink); border-color: transparent; }
+/* Status chips read the board kit's palette (--status-*), as every board does */
+.deficiency-chip--open { background: var(--status-open-bg); color: var(--status-open); border-color: transparent; }
+.deficiency-chip--in_progress { background: var(--status-progress-bg); color: var(--status-progress); border-color: transparent; }
+.deficiency-chip--completed { background: var(--status-done-bg); color: var(--status-done); border-color: transparent; }
+.deficiency-chip--cancelled { background: var(--status-closed-bg); color: var(--status-closed); border-color: transparent; }
 .deficiency-chip--critical { background: var(--priority-critical-bg); color: var(--priority-critical); border-color: transparent; }
 .deficiency-chip--high { background: var(--priority-high-bg); color: var(--warning-ink); border-color: transparent; }
 .deficiency-chip--medium { background: var(--priority-medium-bg); color: var(--priority-medium); border-color: transparent; }
@@ -42486,3 +42554,310 @@ a.cp-controls-id-link,
 .ehd-assessment-processing .ehd-assessment-pill,
 .ehd-assessment-error .ehd-assessment-pill,
 .ehd-assessment-unassessable .ehd-assessment-pill { color: var(--cp-quiet-ink); }
+
+/* ── Linked Documents on the evidence page, styled as the Tasks card ─────── */
+
+/* The card's Link documents button. Its own class, not .btn-create-task, so
+   the evidence page keeps a single create-task button for tests and tooling. */
+.linked-docs-edit-btn {
+  flex: none;
+  padding: 6px 14px;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  border: none;
+  border-radius: var(--badge-radius);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.linked-docs-edit-btn:hover {
+  background-color: var(--primary-hover);
+}
+
+.linked-docs-edit-btn:disabled {
+  background-color: var(--muted);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.linked-docs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.linked-docs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--badge-radius);
+  background: var(--card);
+}
+
+.linked-docs-row-text,
+.linked-docs-option-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.linked-docs-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.linked-docs-title:hover { text-decoration: underline; }
+
+.linked-docs-sub {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.linked-docs-unsigned { color: var(--warning); font-weight: 600; }
+
+.linked-docs-unlink {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.linked-docs-unlink:hover:not(:disabled) {
+  background: var(--secondary);
+  color: var(--text);
+}
+
+.linked-docs-note {
+  margin: 10px 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.linked-docs-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.linked-docs-picker-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.linked-docs-search { flex: 1 1 200px; }
+
+.linked-docs-status-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.linked-docs-filter-pill {
+  padding: 0.2rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.linked-docs-filter-pill.is-active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground, #fff);
+}
+
+.linked-docs-picker-list {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--badge-radius);
+  padding: 8px 10px;
+}
+
+.linked-docs-group + .linked-docs-group { margin-top: 10px; }
+
+.linked-docs-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+  border-radius: var(--badge-radius);
+  cursor: pointer;
+}
+
+.linked-docs-option:hover { background: var(--secondary); }
+
+.linked-docs-picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.linked-docs-picker-foot .btn-small {
+  flex: none;
+  width: auto;
+}
+
+.linked-docs-picker-count {
+  margin-right: auto;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+/* ── Linked evidence in the document reader (read-only) ──────────────────── */
+
+.doc-linked-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-bright);
+  font-size: 0.82rem;
+}
+
+.doc-linked-evidence-lead {
+  margin: 0;
+  color: var(--muted);
+}
+
+.doc-linked-evidence-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.doc-linked-evidence-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.doc-linked-evidence-chip:hover { border-color: var(--primary); }
+
+.doc-linked-evidence-id {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-weight: 600;
+}
+
+.doc-linked-evidence-title { color: var(--muted); }
+
+/* ── Link suggestions (evidence card and document reader) ─────────────────── */
+
+.linked-docs-suggested {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.linked-docs-suggested .btn-small {
+  flex: none;
+  width: auto;
+}
+
+.linked-docs-dismiss {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.linked-docs-dismiss:hover { color: var(--text); text-decoration: underline; }
+
+.doc-link-suggestions {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.doc-link-suggestions-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.doc-link-suggestions-head .btn-small,
+.doc-link-suggestions-foot .btn-small {
+  flex: none;
+  width: auto;
+}
+
+.doc-link-suggestions-lead {
+  margin: 0;
+  flex: 1;
+  color: var(--muted);
+}
+
+.doc-link-suggestions-lead strong { color: var(--text); }
+
+.doc-link-suggestions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.25rem 0.75rem;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.doc-link-suggestions-option {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  padding: 0.2rem 0.25rem;
+  border-radius: var(--badge-radius);
+  cursor: pointer;
+}
+
+.doc-link-suggestions-option:hover { background: var(--secondary); }
+
+.doc-link-suggestions-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.doc-link-suggestions-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}

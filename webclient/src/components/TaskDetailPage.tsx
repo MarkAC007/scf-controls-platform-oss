@@ -56,6 +56,7 @@ import TaskChecklist from './tasks/TaskChecklist'
 import CompleteWithOpenStepsDialog from './tasks/CompleteWithOpenStepsDialog'
 import { EvidenceFileUpload } from './evidence/EvidenceFileUpload'
 import { priorityClass, typeClass } from './tasks/taskClasses'
+import Avatar from './kit/Avatar'
 import { frequencyLabel } from '../data/frequencyVocabulary'
 import { useIsOrgAdmin } from '../hooks/useIsOrgAdmin'
 import { useOrgRoleState } from '../hooks/useHasOrgRole'
@@ -78,7 +79,6 @@ import {
   formatTaskDate,
   formatTaskMoment,
   getDaysUntilDue,
-  initialsOf,
   isClosedStatus,
   personName,
   reopenedStatus,
@@ -925,7 +925,7 @@ export default function TaskDetailPage({
               />
             ) : assigneeName ? (
               <span className="task-assignee">
-                <span className="task-assignee-mark" aria-hidden="true">{initialsOf(assigneeName)}</span>
+                <Avatar name={assigneeName} />
                 <span className="task-assignee-name">{assigneeName}</span>
               </span>
             ) : (

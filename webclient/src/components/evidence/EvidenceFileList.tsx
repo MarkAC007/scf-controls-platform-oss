@@ -18,6 +18,7 @@ import { ASSESSMENT_STATUS_LABELS, verdictPresentation } from './assessmentVerdi
 // for historical context. When the flag is unset (default), behaviour is
 // unchanged — existing tests and existing per-file reviews keep working.
 import { PER_WINDOW_REVIEW_ENABLED } from '../../data/featureFlags'
+import { docVersionLabel } from '../documents/docVersion'
 
 // ---- Props ----
 
@@ -255,6 +256,8 @@ function EffectivePeriodChip({ start, end }: { start: string | null; end: string
 
 function FileRow({ file, onDelete, onReview, isDeleting, isReviewing, onView, isLoadingPreview, canDelete, canReview, assessment, selectable, selected, onToggleSelected }: FileRowProps) {
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const isLinkedDocument = Boolean(file.source_document_id)
+  const versionLabel = docVersionLabel(file.source_document_version)
 
   function handleDeleteClick() {
     setConfirmDelete(true)
@@ -321,6 +324,18 @@ function FileRow({ file, onDelete, onReview, isDeleting, isReviewing, onView, is
           >
             {relativeTime(file.uploaded_at)}
           </time>
+          {isLinkedDocument && (
+            <>
+              <span className="evidence-files-separator" aria-hidden="true">{'\u00B7'}</span>
+              <span
+                className="evidence-files-linked-doc"
+                data-testid="evidence-file-linked-document"
+                title="Written by the platform from a linked document. Unlink the document to remove it."
+              >
+                Linked document{versionLabel ? ` \u00B7 v${versionLabel}` : ''}
+              </span>
+            </>
+          )}
           <EffectivePeriodChip
             start={file.effective_period_start}
             end={file.effective_period_end}
@@ -389,7 +404,8 @@ function FileRow({ file, onDelete, onReview, isDeleting, isReviewing, onView, is
                 Download
               </button>
             )}
-            {canDelete !== false && (
+            {/* A linked document's snapshot goes when the document is unlinked. */}
+            {canDelete !== false && !isLinkedDocument && (
               <button
                 type="button"
                 className="evidence-files-delete-btn"

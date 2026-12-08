@@ -38,7 +38,17 @@ from models import (
     GeneratedDocument,
     Organization,
 )
-from services.audit_service import create_audit_entry, detect_action_source
+from services.audit_service import (
+    create_audit_entry,
+    detect_action_source,
+    get_client_ip,
+    get_user_agent,
+)
+from services.evidence_document_snapshots import (
+    AuditContext,
+    refresh_linked_snapshots,
+    schedule_assessments,
+)
 from services.doc_gen import lifecycle, scopes
 from services.doc_gen.licence import (
     ACKNOWLEDGEMENT_TEXT,
@@ -1122,9 +1132,37 @@ async def edit_section(
         new_value=json.dumps({"section_id": section_id, "status": section.status}),
         action_source=detect_action_source(request),
     )
+    # A linked document is evidence: write this version into every
+    # evidence item it is linked to (services/evidence_document_snapshots).
+    snapshotted = await _snapshot_linked(db, membership, document, request)
     await db.commit()
+    await schedule_assessments(membership.organization_id, snapshotted)
     return {"ok": True, "lifecycle_status": document.lifecycle_status}
 
+
+
+async def _snapshot_linked(
+    db: AsyncSession,
+    membership: OrgMembership,
+    document: GeneratedDocument,
+    request: Request,
+) -> List[str]:
+    """Snapshot ``document`` into its linked evidence; never raises.
+
+    The pending change reaches the database through the session's autoflush
+    on the writer's first query.
+    """
+    return await refresh_linked_snapshots(
+        db,
+        org_id=membership.organization_id,
+        document_id=document.id,
+        actor=AuditContext(
+            user_id=_actor_id(membership),
+            ip_address=get_client_ip(request),
+            user_agent=get_user_agent(request),
+            action_source=detect_action_source(request),
+        ),
+    )
 
 def _operative_markdown(document: GeneratedDocument) -> str:
     """The document's text as a reader should see it, right now.
@@ -1590,7 +1628,11 @@ async def resolve_document_section(
         ),
         action_source=detect_action_source(request),
     )
+    # A linked document is evidence: write this version into every
+    # evidence item it is linked to (services/evidence_document_snapshots).
+    snapshotted = await _snapshot_linked(db, membership, document, request)
     await db.commit()
+    await schedule_assessments(membership.organization_id, snapshotted)
 
     remaining_sections = list(document.sections)
     return SectionResolveResponse(
@@ -1669,7 +1711,11 @@ async def transition_document(
         new_value=payload.to_status,
         action_source=detect_action_source(request),
     )
+    # A linked document is evidence: write this version into every
+    # evidence item it is linked to (services/evidence_document_snapshots).
+    snapshotted = await _snapshot_linked(db, membership, document, request)
     await db.commit()
+    await schedule_assessments(membership.organization_id, snapshotted)
     return {
         "ok": True,
         "from_status": from_status,

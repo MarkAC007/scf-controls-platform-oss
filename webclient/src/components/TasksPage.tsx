@@ -18,7 +18,9 @@ import WontDoDialog from './tasks/WontDoDialog';
 import CompleteWithOpenStepsDialog from './tasks/CompleteWithOpenStepsDialog';
 import TaskChecklistMark from './tasks/TaskChecklistMark';
 import TaskBoard from './tasks/TaskBoard';
-import { DUE_TONE_CLASS, priorityClass, statusBadgeClass, typeClass } from './tasks/taskClasses';
+import { DUE_TONE_CLASS, priorityClass, taskStatusTone, typeClass } from './tasks/taskClasses';
+import Avatar from './kit/Avatar';
+import StatusPill from './kit/StatusPill';
 import {
   readAppLocation,
   replaceSearch,
@@ -40,7 +42,6 @@ import {
   formatTaskDate,
   formatTaskMoment,
   getDaysUntilDue,
-  initialsOf,
   isClosedStatus,
   isTaskOverdue,
   personName,
@@ -287,7 +288,7 @@ function MeasurementTaskRow({ task, canLog, onLog }: { task: MeasurementTask; ca
           </div>
         </div>
         <div className="tasks-col-status">
-          <span className={statusBadgeClass(task.status)}>{STATUS_LABELS[task.status]}</span>
+          <StatusPill tone={taskStatusTone(task.status)} label={STATUS_LABELS[task.status] || task.status} />
         </div>
         <div className="tasks-col-priority" />
         <div className="tasks-col-due">
@@ -1109,9 +1110,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({
                 onChange={status => void requestStatus(task, status)}
               />
             ) : (
-              <span className={statusBadgeClass(task.status)}>
-                {STATUS_LABELS[task.status] || task.status.replace('_', ' ')}
-              </span>
+              <StatusPill tone={taskStatusTone(task.status)} label={STATUS_LABELS[task.status] || task.status.replace('_', ' ')} />
             )}
           </div>
 
@@ -1146,7 +1145,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({
             {/* The person doing it, when one is named, over the team that owns it */}
             {assignee && (
               <div className="task-assignee tasks-row-assignee">
-                <span className="task-assignee-mark" aria-hidden="true">{initialsOf(assignee)}</span>
+                <Avatar name={assignee} />
                 <span className="tasks-sr-only">Assignee: </span>
                 <span className="task-assignee-name" title={assignee}>{assignee}</span>
               </div>

@@ -395,8 +395,12 @@ def import_task(monkeypatch, fake_extractor):
     # self.update_state() writes to the configured result backend, which is
     # redis. EagerResult carries its own state, so a disabled backend lets
     # apply() run the real task body with nothing to connect to.
+    # Patch the task's private _backend rather than its ``backend`` property:
+    # the property has no deleter, so monkeypatch's undo fails at teardown
+    # whenever the property could not be read before the patch.
     monkeypatch.setattr(
-        tasks_catalog.import_catalog, "backend", DisabledBackend(app=celery_app)
+        tasks_catalog.import_catalog, "_backend", DisabledBackend(app=celery_app),
+        raising=False,
     )
     monkeypatch.setattr(tasks_catalog, "single_tenant_flag_set", lambda: True)
     monkeypatch.setattr(

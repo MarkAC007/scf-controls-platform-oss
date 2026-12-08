@@ -476,7 +476,7 @@ describe('TasksPage — row display fields', () => {
     // TASK_COLLECTION names Alice as its assignee: the row says so, with her initials, above the team.
     const cell = teamCell('Collect CloudTrail logs')
     expect(within(cell).getByText('Alice Smith')).toBeInTheDocument()
-    expect(cell.querySelector('.task-assignee-mark')).toHaveTextContent('AS')
+    expect(cell.querySelector('.avatar')).toHaveTextContent('AS')
     const person = within(cell).getByText('Alice Smith')
     const team = within(cell).getByText('Security Operations')
     expect(person.compareDocumentPosition(team) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

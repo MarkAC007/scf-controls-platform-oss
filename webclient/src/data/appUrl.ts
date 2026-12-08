@@ -477,6 +477,14 @@ export function evidenceItemSearch(search: string, item: string): string {
   )
 }
 
+/** A full deep link to one generated document, open in the reader. */
+export function documentReaderSearch(search: string, documentId: string): string {
+  const p = params(withTab(search, 'documents'))
+  p.set('doc', documentId)
+  p.set('mode', 'reader')
+  return p.toString()
+}
+
 /**
  * The search string with the selected library control named, or cleared.
  *

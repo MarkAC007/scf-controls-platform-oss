@@ -86,6 +86,7 @@ from api import (
     due_care,
     capability_tests,
     security_objectives,
+    evidence_documents,
 )
 
 # Configure logging
@@ -475,6 +476,7 @@ app.include_router(compensating_controls.router, prefix="/api")  # Organisation 
 app.include_router(due_care.router, prefix="/api")  # Control validation and posture snapshots (PIG R10)
 app.include_router(capability_tests.router, prefix="/api")  # Capability test records (PIG R11)
 app.include_router(security_objectives.router, prefix="/api")  # Security objectives and ISMS metrics (clauses 6.2, 9.1)
+app.include_router(evidence_documents.router, prefix="/api")  # Generated documents linked to evidence items
 # OIDC login / callback endpoints. The router self-prefixes /api/auth, so it is
 # included WITHOUT an extra prefix here (a "/api" prefix would double to /api/api/auth).
 app.include_router(oidc_auth.router)

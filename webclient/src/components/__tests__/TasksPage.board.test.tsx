@@ -246,7 +246,7 @@ describe('TasksPage board — columns and cards', () => {
     await boardLoaded()
     const named = card('Late firewall review').querySelector('.tasks-card-assignee') as HTMLElement
     expect(named).toHaveTextContent('Grace Hopper')
-    expect(named.querySelector('.task-assignee-mark')).toHaveTextContent('GH')
+    expect(named.querySelector('.avatar')).toHaveTextContent('GH')
     expect(card('Access review').querySelector('.tasks-card-assignee')).toBeNull()
     expect(within(card('Access review')).queryByText('Unassigned')).toBeNull()
   })

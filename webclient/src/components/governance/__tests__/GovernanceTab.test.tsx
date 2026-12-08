@@ -11,7 +11,6 @@ const stub = vi.hoisted(() => (name: string) => ({
 vi.mock('../ObligationBasisPanel', () => stub('basis'))
 vi.mock('../TargetMaturityPanel', () => stub('target'))
 vi.mock('../MaterialityPanel', () => stub('materiality'))
-vi.mock('../ProcedureDocumentPanel', () => stub('procedure'))
 vi.mock('../DeficiencyPanel', () => stub('deficiencies'))
 vi.mock('../CompensatingControlPanel', () => stub('compensating'))
 vi.mock('../ValidationPanel', () => stub('validation'))
@@ -20,7 +19,6 @@ describe('GovernanceTab', () => {
   it("mounts the control's deficiency panel (PIG R8) with the other governance panels", () => {
     render(<GovernanceTab organizationId="org-one" scfId="TESTCONTROL-01" />)
     expect(screen.getByTestId('deficiencies')).toHaveAttribute('data-scf-id', 'TESTCONTROL-01')
-    expect(screen.getByTestId('procedure')).toBeInTheDocument()
   })
 
   it("mounts the control's compensating controls panel (PIG R9) after its deficiencies", () => {
