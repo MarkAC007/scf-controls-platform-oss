@@ -14,7 +14,6 @@ an uncatchable SIGKILL, and that an ordinary refusal still does not. Those two
 paths are one keyword apart in the source and asserting the constants alone
 would not tell them apart.
 """
-import inspect
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -274,36 +273,6 @@ def test_an_uninterrupted_run_still_reports_completed(harness):
 # above cannot see them because they fake ``run_generation`` wholesale.
 
 
-def test_the_model_call_does_not_relabel_a_soft_limit_as_a_generation_error():
-    """The single most likely place for the signal to be delivered.
-
-    Essentially all of a document's 46-81s is the model call, and its broad
-    handler wraps everything into ``GenerationError``. A relabelled soft limit
-    is invisible to the task — it lands in the broad in-loop handler, is
-    recorded as one failed document, and the batch carries on into the SIGKILL.
-    """
-    import services.doc_gen.tier2 as tier2
-
-    class _Boom:
-        class messages:  # noqa: N801 - mirrors the SDK's shape
-            @staticmethod
-            def create(**_kwargs):
-                raise SoftTimeLimitExceeded()
-
-    # The call lives in invoke_model, which both single-call documents and the
-    # chapters of bundled documents go through.
-    assert "invoke_model(" in inspect.getsource(tier2.generate_document)
-    source = inspect.getsource(tier2.invoke_model)
-    assert "except SoftTimeLimitExceeded:" in source, (
-        "tier2.invoke_model must let the soft limit through before its "
-        "broad handler wraps everything into GenerationError"
-    )
-    # The guard must come BEFORE the broad handler, or it never runs.
-    assert source.index("except SoftTimeLimitExceeded:") < source.index(
-        "except Exception as exc:"
-    )
-
-
 @pytest.mark.parametrize(
     "helper,call",
     [
@@ -481,105 +450,6 @@ def test_refusal_still_reports_failure_when_no_run_is_in_flight(monkeypatch):
 
     assert result["error"] == "already_running"
     assert statuses == ["failed"]
-
-
-# ---------------------------------------------------------------------------
-# The model client's own timeout
-# ---------------------------------------------------------------------------
-#
-# Separate from the task's limits, and only reachable because of them. Under
-# the old 600s task limit an unbounded SDK call could never matter — the task
-# died long before the client gave up. At a 3h limit the client's own ceiling
-# becomes the thing standing between one stuck connection and a large slice of
-# the batch budget.
-
-
-def _tier2_inputs():
-    """Minimal real objects for a Tier 2 call. No database, no key."""
-    from services.doc_gen.context import (
-        Domain,
-        DomainWithControls,
-        EnrichedControl,
-        OrganisationContext,
-    )
-    from services.doc_gen.registry import get_generator
-
-    controls = [
-        EnrichedControl(
-            scf_id="AAA-01",
-            control_name="First Control",
-            control_description="First Control description.",
-            domain_identifier="GOV",
-            implementation_status="implemented",
-            maturity_level="L3",
-            owner="Security Manager",
-        )
-    ]
-    bundle = DomainWithControls(
-        domain=Domain(
-            identifier="GOV", name="Governance", principle="Be governed.", order=1
-        ),
-        controls=controls,
-        maturity_breakdown={"L3": 1},
-        status_breakdown={"implemented": 1},
-    )
-    ctx = OrganisationContext(
-        organization_id="org-1",
-        name="Acme Holdings",
-        generated_at="2026-08-21T10:00:00+00:00",
-        catalog_version="2026.2",
-        domains=[bundle],
-        all_controls=controls,
-        maturity_distribution={"L3": 1},
-        status_distribution={"implemented": 1},
-        total_scoped_controls=1,
-        total_domains=1,
-    )
-    return get_generator("policy"), ctx, bundle
-
-
-def test_the_model_client_is_constructed_with_a_timeout(monkeypatch):
-    """A stuck connection must not hold the worker for the SDK's default.
-
-    Constructed for real and intercepted at the constructor, so this fails if
-    the keyword is dropped, renamed, or the call site stops passing it —
-    which reading the source for a substring would not catch.
-    """
-    import anthropic
-
-    import services.doc_gen.tier2 as tier2
-
-    spec, ctx, bundle = _tier2_inputs()
-    seen = {}
-
-    class _Sentinel(Exception):
-        pass
-
-    def _fake_anthropic(**kwargs):
-        seen.update(kwargs)
-        raise _Sentinel()
-
-    monkeypatch.setattr(anthropic, "Anthropic", _fake_anthropic)
-    monkeypatch.delenv("DOC_GEN_AI_MOCK", raising=False)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-a-real-key")
-
-    # The broad handler wraps our sentinel; either way the constructor ran.
-    with pytest.raises(Exception):
-        tier2.generate_document(spec, ctx, bundle)
-
-    assert "timeout" in seen, (
-        "doc_gen's Anthropic client must pin a timeout like its siblings in "
-        "recipe_generation_engine and vendor_assessment_engine; without one "
-        "the SDK default of 600s per attempt applies"
-    )
-    assert seen["timeout"] == tier2.MODEL_CALL_TIMEOUT_SECONDS
-
-
-def test_the_model_call_timeout_is_smaller_than_the_task_soft_limit():
-    """Otherwise the client's ceiling is decorative — the task ends first."""
-    import services.doc_gen.tier2 as tier2
-
-    assert tier2.MODEL_CALL_TIMEOUT_SECONDS < tasks_doc_gen.DOCGEN_SOFT_TIME_LIMIT
 
 
 def test_status_carries_one_item_per_requested_document(harness):

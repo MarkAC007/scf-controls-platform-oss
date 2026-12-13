@@ -176,9 +176,9 @@ class TestResolve:
 
     def test_override_with_a_path_separator_is_refused(self, monkeypatch, caplog):
         """A model id is sent verbatim to the provider. `../` is never one."""
-        monkeypatch.setenv("DOC_GEN_AI_MODEL", "../../v1beta/models/other")
+        monkeypatch.setenv("VENDOR_AI_MODEL", "../../v1beta/models/other")
         with caplog.at_level("ERROR"):
-            assert resolve("doc_gen") == "claude-sonnet-4-6"
+            assert resolve("vendor_assessment") == "claude-sonnet-4-6"
         assert "not a syntactically valid model id" in caplog.text
 
     @pytest.mark.parametrize("bad", ["mo del", "model/../x", "x" * 200, "-leading-dash"])
@@ -218,15 +218,15 @@ class TestOneVariableMovesThePlatform:
         assert resolve(role) == self.OTHER
 
     def test_a_role_variable_beats_it(self, monkeypatch):
-        """'Everything on the new model except doc-gen, which regressed.'"""
+        """'Everything on the new model except vendor assessment, which regressed.'"""
         monkeypatch.setenv(GLOBAL_MODEL_ENV, self.OTHER)
-        monkeypatch.setenv("DOC_GEN_AI_MODEL", "claude-sonnet-4-6")
-        assert resolve("doc_gen") == "claude-sonnet-4-6"
-        assert resolve("vendor_assessment") == self.OTHER
+        monkeypatch.setenv("VENDOR_AI_MODEL", "claude-sonnet-4-6")
+        assert resolve("vendor_assessment") == "claude-sonnet-4-6"
+        assert resolve("recipe_generation") == self.OTHER
 
     def test_blank_is_not_a_setting(self, monkeypatch):
         monkeypatch.setenv(GLOBAL_MODEL_ENV, "   ")
-        assert resolve("doc_gen") == ROLES["doc_gen"][1]
+        assert resolve("vendor_assessment") == ROLES["vendor_assessment"][1]
 
     def test_a_malformed_global_does_not_take_the_platform_with_it(
         self, monkeypatch, caplog

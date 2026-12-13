@@ -16,7 +16,11 @@ with mock.patch.dict(os.environ):
     os.environ.pop("TASK_AUTOMATION_ENABLED", None)
     os.environ.pop("WINDOW_ASSESSMENT_NIGHTLY_ENABLED", None)
 
-    from celery_app import _flag_enabled, celery_app  # noqa: E402
+    from celery_app import (  # noqa: E402
+        _flag_enabled,
+        _nightly_window_refresh_entries,
+        celery_app,
+    )
     import tasks_automation  # noqa: E402
 
 
@@ -91,8 +95,13 @@ def test_automation_beat_entries_present_with_expected_tasks_and_crontabs() -> N
             assert entry["schedule"].day_of_month == set(range(1, 32))
 
 
-def test_nightly_window_refresh_present_by_default() -> None:
-    entry = celery_app.conf.beat_schedule["nightly-window-refresh"]
+def test_nightly_window_refresh_present_by_default(monkeypatch) -> None:
+    # Scheduled only with the AI evidence assessment master switch on (off by
+    # default, services/ai_switches.py). Pin it on and read the entry from the
+    # helper, which does not depend on which test imported celery_app first.
+    monkeypatch.setenv("AI_EVIDENCE_ASSESSMENT_ENABLED", "true")
+    monkeypatch.delenv("WINDOW_ASSESSMENT_NIGHTLY_ENABLED", raising=False)
+    entry = _nightly_window_refresh_entries()["nightly-window-refresh"]
 
     assert entry["task"] == "tasks_window_assessment.nightly_window_refresh_task"
     _assert_crontab(entry["schedule"], 4, 0)

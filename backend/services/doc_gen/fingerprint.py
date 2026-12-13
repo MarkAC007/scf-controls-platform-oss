@@ -149,11 +149,11 @@ def compute_controls_hash(controls: Sequence[Dict[str, Any]]) -> str:
     reassembling a prompt.
 
     The other two components cannot answer that question. ``template_hash`` and
-    ``prompt_hash`` are properties of how the generator asked, and for Tier 2
-    the user prompt embeds the document's own previous content (the Change
-    History carry-forward in :mod:`services.doc_gen.tier2`). Recomputing a full
-    composite outside the pipeline would therefore report every *edited* Tier 2
-    document as permanently stale -- a false positive on precisely the
+    ``prompt_hash`` are properties of how the generator asked, and for the
+    removed AI-written generators the user prompt embedded the document's own
+    previous content (the Change History carry-forward). Recomputing a full
+    composite outside the pipeline would therefore report every *edited* one of
+    those documents as permanently stale -- a false positive on precisely the
     documents people work on hardest. Controls and catalog version are the
     components that genuinely describe the organisation's inputs, so they are
     what staleness is measured on.

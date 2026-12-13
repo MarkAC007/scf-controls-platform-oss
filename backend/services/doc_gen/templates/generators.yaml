@@ -5,11 +5,17 @@
 # nobody can audit. One file, greppable, reviewable by someone who does not
 # read Python.
 #
-# is_derivative drives the gate in services/doc_gen/licence.py:
-#   false — renders SCF identifiers and names into tables. Arguably a
-#           compilation. Gated only by the feature toggle.
-#   true  — a language model writes prose from SCF content. Unambiguously
-#           derivative. Gated additionally by derivative_generators_enabled.
+# Every generator here is Tier 1: it fills a document from the organisation's
+# own records and quotes SCF identifiers and names verbatim, with attribution.
+# No language model is called and no SCF text is reworded, so is_derivative is
+# false throughout.
+#
+# The AI-written generators (policy, procedure, standard and
+# information-security-policy) were removed to comply with the SCF licence
+# (CC BY-ND 4.0). Documents they produced stay in generated_documents with
+# is_derivative = true, readable, exportable and deletable, but they can no
+# longer be generated; see REMOVED_GENERATORS in registry.py. Do not add a
+# generator with is_derivative: true -- registry.py refuses to load one.
 #
 # domain_scoped generators produce one document per SCF domain and store the
 # domain in generated_documents.domain_id. Everything else stores '' there, so
@@ -450,79 +456,3 @@ generators:
       evidence: false
       risks: false
       systems: true
-
-  # ── Tier 2 — AI-augmented, derivative ────────────────────────────────────
-  - name: policy
-    display_name: Policy
-    tier: 2
-    document_type: policy
-    is_derivative: true
-    domain_scoped: true
-    prompt: policy.md
-    filename: "policy-{domain}.md"
-    title: "{domain_name} Policy"
-    description: >-
-      Formal security policy for each domain or policy area, written from the
-      domain principles, control descriptions and assessment objectives.
-    requires:
-      controls: true
-      evidence: false
-      risks: false
-      systems: false
-
-  - name: procedure
-    display_name: Procedure
-    tier: 2
-    document_type: procedure
-    is_derivative: true
-    domain_scoped: true
-    prompt: procedure.md
-    filename: "procedure-{domain}.md"
-    title: "{domain_name} Procedure"
-    description: >-
-      Step-by-step operational procedure, per domain or per operational topic,
-      with responsibilities, triggers and records.
-    requires:
-      controls: true
-      evidence: true
-      risks: false
-      systems: false
-
-  - name: standard
-    display_name: Standard
-    tier: 2
-    document_type: standard
-    is_derivative: true
-    domain_scoped: true
-    prompt: standard.md
-    filename: "standard-{domain}.md"
-    title: "{domain_name} Standard"
-    description: >-
-      Technical standard specifying the mandatory configuration and control
-      parameters for each domain or policy area.
-    requires:
-      controls: true
-      evidence: false
-      risks: false
-      systems: false
-
-  # ── Tier 3 — organisation-level, AI-augmented, derivative ────────────────
-  - name: information-security-policy
-    display_name: Information Security Policy
-    tier: 3
-    document_type: isms
-    is_derivative: true
-    domain_scoped: false
-    prompt: information_security_policy.md
-    filename: information-security-policy.md
-    description: >-
-      The top-level policy approved by top management (clause 5.2), grounded in
-      the ISMS Profile's scope and objectives and listing the organisation's
-      policy set. Ported from scf-doc-gen.
-    requires:
-      controls: true
-      evidence: false
-      risks: true
-      systems: true
-      isms: true
-      obligations: true

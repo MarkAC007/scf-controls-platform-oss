@@ -79,6 +79,7 @@ hooks read (hooks/configmap.yaml).
   ENABLE_WINDOW_ASSESSMENT_KSI: {{ .Values.config.features.windowAssessmentKsi | quote }}
   ENABLE_COMPOSITE_KSI: {{ .Values.config.features.compositeKsi | quote }}
 
+  AI_EVIDENCE_ASSESSMENT_ENABLED: {{ .Values.config.windowAssessment.aiEvidenceAssessmentEnabled | quote }}
   ARTIFACT_TYPE_LAZY_EXTRACTION: {{ .Values.config.windowAssessment.artifactTypeLazyExtraction | quote }}
   WINDOW_ASSESSMENT_TEXT_BUDGET: {{ .Values.config.windowAssessment.textBudget | quote }}
   WINDOW_ASSESSMENT_ON_INGEST: {{ .Values.config.windowAssessment.onIngest | quote }}
@@ -94,5 +95,4 @@ hooks read (hooks/configmap.yaml).
   ARTIFACT_TYPE_AI_MODEL: {{ .Values.config.aiModels.artifactType | quote }}
   VENDOR_AI_MODEL: {{ .Values.config.aiModels.vendor | quote }}
   SYSTEMS_AI_MODEL: {{ .Values.config.aiModels.systems | quote }}
-  DOC_GEN_AI_MODEL: {{ .Values.config.aiModels.docGen | quote }}
 {{- end -}}

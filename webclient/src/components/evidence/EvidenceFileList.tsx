@@ -18,6 +18,7 @@ import { ASSESSMENT_STATUS_LABELS, verdictPresentation } from './assessmentVerdi
 // for historical context. When the flag is unset (default), behaviour is
 // unchanged — existing tests and existing per-file reviews keep working.
 import { PER_WINDOW_REVIEW_ENABLED } from '../../data/featureFlags'
+import { useAiEvidenceAssessmentEnabled } from '../../hooks/useAiEvidenceAssessmentEnabled'
 import { docVersionLabel } from '../documents/docVersion'
 
 // ---- Props ----
@@ -467,6 +468,10 @@ export function EvidenceFileList({
   const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null)
   const [assessments, setAssessments] = useState<Record<string, FileAssessmentSummary>>({}) // fileId -> verdict
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  // Selection exists only to queue a bulk AI assessment, so it goes when the
+  // backend has AI evidence assessment switched off (the default).
+  const aiAssessmentOff = useAiEvidenceAssessmentEnabled() === false
+  const bulkAssessAllowed = Boolean(canAssess) && !aiAssessmentOff
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkMessage, setBulkMessage] = useState<string | null>(null)
 
@@ -679,7 +684,7 @@ export function EvidenceFileList({
       >
         {/* Bulk assess bar — only for a user the backend would actually let
             queue a run, and only when there is something to select. */}
-        {canAssess && !loading && !error && files.length > 0 && (
+        {bulkAssessAllowed && !loading && !error && files.length > 0 && (
           <div className="evidence-files-bulk-bar">
             <label className="evidence-files-bulk-select-all">
               <input
@@ -776,7 +781,7 @@ export function EvidenceFileList({
               canDelete={canDelete}
               canReview={canReview}
               assessment={assessments[file.id] ?? null}
-              selectable={canAssess}
+              selectable={bulkAssessAllowed}
               selected={selectedIds.has(file.id)}
               onToggleSelected={toggleSelected}
             />

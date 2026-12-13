@@ -49,6 +49,10 @@ from services.audit_service import (
     get_request_id,
 )
 from services.review_workflow import SOD_REFUSAL_DETAIL, reviewer_is_sole_uploader
+from services.ai_switches import (
+    AI_EVIDENCE_ASSESSMENT_DISABLED_DETAIL,
+    ai_evidence_assessment_enabled,
+)
 from tasks_assessment import assess_evidence_task, is_cache_hit, prompt_version_for_engine
 from schemas import (
     EvidenceAssessmentResponse,
@@ -86,6 +90,19 @@ ASSESSMENT_REVIEW_TRACKED_FIELDS = {
     "reviewed_by_user_id",
     "reviewed_at",
 }
+
+
+def _refuse_when_switched_off() -> None:
+    """409 with a plain sentence when AI evidence assessment is switched off.
+
+    The master switch (``AI_EVIDENCE_ASSESSMENT_ENABLED``, off by default,
+    services/ai_switches.py) is checked before anything is written, so a
+    refused request leaves no pending row behind. The webclient reads the
+    same switch from ``GET /api/features`` and hides the buttons; this is the
+    answer for any other caller.
+    """
+    if not ai_evidence_assessment_enabled():
+        raise HTTPException(status_code=409, detail=AI_EVIDENCE_ASSESSMENT_DISABLED_DETAIL)
 
 
 # ---------------------------------------------------------------------------
@@ -129,6 +146,7 @@ async def trigger_assessment(
     Trigger AI assessment of an evidence file.
     Requires: editor role or higher.
     """
+    _refuse_when_switched_off()
     # Look up the evidence file
     result = await db.execute(
         select(EvidenceFile).where(
@@ -416,6 +434,7 @@ async def bulk_assess(
     Queue AI assessments for multiple evidence files.
     Requires: editor role or higher.
     """
+    _refuse_when_switched_off()
     if not body.evidence_id and not body.file_ids and not body.assess_unassessed:
         raise HTTPException(
             status_code=422,

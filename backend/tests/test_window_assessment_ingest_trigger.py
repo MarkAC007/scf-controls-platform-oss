@@ -21,6 +21,14 @@ from services import window_assessment_trigger as trig  # noqa: E402
 ORG = uuid4()
 
 
+@pytest.fixture(autouse=True)
+def _ai_evidence_assessment_on(monkeypatch):
+    # The ingest trigger sits beneath the AI evidence assessment master switch,
+    # which is off by default (services/ai_switches.py). These tests cover the
+    # trigger's own knobs, so pin the master switch on.
+    monkeypatch.setenv("AI_EVIDENCE_ASSESSMENT_ENABLED", "true")
+
+
 @pytest.fixture
 def clean_env(monkeypatch):
     monkeypatch.delenv("WINDOW_ASSESSMENT_ON_INGEST", raising=False)

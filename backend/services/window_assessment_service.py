@@ -57,7 +57,10 @@ from services.assessment_budget import MIN_TEXT_BUDGET, group_to_fit, run_in_par
 from services.validation_service import STALENESS_THRESHOLDS
 from services.frequency_vocabulary import UI_OPTIONS, normalize as normalize_frequency
 from services.anthropic_response import extract_text
-from services.artifact_type_extraction_service import extract_for_control
+from services.artifact_type_extraction_service import (
+    artifact_type_extraction_enabled,
+    extract_for_control,
+)
 from services.model_registry import cost_cents as model_cost_cents, resolve as resolve_model
 
 from services.llm_client import build_anthropic_client
@@ -108,13 +111,15 @@ def window_text_budget() -> int:
 # they are never re-tried by the assessor; the CLI's --force remains the way
 # to re-extract. Extraction is fail-open: any failure logs and the assessment
 # proceeds without an artifact-type coverage section, exactly as before.
-# Set ARTIFACT_TYPE_LAZY_EXTRACTION=false to opt out (assessments then only
-# see whatever the CLI populated).
+# Off by default: extraction sends SCF control text to a model, so it runs
+# only with ARTIFACT_TYPE_LAZY_EXTRACTION=true (services/ai_switches.py).
+# With it off, assessments see whatever the CLI populated, which is nothing
+# unless an operator ran the CLI with the switch on.
 _TRUTHY = ("1", "true", "yes", "on")
 
 
 def _lazy_artifact_type_extraction_enabled() -> bool:
-    return (os.getenv("ARTIFACT_TYPE_LAZY_EXTRACTION") or "true").strip().lower() in _TRUTHY
+    return artifact_type_extraction_enabled()
 
 
 def _artifact_types_for_control(session: Session, ctrl: SCFCatalogControl) -> list:

@@ -58,6 +58,7 @@ import SectionDecision from './SectionDecision'
 import SectionDiff from './SectionDiff'
 import { useResolveSection } from './useResolveSection'
 import { docVersionLabel } from './docVersion'
+import { DERIVATIVE_NOTE } from './libraryCatalogue'
 import { keyEventBelongsToModal } from '../../hooks/useModalDismiss'
 
 export interface DocumentReaderProps {
@@ -655,9 +656,14 @@ export default function DocumentReader({
               <>It was produced under a document structure your organisation no longer uses.</>
             )}{' '}
             It is kept so you can read and export it, but it will not be
-            regenerated. To find the current document for a control, use Find
-            a control in the library.
+            regenerated.
           </p>
+        </div>
+      )}
+
+      {doc.is_derivative && (
+        <div className="doc-notice doc-notice-warning" role="status">
+          {DERIVATIVE_NOTE}
         </div>
       )}
 

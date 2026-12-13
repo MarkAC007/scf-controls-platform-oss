@@ -29,6 +29,21 @@ class GeneratorNotFound(KeyError):
     """Raised when a caller asks for a generator name that is not registered."""
 
 
+#: Generators that were removed to comply with the SCF licence (CC BY-ND 4.0):
+#: a language model wrote prose from SCF content, which is a derivative work.
+#: They are not registered, so :func:`get_generator` treats them as unknown and
+#: nothing can generate or regenerate them. Documents they produced remain in
+#: ``generated_documents`` (``is_derivative = true``) and stay readable,
+#: exportable and deletable. Kept here, name -> domain_scoped, only so code that
+#: reads those stored documents (journey checks, for one) can still name them.
+REMOVED_GENERATORS: Dict[str, bool] = {
+    "policy": True,
+    "procedure": True,
+    "standard": True,
+    "information-security-policy": False,
+}
+
+
 @dataclass(frozen=True)
 class DataRequirements:
     """Which context sections a generator needs.
@@ -65,8 +80,7 @@ class GeneratorSpec:
     description: str
     filename: str
     requires: DataRequirements
-    renderer: Optional[str] = None      # Tier 1: "module.function"
-    prompt: Optional[str] = None        # Tier 2/3: prompt template filename
+    renderer: Optional[str] = None      # "module.function"
     title: Optional[str] = None         # Template, may contain {domain_name}
 
     def resolve_filename(self, domain_id: Optional[str] = None) -> str:
@@ -77,20 +91,8 @@ class GeneratorSpec:
             return self.title.format(domain_name=domain_name or "")
         return self.display_name
 
-    def load_prompt_template(self) -> str:
-        """Read the Tier 2/3 prompt template from disk.
-
-        Raises:
-            ValueError: if this generator has no prompt template — calling it
-                on a Tier 1 generator is a programming error, not a user error.
-        """
-        if not self.prompt:
-            raise ValueError(f"Generator '{self.name}' has no prompt template")
-        path = _TEMPLATES_DIR / "prompts" / self.prompt
-        return path.read_text(encoding="utf-8")
-
     def resolve_renderer(self) -> Callable[..., str]:
-        """Import and return the Tier 1 rendering function."""
+        """Import and return the rendering function."""
         if not self.renderer:
             raise ValueError(f"Generator '{self.name}' has no renderer")
         module_name, _, func_name = self.renderer.rpartition(".")
@@ -112,7 +114,6 @@ def _parse(entry: Dict[str, Any]) -> GeneratorSpec:
         description=(entry.get("description") or "").strip(),
         filename=entry["filename"],
         renderer=entry.get("renderer"),
-        prompt=entry.get("prompt"),
         title=entry.get("title"),
         requires=DataRequirements(
             controls=bool(requires.get("controls", True)),
@@ -136,14 +137,16 @@ def _load() -> Dict[str, GeneratorSpec]:
         spec = _parse(entry)
         if spec.name in specs:
             raise ValueError(f"Duplicate generator name in registry: {spec.name}")
-        # A Tier 2/3 generator that is not marked derivative is almost certainly
-        # a mistake, and it is the kind of mistake that costs a licence. Refuse
-        # to load rather than generate under a wrong classification.
-        if spec.tier >= 2 and not spec.is_derivative:
+        # Derivative (AI-written) generators were removed to comply with the
+        # SCF licence. Refuse to load one rather than let it slip back in
+        # through a YAML edit.
+        if spec.is_derivative or spec.tier != 1 or not spec.renderer:
             raise ValueError(
-                f"Generator '{spec.name}' is tier {spec.tier} but is_derivative "
-                "is false. Tier 2 and above produce derivative works."
+                f"Generator '{spec.name}' is not a Tier 1 generator with a "
+                "renderer. Derivative, AI-written generators are not permitted."
             )
+        if spec.name in REMOVED_GENERATORS:
+            raise ValueError(f"Generator '{spec.name}' was removed and cannot be registered")
         specs[spec.name] = spec
     logger.info("doc_gen registry loaded: %d generators", len(specs))
     return specs

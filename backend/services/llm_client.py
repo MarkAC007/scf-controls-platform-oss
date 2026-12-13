@@ -60,9 +60,8 @@ def get_anthropic_key() -> str:
     """The Anthropic key, resolved per call.
 
     Raises `KeyError("ANTHROPIC_API_KEY")` when no tier supplies one. That shape
-    is inherited from `doc_gen.tier2._anthropic_key`, which this replaces, and
-    is what `doc_gen` already handles; call sites that would rather degrade than
-    raise keep their own `if not get_secret(...)` guard and never reach here.
+    was inherited from the former doc_gen key helper, which this replaced; call
+    sites that would rather degrade than raise keep their own `if not get_secret(...)` guard and never reach here.
     """
     key = get_secret(KEY_ENV)
     if not key:

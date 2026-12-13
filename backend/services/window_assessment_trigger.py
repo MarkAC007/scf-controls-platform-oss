@@ -36,6 +36,13 @@ QUEUE = "evidence_window"
 
 
 def ingest_trigger_enabled() -> bool:
+    """Both switches must be on: the AI evidence assessment master switch
+    (off by default, services/ai_switches.py) and this path's own
+    ``WINDOW_ASSESSMENT_ON_INGEST`` (on by default beneath it)."""
+    from services.ai_switches import ai_evidence_assessment_enabled
+
+    if not ai_evidence_assessment_enabled():
+        return False
     return (os.getenv("WINDOW_ASSESSMENT_ON_INGEST") or "true").strip().lower() in _TRUTHY
 
 

@@ -44,7 +44,7 @@ from models import (
     System,
     VendorActionItem,
 )
-from services.doc_gen.registry import GeneratorNotFound, get_generator
+from services.doc_gen.registry import REMOVED_GENERATORS, GeneratorNotFound, get_generator
 from services.obligation_basis import BASES, scoped_control_basis_expr
 from services.materiality import material_expr, resolve_material
 from services.risk_acceptance import without_current_approval
@@ -415,13 +415,18 @@ def check_param_problem(check: Dict[str, Any]) -> Optional[str]:
         if not isinstance(raw, str) or not raw.strip():
             return "generator must name a document generator, e.g. 'soa' or 'policy:GOV'"
         name, domain = _parse_generator(raw)
-        try:
-            spec = get_generator(name)
-        except GeneratorNotFound:
-            return f"no document generator named '{name}'"
+        # A removed generator still names documents an organisation holds (kept
+        # as records), so a check counting them stays valid.
+        if name in REMOVED_GENERATORS:
+            domain_scoped = REMOVED_GENERATORS[name]
+        else:
+            try:
+                domain_scoped = get_generator(name).domain_scoped
+            except GeneratorNotFound:
+                return f"no document generator named '{name}'"
         if domain == "":
             return f"'{raw.strip()}' has an empty domain after ':'"
-        if domain is not None and not spec.domain_scoped:
+        if domain is not None and not domain_scoped:
             return f"'{name}' is not domain-scoped, so it takes no ':{domain}' suffix"
 
     return None

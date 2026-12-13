@@ -363,6 +363,12 @@ class TestNeedsRevisionDispatch:
     via Celery (D2). All other review statuses MUST NOT dispatch.
     """
 
+    @pytest.fixture(autouse=True)
+    def _ai_evidence_assessment_on(self, monkeypatch):
+        # The dispatch is skipped while AI evidence assessment is switched off
+        # (the default, services/ai_switches.py). Pin it on for these tests.
+        monkeypatch.setenv("AI_EVIDENCE_ASSESSMENT_ENABLED", "true")
+
     @pytest.mark.asyncio
     @patch("api.evidence_window_assessment.log_entity_changes", new_callable=AsyncMock)
     @patch("api.evidence_window_assessment.assess_window_task")

@@ -341,6 +341,13 @@ class TestTriggerGateFollowsTheEngine:
     """The endpoint's gate and the worker's gate must agree, or an engine
     switch answers with the other engine's verdict here and never queues."""
 
+    @pytest.fixture(autouse=True)
+    def _ai_evidence_assessment_on(self, monkeypatch):
+        # The trigger route refuses with 409 while AI evidence assessment is
+        # switched off (the default, services/ai_switches.py). These tests
+        # cover the route once it is on, so pin the switch on.
+        monkeypatch.setenv("AI_EVIDENCE_ASSESSMENT_ENABLED", "true")
+
     async def _trigger(self, org_id, membership, engine):
         from api.evidence_assessment import trigger_assessment
         from schemas import EvidenceAssessmentRequest

@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * The library's catalogue: every document the organisation's structure can
- * produce, generated or not, paired with its generated copy where one exists.
+ * The library's catalogue: every document the platform can produce, generated
+ * or not, paired with its generated copy where one exists.
  *
- * Built from three reads the page already makes: the generators, the scopes
- * each profiled generator has under the current document structure, and the
- * generated documents. A document produced under a structure no longer in
- * use is not part of the catalogue; it is listed apart as superseded.
+ * Built from two reads the page already makes: the generators and the
+ * generated documents. A document written by the removed AI feature stays in
+ * the catalogue as a record (see `DERIVATIVE_NOTE`); one produced under a
+ * document structure no longer in use is listed apart as superseded.
  */
 import type {
   DocGenSettings,
-  DocumentScopes,
   DocumentSummary,
   GenerationRequestItem,
   GeneratorInfo,
-  ScopeOption,
 } from '../../data/documentsApi'
+
+/** Shown on every document the removed AI feature wrote. */
+export const DERIVATIVE_NOTE =
+  'Written by an earlier AI feature that has been removed. Kept as a record; it can no longer be regenerated.'
 
 /** Library order: the SoA and ISMS core first. */
 export const GROUP_ORDER = ['soa', 'isms', 'policy', 'standard', 'procedure', 'plan', 'register', 'report']
@@ -41,8 +43,6 @@ export interface CatalogueEntry {
   /** A domain, bundle or topic key; '' for an organisation-level document. */
   scopeKey: string
   title: string
-  /** What the document covers under the current structure, when scoped. */
-  scope?: ScopeOption
   /** The current generated copy, when there is one. */
   document?: DocumentSummary
 }
@@ -52,8 +52,6 @@ export interface CatalogueGroup {
   label: string
   entries: CatalogueEntry[]
   generated: number
-  /** Said in place of rows, e.g. standards folded into the policies. */
-  note?: string
 }
 
 export interface Catalogue {
@@ -70,7 +68,6 @@ const groupRank = (type: string) =>
 
 export function buildCatalogue(
   generators: GeneratorInfo[],
-  scopes: DocumentScopes | undefined,
   documents: DocumentSummary[]
 ): Catalogue {
   const current = new Map<string, DocumentSummary>()
@@ -81,42 +78,16 @@ export function buildCatalogue(
   }
 
   const entries: CatalogueEntry[] = []
-  const notes = new Map<string, string>()
   const claimed = new Set<string>()
   for (const g of generators) {
-    if (!g.domain_scoped) {
-      const key = entryKey(g.name)
-      claimed.add(key)
-      entries.push({ key, generator: g, scopeKey: '', title: g.display_name, document: current.get(key) })
-      continue
-    }
-    const profiled = scopes?.generators[g.name]
-    if (profiled?.mode === 'none') {
-      notes.set(
-        g.document_type,
-        g.name === 'standard' && scopes?.fold_standards
-          ? 'No separate standards. This structure writes them into the policies.'
-          : `No separate ${g.display_name.toLowerCase()} documents in this structure.`
-      )
-      continue
-    }
-    for (const scope of profiled?.scopes ?? []) {
-      const key = entryKey(g.name, scope.key)
-      claimed.add(key)
-      const document = current.get(key)
-      entries.push({
-        key,
-        generator: g,
-        scopeKey: scope.key,
-        title: document?.title ?? scope.title,
-        scope,
-        document,
-      })
-    }
+    if (g.domain_scoped) continue
+    const key = entryKey(g.name)
+    claimed.add(key)
+    entries.push({ key, generator: g, scopeKey: '', title: g.display_name, document: current.get(key) })
   }
 
-  // A current document the reads above did not place (its scope has no
-  // controls in scope any more, say) still has to be on the page.
+  // A current document the reads above did not place (one written by the
+  // removed AI feature, say) still has to be on the page.
   for (const [key, document] of current) {
     if (claimed.has(key)) continue
     const generator = generators.find((g) => g.name === document.generator_name) ?? {
@@ -136,7 +107,6 @@ export function buildCatalogue(
     const type = e.document?.document_type ?? e.generator.document_type
     byType.set(type, [...(byType.get(type) ?? []), e])
   }
-  for (const type of notes.keys()) if (!byType.has(type)) byType.set(type, [])
 
   const groups = [...byType.entries()]
     .sort((a, b) => groupRank(a[0]) - groupRank(b[0]) || a[0].localeCompare(b[0]))
@@ -145,7 +115,6 @@ export function buildCatalogue(
       label: GROUP_LABELS[type] ?? type,
       entries: list,
       generated: list.filter((e) => e.document).length,
-      note: list.length === 0 ? notes.get(type) : undefined,
     }))
 
   return { groups, entries, superseded }
@@ -156,11 +125,9 @@ export function generationBlock(
   generator: Pick<GeneratorInfo, 'is_derivative'>,
   settings: DocGenSettings | undefined
 ): string | null {
+  if (generator.is_derivative) return DERIVATIVE_NOTE
   if (!settings) return 'Loading the document generation settings.'
   if (!settings.enabled) return 'Document generation is not enabled. An administrator can enable it in Org Settings.'
-  if (generator.is_derivative && !settings.derivative_generators_enabled) {
-    return 'AI-augmented generation is switched off. Turn it on in Org Settings to generate this document.'
-  }
   return null
 }
 

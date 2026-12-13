@@ -35,6 +35,9 @@ export interface ServerFeatureFlags {
   per_window_review: boolean
   window_assessment_ksi: boolean
   composite_ksi: boolean
+  /** AI evidence assessment master switch (`AI_EVIDENCE_ASSESSMENT_ENABLED`,
+   *  off by default). Optional: an older backend does not report it. */
+  ai_evidence_assessment?: boolean
 }
 
 /**

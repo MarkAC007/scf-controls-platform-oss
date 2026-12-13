@@ -18,7 +18,9 @@ REPO_ROOT = Path(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath
 CONFIG_DOC = REPO_ROOT / "docs-site" / "src" / "content" / "docs" / "admin-guide" / "configuration.mdx"
 
 KNOBS = {
-    "ARTIFACT_TYPE_LAZY_EXTRACTION": "true",
+    # Both AI switches default OFF (services/ai_switches.py).
+    "AI_EVIDENCE_ASSESSMENT_ENABLED": "false",
+    "ARTIFACT_TYPE_LAZY_EXTRACTION": "false",
     "EVIDENCE_ASSESSMENT_TEXT_BUDGET": "400000",
     "WINDOW_ASSESSMENT_TEXT_BUDGET": "400000",
     "WINDOW_ASSESSMENT_ON_INGEST": "true",
@@ -65,8 +67,12 @@ def test_knob_is_in_the_configuration_table_with_its_default(knob, default):
 
 
 def test_code_defaults_match_the_documented_defaults(monkeypatch):
-    src = (REPO_ROOT / "backend" / "services" / "window_assessment_service.py").read_text()
-    assert 'os.getenv("ARTIFACT_TYPE_LAZY_EXTRACTION") or "true"' in src
+    from services import ai_switches
+
+    for knob in ("AI_EVIDENCE_ASSESSMENT_ENABLED", "ARTIFACT_TYPE_LAZY_EXTRACTION"):
+        monkeypatch.delenv(knob, raising=False)
+    assert ai_switches.ai_evidence_assessment_enabled() is (KNOBS["AI_EVIDENCE_ASSESSMENT_ENABLED"] == "true")
+    assert ai_switches.artifact_type_extraction_enabled() is (KNOBS["ARTIFACT_TYPE_LAZY_EXTRACTION"] == "true")
 
     from services import assessment_budget, window_assessment_service as wsvc
 
@@ -79,5 +85,8 @@ def test_code_defaults_match_the_documented_defaults(monkeypatch):
 
     for knob in ("WINDOW_ASSESSMENT_ON_INGEST", "WINDOW_ASSESSMENT_INGEST_DEBOUNCE_SECONDS"):
         monkeypatch.delenv(knob, raising=False)
+    # The ingest trigger sits beneath the AI master switch; pin that on so
+    # this checks WINDOW_ASSESSMENT_ON_INGEST's own default.
+    monkeypatch.setenv("AI_EVIDENCE_ASSESSMENT_ENABLED", "true")
     assert trig.ingest_trigger_enabled() is (KNOBS["WINDOW_ASSESSMENT_ON_INGEST"] == "true")
     assert trig.debounce_seconds() == int(KNOBS["WINDOW_ASSESSMENT_INGEST_DEBOUNCE_SECONDS"])

@@ -4,7 +4,7 @@
  *
  * The page owns where the workspace is (which document is open, and in which
  * mode) and the notices that concern every document. The list itself, with
- * generation, the control search and delete, is `DocumentLibrary`.
+ * generation and delete, is `DocumentLibrary`.
  */
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'

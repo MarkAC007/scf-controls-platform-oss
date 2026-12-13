@@ -35,6 +35,10 @@ from models import (
     EvidenceWindowAssessment,
     EvidenceWindowAssessmentVersion,
 )
+from services.ai_switches import (
+    AI_EVIDENCE_ASSESSMENT_DISABLED_DETAIL,
+    ai_evidence_assessment_enabled,
+)
 from tasks_window_assessment import assess_window_task
 from schemas import (
     EvidenceAssessmentReviewRequest,
@@ -92,6 +96,19 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["evidence-window-assessment"])
 
 
+def _refuse_when_switched_off() -> None:
+    """409 with a plain sentence when AI evidence assessment is switched off.
+
+    The master switch (``AI_EVIDENCE_ASSESSMENT_ENABLED``, off by default,
+    services/ai_switches.py) is checked before anything is written, so a
+    refused request leaves no pending row behind. The webclient reads the
+    same switch from ``GET /api/features`` and hides the buttons; this is the
+    answer for any other caller.
+    """
+    if not ai_evidence_assessment_enabled():
+        raise HTTPException(status_code=409, detail=AI_EVIDENCE_ASSESSMENT_DISABLED_DETAIL)
+
+
 # ---------------------------------------------------------------------------
 # POST trigger windowed assessment
 # ---------------------------------------------------------------------------
@@ -125,6 +142,7 @@ async def trigger_window_assessment(
     Trigger a windowed AI assessment.
     Requires: editor role or higher.
     """
+    _refuse_when_switched_off()
     tracking_result = await db.execute(
         select(EvidenceTracking).where(
             and_(
@@ -319,6 +337,7 @@ async def bulk_trigger_window_assessments(
     Queue windowed assessments for multiple evidence IDs.
     Requires: editor role or higher.
     """
+    _refuse_when_switched_off()
     tracking_result = await db.execute(
         select(EvidenceTracking).where(
             and_(
@@ -386,6 +405,7 @@ async def refresh_stale_window_assessments(
     membership: OrgMembership = Depends(require_org_role("editor")),
     db: AsyncSession = Depends(get_db),
 ):
+    _refuse_when_switched_off()
     user_id = str(membership.user.db_id)
     rows = (
         await db.execute(
@@ -613,7 +633,9 @@ async def review_window_assessment(
     # assessment is created asynchronously by the worker. Dispatch failure
     # does NOT roll back the review mutation (the audit trail is correct;
     # the nightly refresh will eventually pick up the evidence anyway).
-    if body.review_status == "needs_revision":
+    # Skipped while AI evidence assessment is switched off: the review itself
+    # stands, and a person re-reviews once new evidence arrives.
+    if body.review_status == "needs_revision" and ai_evidence_assessment_enabled():
         try:
             assess_window_task.apply_async(
                 kwargs={

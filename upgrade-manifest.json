@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": "1.15.0",
-  "released": "2026-12-08T22:27:45Z",
+  "version": "1.16.0",
+  "released": "2026-12-13T10:00:41Z",
   "min_upgradable_version": "0.0.0",
   "breaking": false,
   "required_stops": [],
-  "release_url": "https://github.com/MarkAC007/scf-controls-platform-oss/releases/tag/v1.15.0",
+  "release_url": "https://github.com/MarkAC007/scf-controls-platform-oss/releases/tag/v1.16.0",
   "summary": ".",
   "migration_range": [
     "20260119_000000_62bdef86f249_initial_schema",
@@ -125,6 +125,8 @@
     "20261208_140000_evidence_file_source_document",
     "20261208_160000_document_signoff_publications"
   ],
-  "env_added": [],
+  "env_added": [
+    "AI_EVIDENCE_ASSESSMENT_ENABLED"
+  ],
   "min_compose_action": "rebuild"
 }
