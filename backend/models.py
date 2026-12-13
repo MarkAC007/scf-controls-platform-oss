@@ -4424,26 +4424,18 @@ class EvidenceDocumentLink(Base):
 
 
 class DocGenSettings(Base):
-    """Per-organisation document generation settings and licence acknowledgement.
+    """Per-organisation document generation settings.
 
-    Two independent gates, because Tier 1 and Tier 2/3 are not the same licence
-    question. Tier 1 tabular output lists SCF IDs and verbatim control names
-    beside the organisation's own status -- arguably a compilation, which
-    CC BY-ND permits. Tier 2/3 has a language model write prose *from* SCF
-    content, which is derivative. Gating both behind one switch would surrender
-    the free-licence position for no benefit.
+    Generation is on by default: an organisation with no row is enabled, and a
+    new row is created enabled. An administrator can switch it off; the
+    operator's ``DOC_GEN_DISABLED`` kill switch stops it platform-wide.
 
-    The acknowledgement columns are write-once and are never cleared on
-    disable: disabling the feature does not un-derive documents that already
-    exist.
+    ``derivative_generators_enabled`` and the ``licence_acknowledged_*``
+    columns are kept as records of the removed AI-written generators and the
+    acknowledgement they once required. Nothing reads them to decide whether
+    generation may run.
     """
     __tablename__ = "doc_gen_settings"
-    __table_args__ = (
-        CheckConstraint(
-            "NOT (enabled AND licence_acknowledged_at IS NULL)",
-            name="ck_doc_gen_settings_enabled_requires_acknowledgement",
-        ),
-    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id = Column(
@@ -4451,7 +4443,7 @@ class DocGenSettings(Base):
         nullable=False, unique=True,
     )
 
-    enabled = Column(Boolean, nullable=False, server_default="false", default=False)
+    enabled = Column(Boolean, nullable=False, server_default="true", default=True)
     derivative_generators_enabled = Column(Boolean, nullable=False, server_default="false", default=False)
     #: A profile name from services/doc_gen/templates/bundles.yaml.
     document_profile = Column(String(32), nullable=False, server_default="granular", default="granular")

@@ -9,15 +9,40 @@ always renders the same bytes, which is what makes the input fingerprint
 meaningful.
 
 These renderers do not append the attribution footer — the pipeline does that
-once, so the footer cannot drift between generators.
+once, through :func:`with_scf_attribution`, so the footer cannot drift between
+generators.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any, Dict, List, Optional
 
 from .context import IMPLEMENTED_STATUSES, DomainWithControls, EnrichedControl, OrganisationContext
+
+#: Credit line at the foot of any generated document that quotes SCF content.
+#: Attribution is what the SCF's CC BY-ND 4.0 licence asks of anyone who
+#: reproduces its content; it is a statement of source, not a setting.
+SCF_ATTRIBUTION = (
+    "SCF content in this document is reproduced unmodified from the Secure "
+    "Controls Framework (SCF), (c) Secure Controls Framework Council, LLC, "
+    "licensed under CC BY-ND 4.0."
+)
+
+#: Tokens shaped like an SCF control identifier (GOV-01, TPM-12.1). A token
+#: counts only if it is the identifier of a control in the context, so other
+#: identifiers of the same shape (OBJ-01) never add the credit line.
+_ID_TOKEN = re.compile(r"\b[A-Z]{2,5}-\d{1,3}(?:\.\d+)*\b")
+
+
+def with_scf_attribution(content: str, ctx: OrganisationContext) -> str:
+    """Append :data:`SCF_ATTRIBUTION` when ``content`` names an SCF control."""
+    known = {c.scf_id for c in ctx.all_controls}
+    if not known or not any(t in known for t in _ID_TOKEN.findall(content)):
+        return content
+    return f"{content.rstrip()}\n\n---\n\n*{SCF_ATTRIBUTION}*\n"
+
 
 #: Maturity levels in assessment order, so a report reads L0 to L5 rather than
 #: alphabetically. Anything unrecognised sorts last.

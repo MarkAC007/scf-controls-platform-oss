@@ -46,6 +46,7 @@ import BackupRestore from './components/BackupRestore'
 import IntegrationsSettings from './components/IntegrationsSettings'
 import EvidenceStorageSettings from './components/EvidenceStorageSettings'
 import AssessmentEngineSettings from './components/AssessmentEngineSettings'
+import { useAiEvidenceAssessmentEnabled } from './hooks/useAiEvidenceAssessmentEnabled'
 import TaskAutomationSettings from './components/TaskAutomationSettings'
 import MeasurementReminderSettings from './components/MeasurementReminderSettings'
 import MaturityTargetsSettings from './components/MaturityTargetsSettings'
@@ -119,6 +120,9 @@ type Tab = 'dashboard' | 'journey' | 'capability-posture' | 'library' | 'scoping
 
 function AppContent() {
   const { isAuthenticated, authReady, user, isPlatformAdmin, canManageIntegrations } = useAuth()
+  // The assessment engine choice is shown only while AI evidence assessment
+  // is switched on for the platform (off by default).
+  const aiAssessmentOn = useAiEvidenceAssessmentEnabled() === true
   const { currentOrg, availableOrgs, isLoading: orgLoading, switchOrganization, refreshOrganizations } = useOrganization()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -1157,7 +1161,7 @@ function AppContent() {
                   { id: 'settings-risk', label: 'RISK & GOVERNANCE' },
                   { id: 'settings-maturity-targets', label: 'MATURITY TARGETS' },
                   { id: 'settings-docgen', label: 'DOCUMENT GENERATION' },
-                  { id: 'settings-assessment-engine', label: 'AI ASSESSMENT ENGINE' },
+                  ...(aiAssessmentOn ? [{ id: 'settings-assessment-engine', label: 'AI ASSESSMENT ENGINE' }] : []),
                   { id: 'settings-task-automation', label: 'TASK AUTOMATION' },
                   { id: 'settings-objective-reminders', label: 'OBJECTIVE REMINDERS' },
                   { id: 'settings-backups', label: 'BACKUPS' },
@@ -1199,11 +1203,13 @@ function AppContent() {
                 {/* Which engine assesses this organisation's evidence. Readable
                     by any member; the PATCH behind Save is admin-only, and the
                     card renders read-only below admin. */}
-                <div id="settings-assessment-engine">
-                  <AssessmentEngineSettings
-                    organizationId={scopingData.organizationId!}
-                  />
-                </div>
+                {aiAssessmentOn && (
+                  <div id="settings-assessment-engine">
+                    <AssessmentEngineSettings
+                      organizationId={scopingData.organizationId!}
+                    />
+                  </div>
+                )}
                 {/* Whether collection tasks are minted automatically. Same
                     shape as the engine card above: readable by any member,
                     the Save behind it admin-only. */}

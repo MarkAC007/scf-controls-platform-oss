@@ -16,7 +16,7 @@ Modules:
     lifecycle       draft -> in_review -> approved -> published, with RBAC
     context         OrganisationContext built from SQLAlchemy (no HTTP)
     registry        declarative generator definitions loaded from YAML
-    licence         the enable gate and the SCF licence acknowledgement
+    licence         the on/off switch and the platform kill switch
     versioning      document version labels
 
 Every generator fills its document from the organisation's own records with

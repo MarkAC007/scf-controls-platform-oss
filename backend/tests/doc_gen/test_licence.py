@@ -1,16 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Tests for the licence gate.
+"""Tests for the document generation on/off switch.
 
-The gate is the reason this feature can ship without a licence renegotiation,
-so its decision table is tested exhaustively rather than by example. Each case
-asserts on the *reason* as well as the verdict — a refusal a user cannot act on
-is a defect even when the verdict is right.
+Each case asserts on the *reason* as well as the verdict — a refusal a user
+cannot act on is a defect even when the verdict is right.
 """
 import pytest
 
 from services.doc_gen import licence
 from services.doc_gen.licence import (
-    ACKNOWLEDGEMENT_TEXT,
     LicenceError,
     assert_generation_allowed,
     check_generation_allowed,
@@ -43,10 +40,9 @@ def test_tier_classification_treats_generated_prose_as_derivative(tier, expected
 # ---------------------------------------------------------------------------
 
 
-def test_no_settings_row_refuses():
+def test_no_settings_row_is_on_by_default():
     result = check_generation_allowed(None, tier=1, is_derivative=False)
-    assert result.allowed is False
-    assert "not enabled" in result.reason
+    assert result.allowed is True
 
 
 def test_disabled_refuses_even_for_tier_1():
@@ -54,6 +50,7 @@ def test_disabled_refuses_even_for_tier_1():
         FakeSettings(enabled=False), tier=1, is_derivative=False
     )
     assert result.allowed is False
+    assert "switched off" in result.reason
 
 
 def test_tier_1_allowed_when_enabled_without_derivative_consent():
@@ -88,17 +85,12 @@ def test_tier_2_refused_even_with_derivative_consent():
     assert "removed" in result.reason
 
 
-def test_enabled_without_acknowledgement_refuses():
-    """Defence in depth behind the database check constraint.
-
-    The constraint makes this row unstorable, so reaching this branch means
-    something has gone wrong upstream. Refusing is the only safe response.
-    """
+def test_enabled_without_acknowledgement_is_allowed():
+    """No acknowledgement is needed to switch generation on."""
     result = check_generation_allowed(
         FakeSettings(enabled=True, acknowledged=False), tier=1, is_derivative=False
     )
-    assert result.allowed is False
-    assert "acknowledgement" in result.reason
+    assert result.allowed is True
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +121,9 @@ def test_kill_switch_off_for_falsey_values(monkeypatch, value):
 
 def test_assert_raises_licence_error_on_refusal():
     with pytest.raises(LicenceError):
-        assert_generation_allowed(None, tier=1, is_derivative=False)
+        assert_generation_allowed(
+            FakeSettings(enabled=False), tier=1, is_derivative=False
+        )
 
 
 def test_licence_error_is_a_permission_error():
@@ -144,25 +138,16 @@ def test_assert_is_silent_when_allowed():
 
 
 # ---------------------------------------------------------------------------
-# Acknowledgement
+# No licence text
 #
-# The licence position is stated once, to the administrator who switches the
-# module on. It is deliberately absent from generated documents: a customer's
-# policy is their artifact and says nothing about how this platform is
-# licensed. The two tests below are the pair -- one asserts the acknowledgement
-# is still there, the other asserts nothing else in this module hands
-# document-facing licence text to the generator.
+# The settings carry no licence statement, and nothing in this module hands
+# document-facing licence text to the generator. Attribution inside generated
+# documents lives with the templates, not here.
 # ---------------------------------------------------------------------------
 
 
-def test_acknowledgement_text_names_the_licence_and_the_consequence():
-    assert "CC BY-ND 4.0" in ACKNOWLEDGEMENT_TEXT
-    # The remaining generation quotes SCF content verbatim; it does not derive.
-    assert "verbatim" in ACKNOWLEDGEMENT_TEXT
-
-
-def test_the_acknowledgement_is_the_only_licence_text_this_module_publishes():
-    """No attribution block may be reintroduced for appending to documents."""
+def test_this_module_publishes_no_scf_licence_text():
+    """No acknowledgement or attribution block may be reintroduced here."""
     published = {
         name: value
         for name, value in vars(licence).items()
@@ -170,5 +155,6 @@ def test_the_acknowledgement_is_the_only_licence_text_this_module_publishes():
         and isinstance(value, str)
         and "Secure Controls Framework" in value
     }
-    assert set(published) == {"ACKNOWLEDGEMENT_TEXT"}
+    assert published == {}
+    assert not hasattr(licence, "ACKNOWLEDGEMENT_TEXT")
     assert not hasattr(licence, "attribution_footer")

@@ -179,8 +179,7 @@ export function WindowReviewPanel({
         </div>
         <div className="container-content">
           <p className="window-review-empty">
-            No window assessment exists for this evidence yet. Trigger an
-            assessment from the evidence-files panel to enable review.
+            No window assessment exists for this evidence.
           </p>
         </div>
       </div>
