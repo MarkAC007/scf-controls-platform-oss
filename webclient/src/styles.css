@@ -26166,31 +26166,6 @@ textarea.org-meta-input { resize: vertical; }
   gap: 1rem;
 }
 
-.doc-licence-block {
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-bright);
-}
-
-.doc-licence-block h3 { margin: 0 0 0.5rem; font-size: 0.95rem; }
-
-.doc-licence-text {
-  margin: 0 0 0.85rem;
-  color: var(--muted);
-  font-size: 0.86rem;
-  line-height: 1.55;
-  max-width: 68ch;
-}
-
-.doc-ack-checkbox {
-  display: flex;
-  gap: 0.6rem;
-  align-items: flex-start;
-  font-size: 0.88rem;
-  cursor: pointer;
-}
-
 .doc-toggle-row {
   display: flex;
   justify-content: space-between;
@@ -26247,12 +26222,6 @@ textarea.org-meta-input { resize: vertical; }
 .doc-profile-copy strong { font-size: 0.9rem; }
 .doc-profile-copy span { font-size: 0.82rem; color: var(--muted); line-height: 1.5; }
 .doc-profile-copy .doc-profile-meta { font-size: 0.78rem; }
-
-.doc-settings-foot {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--muted);
-}
 
 .toggle-switch {
   flex-shrink: 0;

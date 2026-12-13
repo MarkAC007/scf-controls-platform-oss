@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Document generation settings — the feature toggle and the SCF licence
- * acknowledgement.
+ * Document generation settings — the on/off switch and the self-approval
+ * switch.
  *
- * Every remaining generator fills its document from the organisation's own
- * records; none calls a language model. The AI-written policies, standards
- * and procedures were removed to comply with the SCF licence, and with them
- * the switch that enabled them and the document structure choice that
- * grouped them.
- *
- * This card is a courtesy, not a control. The gate is enforced in the API and
- * by a database check constraint; a direct PUT bypasses everything here and
- * still gets refused.
+ * Every generator fills its document from the organisation's own records; none
+ * calls a language model. Generation is on by default; an administrator can
+ * switch it off. The API enforces the switches; this card only shows them.
  */
-import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'react-hot-toast'
 import { useHasOrgRole } from '../../hooks/useHasOrgRole'
@@ -35,7 +28,6 @@ export default function DocGenSettingsCard({ organizationId, canAdminister: canA
   const isAdmin = useHasOrgRole(organizationId, 'admin')
   const canAdminister = canAdministerProp ?? isAdmin
   const queryClient = useQueryClient()
-  const [acknowledging, setAcknowledging] = useState(false)
 
   const { data: settings, isLoading } = useQuery({
     queryKey: ['docgen-settings', organizationId],
@@ -48,7 +40,6 @@ export default function DocGenSettingsCard({ organizationId, canAdminister: canA
     onSuccess: (next) => {
       queryClient.setQueryData(['docgen-settings', organizationId], next)
       queryClient.invalidateQueries({ queryKey: ['documents', organizationId] })
-      setAcknowledging(false)
       toast.success('Document generation settings updated')
     },
     onError: (error: Error) => toast.error(error.message),
@@ -71,8 +62,9 @@ export default function DocGenSettingsCard({ organizationId, canAdminister: canA
         <div>
           <h2>Document Generation</h2>
           <p className="settings-card-sub">
-            Generate ISMS documents from your scoped controls. Documents remain
-            editable, and regeneration preserves your edits.
+            Documents filled from your organisation&apos;s own records: Statement
+            of Applicability, control status, evidence schedule and the ISMS core
+            documents.
           </p>
         </div>
         <span className={`doc-status-pill ${settings.enabled ? 'is-on' : 'is-off'}`}>
@@ -88,68 +80,20 @@ export default function DocGenSettingsCard({ organizationId, canAdminister: canA
         </div>
       )}
 
-      {/* ── Licence acknowledgement ─────────────────────────────────────── */}
-      <div className="doc-licence-block">
-        <h3>SCF Licence Position</h3>
-        <p className="doc-licence-text">{settings.acknowledgement_text}</p>
-        <p className="doc-licence-text">
-          The reasoning behind the two switches, and what each one covers, is in the{' '}
-          <a href={DOC_GEN_ADMIN_DOC_URL} target="_blank" rel="noreferrer">
-            document generation administrator guide
-          </a>.
-        </p>
-
-        {settings.licence_acknowledged ? (
-          <div className="doc-notice doc-notice-ok">
-            Acknowledged
-            {settings.licence_acknowledged_by_email && (
-              <> by <strong>{settings.licence_acknowledged_by_email}</strong></>
-            )}
-            {settings.licence_acknowledged_at && (
-              <> on {new Date(settings.licence_acknowledged_at).toLocaleDateString('en-GB')}</>
-            )}
-            {settings.licence_text_version && <> ({settings.licence_text_version})</>}
-          </div>
-        ) : (
-          canAdminister && (
-            <label className="doc-ack-checkbox">
-              <input
-                type="checkbox"
-                checked={acknowledging}
-                disabled={busy}
-                onChange={(e) => setAcknowledging(e.target.checked)}
-              />
-              <span>
-                I confirm my organisation has reviewed its SCF licence position.
-              </span>
-            </label>
-          )
-        )}
-      </div>
-
       {/* ── Toggles ─────────────────────────────────────────────────────── */}
       <div className="doc-toggle-row">
         <div className="doc-toggle-copy">
           <strong>Enable document generation</strong>
           <span>
-            Documents filled from your own records: Statement of Applicability,
-            control status, evidence schedule and the ISMS core documents. No AI.
+            On by default. Switching it off stops new documents being
+            generated; documents already produced are kept.
           </span>
         </div>
         <button
           type="button"
           className={`toggle-switch ${settings.enabled ? 'is-on' : ''}`}
-          disabled={
-            busy ||
-            !canAdminister ||
-            (!settings.enabled && !settings.licence_acknowledged && !acknowledging)
-          }
-          onClick={() =>
-            mutation.mutate({
-              enabled: !settings.enabled,
-              acknowledge_licence: acknowledging || undefined,
-            })
-          }
+          disabled={busy || !canAdminister}
+          onClick={() => mutation.mutate({ enabled: !settings.enabled })}
           aria-pressed={settings.enabled}
           aria-label="Enable document generation"
         >
@@ -183,12 +127,6 @@ export default function DocGenSettingsCard({ organizationId, canAdminister: canA
         </div>
       )}
 
-      {settings.enabled && (
-        <p className="doc-settings-foot">
-          Disabling document generation does not delete documents you have
-          already produced, and does not clear this acknowledgement.
-        </p>
-      )}
     </div>
   )
 }

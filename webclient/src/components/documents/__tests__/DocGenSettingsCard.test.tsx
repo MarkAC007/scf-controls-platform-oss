@@ -33,9 +33,8 @@ vi.mock('../../../data/documentsApi', async (importOriginal) => {
 })
 
 const SETTINGS = {
-  enabled: true, derivative_generators_enabled: false, licence_acknowledged: true,
-  licence_acknowledged_at: null, licence_acknowledged_by_email: null, licence_text_version: null,
-  daily_generation_limit: 10, platform_disabled: false, acknowledgement_text: '',
+  enabled: true, derivative_generators_enabled: false,
+  daily_generation_limit: 10, platform_disabled: false,
 } as unknown as DocGenSettings
 
 function renderCard() {

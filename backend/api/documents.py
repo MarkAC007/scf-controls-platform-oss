@@ -10,8 +10,7 @@ looked up by ``(id, organization_id)`` together, so a valid document id from
 another tenant is a 404, not a leak.
 
 **Authorisation.** Reads need viewer. Editing a section needs editor.
-Approving, publishing, enabling the feature, and acknowledging the SCF licence
-need admin. That split is the point of the lifecycle: the person who writes the
+Approving, publishing, and switching the feature on or off need admin. That split is the point of the lifecycle: the person who writes the
 policy must not be the person who signs it off alone.
 """
 import base64
@@ -55,9 +54,7 @@ from services.evidence_document_snapshots import (
 )
 from services.doc_gen import lifecycle, scopes, signoff
 from services.doc_gen.licence import (
-    ACKNOWLEDGEMENT_TEXT,
     DERIVATIVE_REMOVED_MESSAGE,
-    LICENCE_TEXT_VERSION,
     platform_kill_switch_engaged,
 )
 from services.doc_gen.registry import GeneratorNotFound, all_generators, get_generator
@@ -251,13 +248,8 @@ class ApproveIn(BaseModel):
 class SettingsOut(BaseModel):
     enabled: bool
     derivative_generators_enabled: bool
-    licence_acknowledged: bool
-    licence_acknowledged_at: Optional[str] = None
-    licence_acknowledged_by_email: Optional[str] = None
-    licence_text_version: Optional[str] = None
     daily_generation_limit: int
     platform_disabled: bool
-    acknowledgement_text: str
     #: The stored profile. Profiles only grouped the removed AI-written
     #: documents; reported so superseded flags on those documents still make
     #: sense, and no longer changeable.
@@ -272,7 +264,9 @@ class SettingsUpdate(BaseModel):
     #: Only ``false`` is accepted. AI-written generation was removed; ``true``
     #: is answered 422.
     derivative_generators_enabled: Optional[bool] = None
-    acknowledge_licence: bool = False
+    #: Accepted and ignored, for older clients. No acknowledgement is needed to
+    #: switch generation on.
+    acknowledge_licence: Optional[bool] = None
     #: Refused with 422 when set: profiles only grouped the removed AI-written
     #: documents.
     document_profile: Optional[str] = None
@@ -572,18 +566,11 @@ async def get_settings(
 ):
     settings = await _get_settings(db, membership.organization_id)
     return SettingsOut(
-        enabled=bool(settings and settings.enabled),
+        # On by default: an organisation with no settings row is enabled.
+        enabled=settings is None or bool(settings.enabled),
         derivative_generators_enabled=bool(settings and settings.derivative_generators_enabled),
-        licence_acknowledged=bool(settings and settings.licence_acknowledged_at),
-        licence_acknowledged_at=(
-            settings.licence_acknowledged_at.isoformat()
-            if settings and settings.licence_acknowledged_at else None
-        ),
-        licence_acknowledged_by_email=settings.licence_acknowledged_by_email if settings else None,
-        licence_text_version=settings.licence_text_version if settings else None,
         daily_generation_limit=settings.daily_generation_limit if settings else 25,
         platform_disabled=platform_kill_switch_engaged(),
-        acknowledgement_text=ACKNOWLEDGEMENT_TEXT,
         document_profile=_profile_of(settings).name,
         profiles=[],
         allow_self_approval=bool(settings and settings.allow_self_approval),
@@ -598,15 +585,11 @@ async def update_settings(
     membership: OrgMembership = Depends(require_org_role("admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    """Enable or disable document generation for the organisation.
+    """Switch document generation on or off for the organisation.
 
-    Enabling requires the SCF licence acknowledgement in the same call or
-    already on record — the database check constraint refuses the row
-    otherwise, so this is a clearer error rather than a different rule.
-
-    Disabling never clears the acknowledgement or deletes documents. Turning
-    the feature off does not un-derive work that has already been produced, and
-    the record of who accepted that is the part most worth keeping.
+    Generation is on by default and needs no acknowledgement to switch on.
+    ``acknowledge_licence`` is accepted and ignored for older clients.
+    Switching off never deletes documents.
 
     AI-written (derivative) generation was removed to comply with the SCF
     licence: ``derivative_generators_enabled: true`` and any
@@ -636,29 +619,13 @@ async def update_settings(
     before = json.dumps({
         "enabled": settings.enabled,
         "derivative_generators_enabled": settings.derivative_generators_enabled,
-        "licence_acknowledged": settings.licence_acknowledged_at is not None,
         "document_profile": settings.document_profile,
         "allow_self_approval": settings.allow_self_approval,
     })
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
-    if payload.acknowledge_licence and settings.licence_acknowledged_at is None:
-        settings.licence_acknowledged_at = now
-        settings.licence_acknowledged_by_user_id = _actor_id(membership)
-        settings.licence_acknowledged_by_email = membership.user.email
-        settings.licence_text_version = LICENCE_TEXT_VERSION
-        settings.acknowledged_ip = request.client.host if request.client else None
-
     if payload.enabled is not None:
-        if payload.enabled and settings.licence_acknowledged_at is None:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "The SCF licence acknowledgement is required before document "
-                    "generation can be enabled."
-                ),
-            )
         if payload.enabled and not settings.enabled:
             settings.enabled_at = now
             settings.enabled_by_user_id = _actor_id(membership)
@@ -688,8 +655,6 @@ async def update_settings(
         new_value=json.dumps({
             "enabled": settings.enabled,
             "derivative_generators_enabled": settings.derivative_generators_enabled,
-            "licence_acknowledged": settings.licence_acknowledged_at is not None,
-            "licence_text_version": settings.licence_text_version,
             "document_profile": settings.document_profile,
             "allow_self_approval": settings.allow_self_approval,
         }),
@@ -715,10 +680,10 @@ async def generate(
 ):
     """Queue a generation run.
 
-    The licence gate is re-checked inside the task as well. Settings can change
-    between enqueue and execution, and a job must not outlive the permission
-    that created it — this check exists so the user gets a 403 now rather than
-    a failed job later.
+    The on/off switches are re-checked inside the task as well. Settings can
+    change between enqueue and execution, and a job queued before generation was
+    switched off must not run — this check exists so the user gets a 403 now
+    rather than a failed job later.
     """
     from services.doc_gen.licence import check_generation_allowed
 

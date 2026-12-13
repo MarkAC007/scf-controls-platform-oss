@@ -183,19 +183,6 @@ export default function DocumentsPage({ organizationId, onOpenSettings }: Props)
         </p>
       </div>
 
-      {settings && !settings.enabled && (
-        <div className="doc-notice doc-notice-warning">
-          <strong>Document generation is not enabled.</strong> An administrator
-          can enable it in Org Settings, where the SCF licence position is
-          confirmed.{' '}
-          {onOpenSettings && (
-            <button type="button" className="btn-link" onClick={onOpenSettings}>
-              Open settings
-            </button>
-          )}
-        </div>
-      )}
-
       {totalConflicts > 0 && (
         <div className="doc-notice doc-notice-warning">
           {/* Verb agrees with the count, and the words are the reader's:

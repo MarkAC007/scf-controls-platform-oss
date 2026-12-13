@@ -215,13 +215,8 @@ export interface DocGenSettings {
   enabled: boolean
   /** Read only: AI-written generators were removed and cannot be enabled. */
   derivative_generators_enabled: boolean
-  licence_acknowledged: boolean
-  licence_acknowledged_at: string | null
-  licence_acknowledged_by_email: string | null
-  licence_text_version: string | null
   daily_generation_limit: number
   platform_disabled: boolean
-  acknowledgement_text: string
   /**
    * Read only. The document structure grouped the removed AI-written
    * documents; it can no longer be changed.
@@ -443,7 +438,6 @@ export async function updateDocGenSettings(
   orgId: string,
   payload: {
     enabled?: boolean
-    acknowledge_licence?: boolean
     allow_self_approval?: boolean
   }
 ): Promise<DocGenSettings> {

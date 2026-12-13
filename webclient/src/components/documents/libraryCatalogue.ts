@@ -127,7 +127,7 @@ export function generationBlock(
 ): string | null {
   if (generator.is_derivative) return DERIVATIVE_NOTE
   if (!settings) return 'Loading the document generation settings.'
-  if (!settings.enabled) return 'Document generation is not enabled. An administrator can enable it in Org Settings.'
+  if (!settings.enabled) return 'Document generation is switched off for this organisation.'
   return null
 }
 

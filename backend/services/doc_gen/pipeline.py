@@ -4,8 +4,8 @@ The generation pipeline — one function that runs a document end to end.
 
 Order matters here, and the order encodes the design:
 
-1. **Gate first.** The licence check runs before any data is read, so a
-   refused generation costs one query, not a full context build.
+1. **Switch check first.** The on/off check runs before any data is read, so
+   a refused generation costs one query, not a full context build.
 2. **Build context, then fingerprint.** The fingerprint is computed from the
    assembled context and the renderer's identity, so it captures both what the
    data says and which renderer laid it out.
@@ -171,7 +171,9 @@ def _render_tier1(spec: GeneratorSpec, ctx: OrganisationContext) -> tuple:
     keeps two domains' documents from colliding.
     """
     renderer = spec.resolve_renderer()
-    content = renderer(ctx)
+    from .tier1 import with_scf_attribution
+
+    content = with_scf_attribution(renderer(ctx), ctx)
     user_prompt = f"tier1:{spec.name}"
     if spec.renderer == "tier1.render_maturity_report":
         # The report's gap section reads targets the fingerprint leaves out
@@ -223,7 +225,7 @@ def run_generation(
         A :class:`GenerationResult`.
 
     Raises:
-        LicenceError: if the organisation may not run this generator.
+        LicenceError: if generation is switched off or the generator was removed.
         PipelineError: for an empty scope.
     """
     from models import (
@@ -236,7 +238,7 @@ def run_generation(
 
     spec = get_generator(generator_name)
 
-    # --- 1. Gate, before touching any data ---------------------------------
+    # --- 1. On/off check, before touching any data -------------------------
     emit("checking", "Checking permissions")
     settings = _settings_for(session, organization_id)
     assert_generation_allowed(
@@ -319,8 +321,7 @@ def run_generation(
     )
 
     # Trailing whitespace only. The document is the organisation's policy and
-    # carries nothing about this platform's own licensing position -- that
-    # acknowledgement is made once, when an administrator enables the module.
+    # carries nothing about this platform's own licensing position.
     content = content.rstrip()
 
     # The generated layer is what gets checked, not the merged document: a

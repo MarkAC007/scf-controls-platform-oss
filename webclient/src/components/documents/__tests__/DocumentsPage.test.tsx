@@ -62,13 +62,8 @@ const mockSettings = vi.mocked(getDocGenSettings)
 const SETTINGS: DocGenSettings = {
   enabled: true,
   derivative_generators_enabled: false,
-  licence_acknowledged: true,
-  licence_acknowledged_at: null,
-  licence_acknowledged_by_email: null,
-  licence_text_version: null,
   daily_generation_limit: 20,
   platform_disabled: false,
-  acknowledgement_text: '',
 }
 
 function doc(overrides: Partial<DocumentSummary> = {}): DocumentSummary {
