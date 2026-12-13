@@ -395,12 +395,16 @@ services:
       ENABLE_PER_WINDOW_REVIEW: ${ENABLE_PER_WINDOW_REVIEW:-true}
       ENABLE_WINDOW_ASSESSMENT_KSI: ${ENABLE_WINDOW_ASSESSMENT_KSI:-true}
       ENABLE_COMPOSITE_KSI: ${ENABLE_COMPOSITE_KSI:-true}
-      # Window assessment knobs. Lazy extraction fills a control's
-      # required_artifact_types on the first window assessment that needs
-      # them (cached on the catalog row; one model call per control, ever).
+      # AI evidence assessment master switch, OFF by default: per-file and
+      # window assessment, the ingest trigger and the nightly refresh all
+      # stay off until it is true, whatever ANTHROPIC_API_KEY says.
+      AI_EVIDENCE_ASSESSMENT_ENABLED: ${AI_EVIDENCE_ASSESSMENT_ENABLED:-false}
+      # Window assessment knobs. Lazy extraction (OFF by default) fills a
+      # control's required_artifact_types on the first window assessment
+      # that needs them (cached on the catalog row; one model call per control).
       # The text budgets size one model call; evidence longer than that is
       # assessed in full over several calls and the answers combined.
-      ARTIFACT_TYPE_LAZY_EXTRACTION: ${ARTIFACT_TYPE_LAZY_EXTRACTION:-true}
+      ARTIFACT_TYPE_LAZY_EXTRACTION: ${ARTIFACT_TYPE_LAZY_EXTRACTION:-false}
       EVIDENCE_ASSESSMENT_TEXT_BUDGET: ${EVIDENCE_ASSESSMENT_TEXT_BUDGET:-400000}
       WINDOW_ASSESSMENT_TEXT_BUDGET: ${WINDOW_ASSESSMENT_TEXT_BUDGET:-400000}
       # Ingest trigger: upload and webhook ingest schedule the window
@@ -428,7 +432,6 @@ services:
       ARTIFACT_TYPE_AI_MODEL: ${ARTIFACT_TYPE_AI_MODEL:-}
       VENDOR_AI_MODEL: ${VENDOR_AI_MODEL:-}
       SYSTEMS_AI_MODEL: ${SYSTEMS_AI_MODEL:-}
-      DOC_GEN_AI_MODEL: ${DOC_GEN_AI_MODEL:-}
     ports:
       # Host side is remappable (BACKEND_PORT) — 8000 is a popular default and
       # may already be taken on your host.
@@ -572,12 +575,16 @@ services:
       ENABLE_PER_WINDOW_REVIEW: ${ENABLE_PER_WINDOW_REVIEW:-true}
       ENABLE_WINDOW_ASSESSMENT_KSI: ${ENABLE_WINDOW_ASSESSMENT_KSI:-true}
       ENABLE_COMPOSITE_KSI: ${ENABLE_COMPOSITE_KSI:-true}
-      # Window assessment knobs. Lazy extraction fills a control's
-      # required_artifact_types on the first window assessment that needs
-      # them (cached on the catalog row; one model call per control, ever).
+      # AI evidence assessment master switch, OFF by default: per-file and
+      # window assessment, the ingest trigger and the nightly refresh all
+      # stay off until it is true, whatever ANTHROPIC_API_KEY says.
+      AI_EVIDENCE_ASSESSMENT_ENABLED: ${AI_EVIDENCE_ASSESSMENT_ENABLED:-false}
+      # Window assessment knobs. Lazy extraction (OFF by default) fills a
+      # control's required_artifact_types on the first window assessment
+      # that needs them (cached on the catalog row; one model call per control).
       # The text budgets size one model call; evidence longer than that is
       # assessed in full over several calls and the answers combined.
-      ARTIFACT_TYPE_LAZY_EXTRACTION: ${ARTIFACT_TYPE_LAZY_EXTRACTION:-true}
+      ARTIFACT_TYPE_LAZY_EXTRACTION: ${ARTIFACT_TYPE_LAZY_EXTRACTION:-false}
       EVIDENCE_ASSESSMENT_TEXT_BUDGET: ${EVIDENCE_ASSESSMENT_TEXT_BUDGET:-400000}
       WINDOW_ASSESSMENT_TEXT_BUDGET: ${WINDOW_ASSESSMENT_TEXT_BUDGET:-400000}
       # Ingest trigger: upload and webhook ingest schedule the window
@@ -595,7 +602,6 @@ services:
       ARTIFACT_TYPE_AI_MODEL: ${ARTIFACT_TYPE_AI_MODEL:-}
       VENDOR_AI_MODEL: ${VENDOR_AI_MODEL:-}
       SYSTEMS_AI_MODEL: ${SYSTEMS_AI_MODEL:-}
-      DOC_GEN_AI_MODEL: ${DOC_GEN_AI_MODEL:-}
       # Application Insights (telemetry)
       APPLICATIONINSIGHTS_CONNECTION_STRING: ${APPLICATIONINSIGHTS_CONNECTION_STRING:-}
     volumes:

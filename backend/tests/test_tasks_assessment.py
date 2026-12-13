@@ -51,6 +51,14 @@ from services.assessment_verdict import (  # noqa: E402
 from services.text_extraction_service import ExtractedContent  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _ai_evidence_assessment_on(monkeypatch):
+    # AI evidence assessment is off by default (services/ai_switches.py) and the
+    # task returns "disabled" before doing anything. These tests exercise the
+    # task's behaviour once an operator has turned it on, so pin the switch on.
+    monkeypatch.setenv("AI_EVIDENCE_ASSESSMENT_ENABLED", "true")
+
+
 FILE_ID = "11111111-1111-1111-1111-111111111111"
 ORG_ID = "22222222-2222-2222-2222-222222222222"
 USER_ID = "33333333-3333-3333-3333-333333333333"

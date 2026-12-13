@@ -2,6 +2,13 @@
 """
 Document scopes — what one domain-scoped document covers under each profile.
 
+Read-only since the AI-written policy, standard and procedure generators were
+removed to comply with the SCF licence. Nothing generates these documents any
+more, and the profile can no longer be changed; this module stays so the
+documents an organisation already holds keep their scope kind, superseded flag
+and staleness reading in the document list, and stay deletable under the same
+rules as before.
+
 ``templates/bundles.yaml`` declares four document profiles. Under the granular
 profile a policy covers one SCF domain, as it always has. Under the others it
 covers a bundle of domains, and procedures cover an operational topic instead.

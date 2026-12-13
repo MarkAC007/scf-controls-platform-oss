@@ -75,16 +75,17 @@ def test_tier_2_refused_without_derivative_consent():
         FakeSettings(enabled=True, derivative=False), tier=2, is_derivative=True
     )
     assert result.allowed is False
-    assert "derivative" in result.reason
-    # The refusal must name the remedy, not just the rule.
-    assert "administrator" in result.reason.lower()
+    assert "removed" in result.reason
 
 
-def test_tier_2_allowed_with_derivative_consent():
+def test_tier_2_refused_even_with_derivative_consent():
+    # AI-written generation was removed to comply with the SCF licence; a
+    # settings row left with the old switch on must not bring it back.
     result = check_generation_allowed(
         FakeSettings(enabled=True, derivative=True), tier=2, is_derivative=True
     )
-    assert result.allowed is True
+    assert result.allowed is False
+    assert "removed" in result.reason
 
 
 def test_enabled_without_acknowledgement_refuses():
@@ -156,7 +157,8 @@ def test_assert_is_silent_when_allowed():
 
 def test_acknowledgement_text_names_the_licence_and_the_consequence():
     assert "CC BY-ND 4.0" in ACKNOWLEDGEMENT_TEXT
-    assert "derivative" in ACKNOWLEDGEMENT_TEXT
+    # The remaining generation quotes SCF content verbatim; it does not derive.
+    assert "verbatim" in ACKNOWLEDGEMENT_TEXT
 
 
 def test_the_acknowledgement_is_the_only_licence_text_this_module_publishes():

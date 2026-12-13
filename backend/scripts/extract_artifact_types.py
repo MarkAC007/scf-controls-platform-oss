@@ -42,7 +42,11 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from catalog_models import SCFCatalogControl, SCFCatalogEvidence  # noqa: E402
-from services.artifact_type_extraction_service import extract_batch  # noqa: E402
+from services.artifact_type_extraction_service import (  # noqa: E402
+    ARTIFACT_TYPE_EXTRACTION_ENV,
+    artifact_type_extraction_enabled,
+    extract_batch,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 from services.secrets import get_secret
@@ -114,6 +118,13 @@ def main() -> int:
                 status = f"{len(existing or [])} existing" if existing else "empty"
                 logger.info("  %s  (%s)", scf_id, status)
             return 0
+
+        if not artifact_type_extraction_enabled():
+            logger.error(
+                "Artifact-type extraction is switched off. Set %s=true to run it.",
+                ARTIFACT_TYPE_EXTRACTION_ENV,
+            )
+            return 4
 
         if not get_secret("ANTHROPIC_API_KEY"):
             logger.error("ANTHROPIC_API_KEY is required to run extraction")

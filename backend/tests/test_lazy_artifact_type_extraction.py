@@ -48,7 +48,10 @@ def calls(monkeypatch):
         return state["result"] or _ok(scf_id, [])
 
     monkeypatch.setattr(svc, "extract_for_control", fake)
-    monkeypatch.delenv("ARTIFACT_TYPE_LAZY_EXTRACTION", raising=False)
+    # Extraction is off by default (services/ai_switches.py); these tests cover
+    # the lazy path once an operator has turned it on, so pin the switch on.
+    # test_env_opt_out_skips_extraction sets it back to false itself.
+    monkeypatch.setenv("ARTIFACT_TYPE_LAZY_EXTRACTION", "true")
     return SimpleNamespace(seen=seen, state=state)
 
 

@@ -16,7 +16,12 @@ Modules:
     lifecycle       draft -> in_review -> approved -> published, with RBAC
     context         OrganisationContext built from SQLAlchemy (no HTTP)
     registry        declarative generator definitions loaded from YAML
-    licence         per-generator derivative classification and the gate
+    licence         the enable gate and the SCF licence acknowledgement
+    versioning      document version labels
+
+Every generator fills its document from the organisation's own records with
+no model call. The AI-written generators (policy, procedure, standard,
+information security policy) were removed to comply with the SCF licence.
     renderer        markdown -> HTML -> PDF via WeasyPrint
 """
 

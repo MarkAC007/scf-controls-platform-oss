@@ -9,6 +9,7 @@ from celery import Celery
 from celery.schedules import crontab
 from kombu import Queue, Exchange
 
+from services.ai_switches import ai_evidence_assessment_enabled as _ai_evidence_assessment_enabled
 from services.secrets import get_secret
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,26 @@ def _flag_enabled(env_name: str, default: str) -> bool:
     return os.getenv(env_name, default).strip().lower() not in ("false", "0")
 
 # Create Celery application
+def _nightly_window_refresh_entries() -> dict:
+    """The nightly window refresh beat entry, or nothing when it is switched off.
+
+    Scheduled only when AI_EVIDENCE_ASSESSMENT_ENABLED is on (off by default,
+    services/ai_switches.py) and WINDOW_ASSESSMENT_NIGHTLY_ENABLED is not
+    turned off beneath it.
+    """
+    if not (
+        _ai_evidence_assessment_enabled()
+        and _flag_enabled("WINDOW_ASSESSMENT_NIGHTLY_ENABLED", "true")
+    ):
+        return {}
+    return {
+        "nightly-window-refresh": {
+            "task": "tasks_window_assessment.nightly_window_refresh_task",
+            "schedule": crontab(hour=4, minute=0),
+        }
+    }
+
+
 celery_app = Celery(
     "scf_tasks",
     broker=CELERY_BROKER_URL,
@@ -265,18 +286,11 @@ celery_app.conf.update(
             "schedule": crontab(hour=0, minute=15),
         },
         # Nightly window refresh — runs at 04:00 UTC, after daily collectors
-        # (which run 07:00-08:40 UTC the previous day). Defaults ON; set
+        # (which run 07:00-08:40 UTC the previous day). Scheduled only when
+        # AI_EVIDENCE_ASSESSMENT_ENABLED is on (off by default,
+        # services/ai_switches.py); beneath that, set
         # WINDOW_ASSESSMENT_NIGHTLY_ENABLED=false/0 to opt out.
-        **(
-            {
-                "nightly-window-refresh": {
-                    "task": "tasks_window_assessment.nightly_window_refresh_task",
-                    "schedule": crontab(hour=4, minute=0),
-                }
-            }
-            if _flag_enabled("WINDOW_ASSESSMENT_NIGHTLY_ENABLED", "true")
-            else {}
-        ),
+        **_nightly_window_refresh_entries(),
         # Daily GRC automation cadence: generate evidence tasks at 01:00 UTC so
         # fresh tasks are visible to the 07:00 due-notifier the same morning;
         # run overdue notifications at 07:15 so notifier sweeps do not contend.

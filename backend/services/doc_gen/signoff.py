@@ -48,7 +48,7 @@ from models import (
     User,
 )
 from services.doc_gen import lifecycle
-from services.doc_gen.tier2 import display_doc_version
+from services.doc_gen.versioning import display_doc_version
 
 
 class SignoffError(Exception):

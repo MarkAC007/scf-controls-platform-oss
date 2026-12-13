@@ -11,7 +11,7 @@ import copy
 
 import pytest
 
-from services.doc_gen import iso_core, tier3
+from services.doc_gen import iso_core
 from services.doc_gen.context import Domain, DomainWithControls, EnrichedControl, OrganisationContext
 from services.doc_gen.registry import all_generators, get_generator
 from services.doc_gen.section_parser import parse_markdown_sections
@@ -79,10 +79,6 @@ class TestRegistry:
         assert all(g.tier == 1 and not g.is_derivative and not g.domain_scoped for g in core)
         for g in core:
             g.resolve_renderer()
-
-    def test_the_information_security_policy_is_gated_as_derivative(self):
-        isp = get_generator("information-security-policy")
-        assert isp.tier == 3 and isp.is_derivative and isp.requires.isms
 
 
 @pytest.mark.parametrize("gen", [g.name for g in all_generators() if (g.renderer or "").startswith("iso_core.")])
@@ -219,21 +215,3 @@ class TestInputsDigest:
         b = iso_core.inputs_digest(_ctx(documents=[{**doc, "generation_version": 2}]),
                                    exclude_generator="document-control")
         assert a == b
-
-
-class TestInformationSecurityPolicyPrompt:
-    def test_missing_scope_facts_reach_the_model_as_gaps(self):
-        prompt = tier3.build_prompt(get_generator("information-security-policy"), _ctx(), [])
-        assert "- Boundaries: [To be completed]" in prompt
-        assert "- None recorded" in prompt
-        assert "Never invent a fact about the organisation" in prompt
-
-    def test_recorded_facts_and_the_policy_set_reach_the_model(self):
-        prompt = tier3.build_prompt(
-            get_generator("information-security-policy"), _ctx(isms_profile=FULL_PROFILE),
-            ["Access Control Policy", "Incident Response Procedure"],
-        )
-        assert "- Boundaries: All UK operations" in prompt
-        assert "Patch critical vulnerabilities within 14 days" in prompt
-        assert "- Access Control Policy" in prompt
-        assert "ISP-2026" in prompt

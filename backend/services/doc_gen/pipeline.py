@@ -5,11 +5,10 @@ The generation pipeline — one function that runs a document end to end.
 Order matters here, and the order encodes the design:
 
 1. **Gate first.** The licence check runs before any data is read, so a
-   refused generation costs one query, not a full context build and a model
-   call.
+   refused generation costs one query, not a full context build.
 2. **Build context, then fingerprint.** The fingerprint is computed from the
-   assembled context and the fully-interpolated prompt, so it captures both
-   what the data says and how the generator asked about it.
+   assembled context and the renderer's identity, so it captures both what the
+   data says and which renderer laid it out.
 3. **Compare and skip.** If the fingerprint matches what is stored, nothing
    has changed that could change the document, and the run stops. This is the
    difference between a feature people use and one they turn off — without it,
@@ -19,31 +18,34 @@ Order matters here, and the order encodes the design:
 5. **Persist as one transaction.** A half-written merge would leave sections
    describing content the document does not contain.
 
+Every generator is Tier 1: a renderer fills the document from the
+organisation's own records with no model call. The AI-written generators
+(policy, procedure, standard, information security policy), and the document
+profiles that grouped them, were removed to comply with the SCF licence.
+
 The pipeline is synchronous and takes a session. The Celery task owns the
 session lifecycle; this function owns the correctness.
 """
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from . import chaptered, lifecycle, scopes, tier2, tier3
-from .context import Domain, DomainWithControls, OrganisationContext, build_context
+from . import lifecycle
+from .context import OrganisationContext, build_context
 from .fingerprint import compute_fingerprint, describe_change
 from .licence import assert_generation_allowed
 from .registry import GeneratorSpec, get_generator
-from .scopes import MODE_BUNDLE, MODE_DOMAIN, MODE_NONE, MODE_TOPIC
 from .section_parser import (
     extract_control_ids,
     parse_markdown_sections,
     to_section_rows,
 )
-from .three_layer import STATUS_CONFLICT, collect_human_edits, strip_markers, three_way_merge
+from .three_layer import collect_human_edits, three_way_merge
 
 logger = logging.getLogger(__name__)
 
@@ -103,10 +105,8 @@ def find_out_of_scope_citations(
     """SCF ids cited by generated prose that are not in the scoped set.
 
     The context builder already restricts every generator's input to controls
-    with ``selected = True``, and the Tier 2 prompts now forbid going beyond
-    that set. Neither is a guarantee: a prompt is an instruction to a model, not
-    a constraint on it. This is the check that turns "no drift was observed"
-    into "drift would be seen".
+    with ``selected = True``. This is the check that turns "no drift was
+    observed" into "drift would be seen".
 
     Only bracketed identifiers count, matching
     :func:`section_parser.extract_control_ids` -- prose that names a control
@@ -125,24 +125,6 @@ def _settings_for(session: Session, organization_id: str):
         .filter(DocGenSettings.organization_id == organization_id)
         .one_or_none()
     )
-
-
-def _change_note(reasons: List[str]) -> str:
-    """A one-line description of what moved, for the Change History table.
-
-    ``describe_change`` already names the components that differ between two
-    fingerprints -- it is what the staleness column renders. The same sentence
-    is exactly what a Change History row should carry: "Revised -- updated
-    control data" is a record in shape only, and an auditor reading a version
-    table full of it learns nothing about any version.
-
-    Returns "" when nothing is nameable, so the caller falls back to the
-    generic wording rather than emitting an empty claim.
-    """
-    named = [r for r in reasons if r and r != "first generation"]
-    if not named:
-        return ""
-    return "; ".join(named)
 
 
 def _version_change_summary(
@@ -179,194 +161,10 @@ def _existing_document(session: Session, organization_id: str, generator_name: s
     )
 
 
-def _related_titles(
-    profile: scopes.Profile,
-    ctx: OrganisationContext,
-    generator_name: str,
-    scope_key: str,
-) -> List[str]:
-    """Titles of the organisation's other profiled documents.
-
-    Handed to a bundled document's frame so its Related Documents section
-    names documents this profile actually produces, rather than guessing at
-    a per-domain library the organisation does not have.
-    """
-    domains = [(d.domain.identifier, d.domain.name) for d in ctx.domains]
-    pairs = [(c.scf_id, c.domain_identifier) for c in ctx.all_controls]
-    titles: List[str] = []
-    for name in scopes.PROFILED_GENERATORS:
-        spec = get_generator(name)
-        for scope in scopes.scopes_for(profile, name, domains, pairs):
-            if name == generator_name and scope.key == scope_key:
-                continue
-            titles.append(chaptered.document_title(spec, scope)
-                          if scope.kind == scopes.KIND_BUNDLE
-                          else spec.resolve_title(scope.title))
-    return titles
-
-
-def topic_chapters(
-    scope: scopes.Scope,
-    controls: Sequence[Any],
-    domain_names: Dict[str, str],
-) -> Tuple[List[DomainWithControls], List[str]]:
-    """A grouped procedure's chapters, and its members with nothing in scope.
-
-    One chapter per leaf topic the group is made of, in the group's order,
-    presented to the chapter prompt as a domain whose principle is the topic's
-    description -- the same disguise a single topic wears on the single-call
-    path. Each leaf selects its own controls: a group is never flattened into
-    one list, because its members select in different ways.
-
-    A leaf with no controls in scope gets no chapter. It gets a line in the
-    Scope section instead (the second return value), so the document records
-    the scoping decision rather than saying nothing.
-    """
-    chapters: List[DomainWithControls] = []
-    notes: List[str] = []
-    for leaf in scope.leaves():
-        selected = leaf.select(controls)
-        if not selected:
-            notes.append(chaptered.not_applicable_note(leaf.title))
-            continue
-        chapters.append(DomainWithControls(
-            domain=Domain(
-                identifier=leaf.key,
-                name=leaf.title,
-                principle=leaf.description,
-                principle_intent=(
-                    "Operational procedure drawing on: "
-                    + ", ".join(domain_names[d] for d in leaf.domains if d in domain_names)
-                ),
-            ),
-            controls=selected,
-        ))
-    return chapters, notes
-
-
-_HEADING_LINE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-
-
-def _section_under(markdown: str, level: int, title: str) -> str:
-    """The body of the first heading of ``level`` named ``title``, or ""."""
-    lines = markdown.splitlines()
-    wanted = title.strip().lower()
-    start = None
-    for i, line in enumerate(lines):
-        m = _HEADING_LINE.match(line)
-        if not m:
-            continue
-        depth = len(m.group(1))
-        if start is None:
-            if depth == level and m.group(2).strip().lower() == wanted:
-                start = i + 1
-        elif depth <= level:
-            return "\n".join(lines[start:i]).strip()
-    return "\n".join(lines[start:]).strip() if start is not None else ""
-
-
-def _without_document_control(markdown: str) -> str:
-    """A procedure's text less its title and Document Control table.
-
-    Version numbers, dates and the change history belong to the document being
-    superseded, not to the one that takes its place.
-    """
-    lines = markdown.splitlines()
-    out: List[str] = []
-    skipping = False
-    for line in lines:
-        m = _HEADING_LINE.match(line)
-        if m and len(m.group(1)) == 1:
-            continue
-        if m and len(m.group(1)) == 2:
-            skipping = m.group(2).strip().lower().lstrip("0123456789. ").startswith("document control")
-        if not skipping:
-            out.append(line)
-    return "\n".join(out).strip()
-
-
-@dataclass(frozen=True)
-class Predecessor:
-    """A stored procedure that covered part of what a group now covers."""
-
-    key: str
-    content: str
-    updated_at: Optional[datetime] = None
-
-
-def chapter_seeds(
-    scope: scopes.Scope, predecessors: Sequence[Predecessor],
-) -> Tuple[Dict[str, str], List[str]]:
-    """Predecessor text for each chapter of a group, and the keys it came from.
-
-    A chapter is one leaf topic. Its seed is the organisation's existing text
-    for that topic: the whole of a procedure stored under the leaf's own key,
-    or that leaf's chapter of a procedure stored under a group between the leaf
-    and ``scope``. When both exist the more recently updated one wins, because
-    it is the one the organisation last worked on.
-
-    Returns ``({leaf key: text}, [keys used, in the group's own order])``.
-    """
-    def age(p: Predecessor) -> float:
-        # Stored timestamps may or may not carry a timezone; compare as numbers.
-        return p.updated_at.timestamp() if p.updated_at else 0.0
-
-    by_key: Dict[str, Predecessor] = {}
-    for p in predecessors:
-        held = by_key.get(p.key.upper())
-        if held is None or age(p) > age(held):
-            by_key[p.key.upper()] = p
-
-    seeds: Dict[str, str] = {}
-    used: List[str] = []
-    order = [d.key for d in scopes.descendants(scope)]
-    for leaf in scope.leaves():
-        candidates: List[Tuple[float, str, str]] = []
-        for member in scopes.descendants(scope):
-            stored = by_key.get(member.key)
-            if stored is None or leaf.key not in {x.key for x in member.leaves()}:
-                continue
-            text = strip_markers(stored.content or "")
-            text = (
-                _without_document_control(text) if member.key == leaf.key
-                else _section_under(text, 3, leaf.title)
-            )
-            if text:
-                candidates.append((age(stored), member.key, text))
-        if candidates:
-            _, key, text = max(candidates, key=lambda c: c[0])
-            seeds[leaf.key] = text
-            if key not in used:
-                used.append(key)
-    used.sort(key=order.index)
-    return seeds, used
-
-
-def _predecessors(session: Session, organization_id: str, generator_name: str,
-                  scope: scopes.Scope) -> List[Predecessor]:
-    """The organisation's stored procedures under any key the group is built from."""
-    from models import GeneratedDocument
-    keys = [d.key for d in scopes.descendants(scope)]
-    if not keys:
-        return []
-    rows = (
-        session.query(GeneratedDocument)
-        .filter(
-            GeneratedDocument.organization_id == organization_id,
-            GeneratedDocument.generator_name == generator_name,
-            GeneratedDocument.domain_id.in_(keys),
-        )
-        .all()
-    )
-    # Read only. The superseded documents are never changed by this.
-    return [Predecessor(key=r.domain_id, content=r.merged_content or "", updated_at=r.updated_at)
-            for r in rows]
-
-
 def _render_tier1(spec: GeneratorSpec, ctx: OrganisationContext) -> tuple:
     """Return (content, system_prompt, user_prompt, model_id, mocked).
 
-    Tier 1 has no prompts, but the fingerprint wants a template hash and a
+    No generator has prompts, but the fingerprint wants a template hash and a
     prompt hash. Using the renderer's dotted name as the template hash input
     means renaming or repointing a renderer correctly invalidates its
     documents; using the generator name plus domain as the prompt hash input
@@ -416,9 +214,9 @@ def run_generation(
         organization_id: Resolved from membership by the caller, never from a
             request path parameter.
         generator_name: A name registered in ``templates/generators.yaml``.
-        domain_id: Required for domain-scoped generators.
+        domain_id: Accepted for older callers; no generator is domain-scoped.
         user_id, user_email: Recorded on the document and its transitions.
-        force: Bypass the fingerprint skip. Costs a model call, so it is opt-in.
+        force: Bypass the fingerprint skip.
         progress: Optional ``(stage, message)`` callback for the status key.
 
     Returns:
@@ -426,7 +224,7 @@ def run_generation(
 
     Raises:
         LicenceError: if the organisation may not run this generator.
-        PipelineError: for a missing domain or an empty scope.
+        PipelineError: for an empty scope.
     """
     from models import (
         DocumentSection, DocumentTransition, DocumentVersion, GeneratedDocument,
@@ -447,35 +245,23 @@ def run_generation(
         is_derivative=spec.is_derivative,
     )
 
-    # The organisation's document profile decides what a domain-scoped
-    # generator's document covers: a domain, a bundle of domains, or an
-    # operational topic (services/doc_gen/templates/bundles.yaml).
-    profile = scopes.get_profile(getattr(settings, "document_profile", None))
-    mode = (profile.mode_for(spec.name) or MODE_DOMAIN) if spec.domain_scoped else None
-    if mode == MODE_NONE:
+    if spec.domain_scoped:
+        # Every domain-scoped generator was AI-written and has been removed; the
+        # registry refuses to load one. A defensive refusal, not a code path.
         raise PipelineError(
-            f"The {profile.display_name} profile does not produce a separate "
-            f"{spec.name}; its requirements are part of each policy."
+            f"Generator '{spec.name}' is domain-scoped; no such generator is supported."
         )
-
-    if spec.domain_scoped and not domain_id:
-        raise PipelineError(
-            f"Generator '{spec.name}' produces one document per {mode}; "
-            f"a {mode} must be specified."
-        )
-    # Non-domain generators store '' rather than NULL. Postgres treats NULLs as
-    # distinct in a unique index, so a NULL here would silently permit an
-    # unlimited number of duplicate documents per organisation.
-    stored_domain = (domain_id or "").upper() if spec.domain_scoped else ""
+    # Organisation-level documents store '' rather than NULL. Postgres treats
+    # NULLs as distinct in a unique index, so a NULL here would silently permit
+    # an unlimited number of duplicate documents per organisation.
+    stored_domain = ""
 
     # --- 2. Context ---------------------------------------------------------
     emit("loading", "Loading organisation data")
     ctx = build_context(
         session,
         organization_id,
-        # A bundle or topic spans domains, so it reads the whole estate and
-        # selects from it below.
-        domain_filter=(stored_domain if mode == MODE_DOMAIN else None) or None,
+        domain_filter=None,
         include_evidence=spec.requires.evidence,
         include_risks=spec.requires.risks,
         include_systems=spec.requires.systems,
@@ -486,173 +272,19 @@ def run_generation(
         include_documents=spec.requires.documents,
     )
     if not ctx.all_controls:
-        # Order matters: a domain-scoped run filters the context to one domain,
-        # so an unknown or unscoped domain also produces an empty context. The
-        # generic "scope some controls" message would be actively misleading
-        # there, so the domain case is reported first.
-        if mode == MODE_DOMAIN:
-            raise PipelineError(
-                f"Domain '{stored_domain}' has no controls in scope. Scope "
-                f"controls in that domain before generating its documents."
-            )
         raise PipelineError(
             "No controls are in scope for this generation. Scope controls "
             "before generating documents."
         )
 
-    bundle = None
-    scope: Optional[scopes.Scope] = None
-    #: Bundled documents and grouped procedures only: one DomainWithControls
-    #: per chapter, in order.
-    chapters: Optional[List[DomainWithControls]] = None
-    #: Grouped procedures only: a Scope-section line per member topic with
-    #: nothing in scope.
-    scope_notes: List[str] = []
-    if mode in (MODE_BUNDLE, MODE_TOPIC):
-        domains = [(d.domain.identifier, d.domain.name) for d in ctx.domains]
-        scope = scopes.resolve_for_generation(profile, spec.name, stored_domain, domains)
-        if scope is None:
-            available = ", ".join(
-                s.key for s in scopes.scopes_for(
-                    profile, spec.name, domains,
-                    [(c.scf_id, c.domain_identifier) for c in ctx.all_controls],
-                )
-            )
-            raise PipelineError(
-                f"'{stored_domain}' is not a {mode} the {profile.display_name} profile "
-                f"produces {spec.name} documents for. Available: {available or 'none'}"
-            )
-        stored_domain = scope.key
-        if mode == MODE_BUNDLE:
-            chapters = [ctx.domain(d) for d in scope.domains if ctx.domain(d) is not None]
-        elif scope.members:
-            # A group of topics is written a chapter per member, as a bundle
-            # is written a chapter per domain.
-            chapters, scope_notes = topic_chapters(
-                scope, ctx.all_controls,
-                {d.domain.identifier: d.domain.name for d in ctx.domains},
-            )
-            if not chapters:
-                raise PipelineError(
-                    f"No controls in scope for the {scope.title} topic. Scope its "
-                    "controls before generating its procedure."
-                )
-        else:
-            selected = scope.select(ctx.all_controls)
-            if not selected:
-                raise PipelineError(
-                    f"No controls in scope for the {scope.title} topic. Scope its "
-                    "controls before generating its procedure."
-                )
-            # A topic is written by the single-call path, presented to the
-            # prompt as a domain whose principle is the topic's description.
-            bundle = DomainWithControls(
-                domain=Domain(
-                    identifier=scope.key,
-                    name=scope.title,
-                    principle=scope.description,
-                    principle_intent=(
-                        "Operational procedure drawing on: "
-                        + ", ".join(
-                            d.domain.name for d in ctx.domains
-                            if d.domain.identifier in scope.domains
-                        )
-                    ),
-                ),
-                controls=selected,
-            )
-    elif spec.domain_scoped:
-        bundle = ctx.domain(stored_domain)
-        if bundle is None:
-            # The context keys domains by identifier, but a caller may have
-            # passed the display name. Match that too rather than failing on a
-            # spelling difference.
-            bundle = next(
-                (d for d in ctx.domains if (d.domain.name or "").upper() == stored_domain),
-                None,
-            )
-        if bundle is None:
-            available = ", ".join(d.domain.identifier for d in ctx.domains)
-            raise PipelineError(
-                f"Domain '{stored_domain}' has no scoped controls. "
-                f"Available: {available or 'none'}"
-            )
-        # Canonicalise before anything persists it: the filename, the stored
-        # domain_id and the per-domain uniqueness constraint must not fork on
-        # whether the caller said "GOV" or "Governance & Risk Management".
-        stored_domain = bundle.domain.identifier
-
     existing = _existing_document(session, organization_id, spec.name, stored_domain)
     generation_version = existing.generation_version if existing else 0
-
-    # A group written for the first time starts from the procedures it
-    # supersedes, so the organisation's real steps carry forward instead of
-    # being reinvented. The seeds are stored with the chapters and handed back
-    # on every later run: they are part of each chapter's prompt, and a prompt
-    # that lost them would rewrite the chapter from nothing.
-    seeds: Dict[str, str] = {}
-    seeded_from: List[str] = []
-    if scope is not None and scope.members and chapters is not None:
-        if existing is None:
-            seeds, seeded_from = chapter_seeds(
-                scope, _predecessors(session, organization_id, spec.name, scope))
-            wanted = {ch.domain.identifier for ch in chapters}
-            seeds = {k: v for k, v in seeds.items() if k in wanted}
-            if not seeds:
-                seeded_from = []
-        else:
-            seeds = {
-                ident: entry["seed"]
-                for ident, entry in (getattr(existing, "chapter_cache", None) or {}).items()
-                if isinstance(entry, dict) and entry.get("seed")
-            }
-    if chapters is not None:
-        scope_controls = [c for ch in chapters for c in ch.controls]
-    else:
-        scope_controls = bundle.controls if bundle else ctx.all_controls
+    scope_controls = ctx.all_controls
 
     # --- 3. Generate ---------------------------------------------------------
     emit("generating", f"Generating {spec.display_name}")
-    if spec.tier == 1:
-        content, system_prompt, user_prompt, model_id, mocked = _render_tier1(spec, ctx)
-        title = spec.resolve_title()
-    elif chapters is not None:
-        related = _related_titles(profile, ctx, spec.name, stored_domain)
-        user_prompt = chaptered.fingerprint_prompt(
-            spec, ctx, scope, chapters, profile, related,
-            generation_version=generation_version,
-            existing_content=(existing.merged_content if existing else ""),
-            scope_notes=scope_notes,
-            seeds=seeds,
-        )
-        system_prompt = tier2.SYSTEM_PROMPT
-        title = chaptered.document_title(spec, scope)
-        content = model_id = None
-        mocked = False
-    elif not spec.domain_scoped:
-        # Tier 3: one organisation-level document written by a model.
-        policy_set = _related_titles(profile, ctx, spec.name, "")
-        user_prompt = tier3.build_prompt(
-            spec, ctx, policy_set,
-            generation_version=generation_version,
-            existing_content=(existing.merged_content if existing else ""),
-        )
-        system_prompt = tier2.SYSTEM_PROMPT
-        title = spec.resolve_title()
-        content = model_id = None
-        mocked = False
-    else:
-        # Build the prompt first so the fingerprint can be checked before the
-        # model is called — the prompt is deterministic, the call is not.
-        user_prompt = tier2.build_user_prompt(
-            spec, ctx, bundle,
-            generation_version=generation_version,
-            existing_content=(existing.merged_content if existing else ""),
-        )
-        system_prompt = tier2.SYSTEM_PROMPT
-        title = spec.resolve_title(bundle.domain.name)
-        content = model_id = None
-        mocked = False
+    content, system_prompt, user_prompt, model_id, mocked = _render_tier1(spec, ctx)
+    title = spec.resolve_title()
 
     fingerprint = compute_fingerprint(
         [c.to_fingerprint_dict() for c in scope_controls],
@@ -686,45 +318,6 @@ def run_generation(
         fingerprint.input_components,
     )
 
-    new_chapter_cache: Dict[str, Any] = {}
-    if spec.tier >= 2 and chapters is not None:
-        bundled = chaptered.generate_bundle(
-            spec, ctx, scope, chapters, profile, related,
-            generation_version=generation_version,
-            existing_content=(existing.merged_content if existing else ""),
-            change_note=_change_note(change_reasons),
-            # A forced regeneration rewrites every chapter; otherwise chapters
-            # whose prompt is unchanged are reused.
-            chapter_cache=(
-                None if force or existing is None
-                else (getattr(existing, "chapter_cache", None) or {})
-            ),
-            progress=progress,
-            scope_notes=scope_notes,
-            seeds=seeds,
-        )
-        content, model_id, mocked = bundled.content, bundled.model_id, bundled.mocked
-        new_chapter_cache = bundled.chapter_cache
-    elif spec.tier >= 2 and not spec.domain_scoped:
-        output = tier3.generate(
-            spec, ctx, policy_set,
-            generation_version=generation_version,
-            existing_content=(existing.merged_content if existing else ""),
-            change_note=_change_note(change_reasons),
-        )
-        content, model_id, mocked = output.content, output.model_id, output.mocked
-    elif spec.tier >= 2:
-        output = tier2.generate_document(
-            spec, ctx, bundle,
-            generation_version=generation_version,
-            existing_content=(existing.merged_content if existing else ""),
-            # Deliberately NOT passed to the fingerprint's prompt above: that
-            # one must stay a pure function of the inputs, or every run would
-            # hash a prompt describing the previous run.
-            change_note=_change_note(change_reasons),
-        )
-        content, model_id, mocked = output.content, output.model_id, output.mocked
-
     # Trailing whitespace only. The document is the organisation's policy and
     # carries nothing about this platform's own licensing position -- that
     # acknowledgement is made once, when an administrator enables the module.
@@ -732,8 +325,7 @@ def run_generation(
 
     # The generated layer is what gets checked, not the merged document: a
     # human is entitled to cite whatever they like in their own edit, and
-    # attributing that to the generator would make the signal noise. This
-    # catches the model reaching past the controls it was given.
+    # attributing that to the generator would make the signal noise.
     out_of_scope = find_out_of_scope_citations(
         content, (c.scf_id for c in ctx.all_controls)
     )
@@ -811,10 +403,7 @@ def run_generation(
             actor_user_id=user_id,
             actor_email=user_email,
             trigger="generation",
-            reason=(
-                "Document generated; seeded from " + ", ".join(seeded_from)
-                if seeded_from else "Document generated"
-            ),
+            reason="Document generated",
         ))
         action = "created"
     else:
@@ -837,11 +426,8 @@ def run_generation(
             document.lifecycle_status = next_status
 
     document.title = title
-    document.scope_domains = (
-        list(scope.domains) if scope is not None
-        else ([stored_domain] if spec.domain_scoped else [])
-    )
-    document.chapter_cache = new_chapter_cache
+    document.scope_domains = []
+    document.chapter_cache = {}
     document.merged_content = merged_content
     document.input_fingerprint = fingerprint.input_fingerprint
     document.input_components = fingerprint.input_components.to_dict()
@@ -872,7 +458,6 @@ def run_generation(
             counts,
             len(scope_controls),
             existing is None,
-            seeded_from,
         ),
     ))
 

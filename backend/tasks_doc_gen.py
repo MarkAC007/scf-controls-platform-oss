@@ -297,7 +297,7 @@ def generate_documents_task(
 
     Args:
         organization_id: Resolved from membership by the API before enqueue.
-        requests: ``[{"generator": "policy", "domain_id": "IAC"}, ...]``.
+        requests: ``[{"generator": "soa", "domain_id": None}, ...]``.
         user_id, user_email: Recorded on documents and transitions.
         force: Bypass the fingerprint skip.
 

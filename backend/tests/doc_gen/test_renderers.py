@@ -23,12 +23,7 @@ from services.doc_gen.renderer import (
     safe_filename,
 )
 from services.doc_gen.tier1 import _cell, render_soa, status_label
-from services.doc_gen.tier2 import (
-    build_user_prompt,
-    compute_doc_version,
-    extract_change_history,
-    is_mock_mode,
-)
+from services.doc_gen.versioning import compute_doc_version
 
 
 def _control(scf_id, name, status="implemented", **kw):
@@ -139,43 +134,8 @@ def test_soa_renders_valid_table_rows(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Tier 2 prompt assembly
+# Document version labels
 # ---------------------------------------------------------------------------
-
-
-def test_prompt_is_deterministic(ctx):
-    spec = get_generator("policy")
-    bundle = ctx.domains[0]
-    assert build_user_prompt(spec, ctx, bundle) == build_user_prompt(spec, ctx, bundle)
-
-
-def test_prompt_carries_the_control_data(ctx):
-    prompt = build_user_prompt(get_generator("policy"), ctx, ctx.domains[0])
-    assert "AAA-01" in prompt
-    assert "First Control" in prompt
-
-
-def test_prompt_carries_assessment_objectives(ctx):
-    ctx.domains[0].controls[0].assessment_objectives = [
-        {"ao_id": "AAA-01-A1", "objective_text": "Verify the thing."}
-    ]
-    prompt = build_user_prompt(get_generator("policy"), ctx, ctx.domains[0])
-    assert "Verify the thing." in prompt
-
-
-def test_prompt_leaves_no_unfilled_placeholders(ctx):
-    """An unfilled {placeholder} would reach the model verbatim."""
-    import re
-    prompt = build_user_prompt(get_generator("policy"), ctx, ctx.domains[0])
-    assert not re.search(r"\{[a-z_]+\}", prompt)
-
-
-@pytest.mark.parametrize("generator", ["policy", "procedure", "standard"])
-def test_every_tier_2_prompt_fills_cleanly(ctx, generator):
-    import re
-    prompt = build_user_prompt(get_generator(generator), ctx, ctx.domains[0])
-    assert not re.search(r"\{[a-z_]+\}", prompt)
-    assert "Acme Holdings" in prompt
 
 
 def test_document_version_starts_at_one_point_zero():
@@ -186,90 +146,6 @@ def test_document_version_starts_at_one_point_zero():
 def test_document_version_increments_with_generation():
     assert compute_doc_version(1) == "1.1"
     assert compute_doc_version(7) == "1.7"
-
-
-# ---------------------------------------------------------------------------
-# Change history preservation
-# ---------------------------------------------------------------------------
-
-
-EXISTING = """## Document Control
-
-| Field | Value |
-|-------|-------|
-| **Version** | 1.2 |
-
-### Change History
-
-| Version | Date | Author | Description of Changes |
-|---------|------|--------|------------------------|
-| 1.0 | 2026-01-01 | CISO function | Initial issue |
-| 1.1 | 2026-04-01 | CISO function | Annual review |
-
-## Purpose
-
-Text.
-"""
-
-
-def test_change_history_rows_are_recovered():
-    """A regenerated ISMS document whose revision history restarts at 1.0
-    looks like a record while asserting something false."""
-    history = extract_change_history(EXISTING)
-    assert "| 1.0 |" in history
-    assert "| 1.1 |" in history
-
-
-def test_change_history_excludes_the_header_and_separator():
-    history = extract_change_history(EXISTING)
-    assert "Description of Changes" not in history
-    assert "|---" not in history
-
-
-def test_change_history_stops_at_the_next_section():
-    assert "Purpose" not in extract_change_history(EXISTING)
-
-
-def test_change_history_of_a_document_without_one_is_empty():
-    assert extract_change_history("## Purpose\n\nText.") == ""
-    assert extract_change_history("") == ""
-
-
-def test_first_generation_prompt_asks_for_a_single_history_row(ctx):
-    prompt = build_user_prompt(get_generator("policy"), ctx, ctx.domains[0])
-    assert "Initial issue" in prompt
-
-
-def test_regeneration_prompt_asks_to_carry_history_forward(ctx):
-    prompt = build_user_prompt(
-        get_generator("policy"), ctx, ctx.domains[0],
-        generation_version=2, existing_content=EXISTING,
-    )
-    assert "VERBATIM" in prompt
-    assert "| 1.1 |" in prompt
-
-
-# ---------------------------------------------------------------------------
-# Mock mode
-# ---------------------------------------------------------------------------
-
-
-def test_mock_mode_when_no_api_key(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("DOC_GEN_AI_MOCK", raising=False)
-    assert is_mock_mode() is True
-
-
-def test_mock_mode_can_be_forced_with_a_key_present(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    monkeypatch.setenv("DOC_GEN_AI_MOCK", "1")
-    assert is_mock_mode() is True
-
-
-def test_live_mode_with_a_key_and_no_flag(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    monkeypatch.delenv("DOC_GEN_AI_MOCK", raising=False)
-    assert is_mock_mode() is False
 
 
 # ---------------------------------------------------------------------------

@@ -43,13 +43,6 @@ export interface GeneratorInfo {
   description: string
 }
 
-/** A domain the org can generate a domain-scoped document for. */
-export interface GeneratableDomain {
-  identifier: string
-  name: string
-  control_count: number
-}
-
 export interface DocumentSummary {
   id: string
   generator_name: string
@@ -104,84 +97,7 @@ export interface PreviewScope {
   title: string
 }
 
-export interface PreviewProcedure extends PreviewScope {
-  document_id?: string | null
-  lifecycle_status?: string | null
-  /** Superseded entries: the target structure's procedures that take over. */
-  replaced_by: PreviewScope[]
-  /** Created entries: stored procedures whose text the first draft starts from. */
-  seeded_from: PreviewScope[]
-  /** Kept entries: superseded today, current again under the target. */
-  restored: boolean
-}
-
-/** What switching to another document structure does to stored documents. */
-export interface ProfilePreview {
-  current: PreviewScope
-  target: PreviewScope
-  procedures: {
-    superseded: PreviewProcedure[]
-    created: PreviewProcedure[]
-    kept: PreviewProcedure[]
-  }
-  counts: Record<string, { superseded: number; signed_off: number }>
-  superseded_total: number
-  signed_off_total: number
-}
-
 export type ScopeKind = 'domain' | 'bundle' | 'topic'
-export type ScopeMode = ScopeKind | 'none'
-
-/** One document a profiled generator can produce under the current profile. */
-export interface ScopeOption {
-  key: string
-  kind: ScopeKind
-  title: string
-  domains: string[]
-  control_count: number
-  /** A grouped procedure's member topic keys; empty or absent otherwise. */
-  topics?: string[]
-}
-
-export interface DocumentScopes {
-  profile: string
-  fold_standards: boolean
-  generators: Record<string, { mode: ScopeMode; scopes: ScopeOption[] }>
-}
-
-/** One document under the current profile and the in-scope controls it covers. */
-export interface MapScope {
-  key: string
-  kind: string
-  title: string
-  domains: string[]
-  controls: string[]
-}
-
-/**
- * Where every in-scope control lands under the organisation's document
- * profile — the answer to "which document is this control in?".
- */
-export interface DocumentMap {
-  profile: string
-  profile_display_name: string
-  fold_standards: boolean
-  domains: { identifier: string; name: string; control_count: number }[]
-  controls: { scf_id: string; name: string; domain: string }[]
-  generators: Record<string, { display_name: string; mode: ScopeMode; scopes: MapScope[] }>
-}
-
-export interface DocumentProfile {
-  name: string
-  display_name: string
-  description: string
-  recommended_for: string
-  generators: Record<string, ScopeMode>
-  fold_standards: boolean
-  bundles: { key: string; title: string; domains: string[] }[]
-  /** The procedures the structure produces in topic mode. */
-  topics?: { key: string; title: string; topics: string[] }[]
-}
 
 export interface DocumentSection {
   section_id: string
@@ -297,6 +213,7 @@ export interface DocumentDetail extends DocumentSummary {
 
 export interface DocGenSettings {
   enabled: boolean
+  /** Read only: AI-written generators were removed and cannot be enabled. */
   derivative_generators_enabled: boolean
   licence_acknowledged: boolean
   licence_acknowledged_at: string | null
@@ -305,9 +222,11 @@ export interface DocGenSettings {
   daily_generation_limit: number
   platform_disabled: boolean
   acknowledgement_text: string
-  /** Optional: an older backend omits both and is treated as granular. */
+  /**
+   * Read only. The document structure grouped the removed AI-written
+   * documents; it can no longer be changed.
+   */
   document_profile?: string
-  profiles?: DocumentProfile[]
   /** #1405: a preparer may approve and publish their own document. */
   allow_self_approval?: boolean
 }
@@ -516,40 +435,15 @@ export async function listGenerators(orgId: string): Promise<GeneratorInfo[]> {
   return docFetch(`/organizations/${orgId}/documents/generators`)
 }
 
-/**
- * Domains with at least one in-scope control. The generate panel needs this to
- * offer the domain-scoped (Tier 2) generators — without it the picker is empty
- * and no policy, procedure or standard can be started from the UI.
- */
-export async function listGeneratableDomains(orgId: string): Promise<GeneratableDomain[]> {
-  return docFetch(`/organizations/${orgId}/documents/domains`)
-}
-
-export async function listDocumentScopes(orgId: string): Promise<DocumentScopes> {
-  return docFetch(`/organizations/${orgId}/documents/scopes`)
-}
-
-export async function getDocumentMap(orgId: string): Promise<DocumentMap> {
-  return docFetch(`/organizations/${orgId}/documents/map`)
-}
-
 export async function getDocGenSettings(orgId: string): Promise<DocGenSettings> {
   return docFetch(`/organizations/${orgId}/documents/settings`)
-}
-
-export async function getProfilePreview(orgId: string, profile: string): Promise<ProfilePreview> {
-  return docFetch(
-    `/organizations/${orgId}/documents/profile-preview?profile=${encodeURIComponent(profile)}`,
-  )
 }
 
 export async function updateDocGenSettings(
   orgId: string,
   payload: {
     enabled?: boolean
-    derivative_generators_enabled?: boolean
     acknowledge_licence?: boolean
-    document_profile?: string
     allow_self_approval?: boolean
   }
 ): Promise<DocGenSettings> {

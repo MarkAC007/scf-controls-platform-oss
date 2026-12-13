@@ -56,6 +56,7 @@ from services.evidence_document_snapshots import (
 from services.doc_gen import lifecycle, scopes, signoff
 from services.doc_gen.licence import (
     ACKNOWLEDGEMENT_TEXT,
+    DERIVATIVE_REMOVED_MESSAGE,
     LICENCE_TEXT_VERSION,
     platform_kill_switch_engaged,
 )
@@ -63,7 +64,7 @@ from services.doc_gen.registry import GeneratorNotFound, all_generators, get_gen
 from services.doc_gen.renderer import export_markdown, render_pdf, safe_filename
 from services.doc_gen.section_parser import section_body_from_markdown
 from services.doc_gen.staleness import NOT_STALE, Staleness, assess_documents
-from services.doc_gen.tier2 import display_doc_version
+from services.doc_gen.versioning import display_doc_version
 
 logger = logging.getLogger(__name__)
 
@@ -85,141 +86,9 @@ class GeneratorInfo(BaseModel):
     description: str
 
 
-class DomainOption(BaseModel):
-    """A domain the organisation can actually generate a domain-scoped document for.
-
-    The list is derived from the same name-to-identifier mapping the generator
-    itself uses (``services.doc_gen.context`` groups controls by the catalog
-    domain's ``identifier``, looked up from the control's ``scf_domain`` name).
-    Deriving it any other way -- from the SCF ID prefix, say -- would let the
-    picker offer a domain the generator then finds empty.
-    """
-
-    identifier: str
-    name: str
-    control_count: int
-
-
-class ScopeOption(BaseModel):
-    """One document a profiled generator can produce: a domain, bundle or topic."""
-
-    key: str
-    kind: str
-    title: str
-    domains: List[str]
-    control_count: int
-    #: A grouped procedure's member topic keys; empty for anything else.
-    topics: List[str] = []
-
-
-class GeneratorScopes(BaseModel):
-    #: domain | bundle | topic | none (see bundles.yaml)
-    mode: str
-    scopes: List[ScopeOption]
-
-
-class ScopesResponse(BaseModel):
-    profile: str
-    fold_standards: bool
-    generators: Dict[str, GeneratorScopes]
-
-
-class MapDomain(BaseModel):
-    identifier: str
-    name: str
-    control_count: int
-
-
-class MapControl(BaseModel):
-    scf_id: str
-    name: str
-    domain: str
-
-
-class MapScope(BaseModel):
-    key: str
-    kind: str
-    title: str
-    domains: List[str]
-    #: The in-scope controls this document covers, exactly. Topic procedures
-    #: take named control families, so a domain prefix is not enough to say.
-    controls: List[str]
-
-
-class MapGenerator(BaseModel):
-    display_name: str
-    mode: str
-    scopes: List[MapScope]
-
-
-class DocumentMapResponse(BaseModel):
-    """Which document each in-scope control lands in, under the current profile."""
-
-    profile: str
-    profile_display_name: str
-    fold_standards: bool
-    domains: List[MapDomain]
-    controls: List[MapControl]
-    generators: Dict[str, MapGenerator]
-
-
-class ProfileInfo(BaseModel):
-    name: str
-    display_name: str
-    description: str
-    recommended_for: str
-    generators: Dict[str, str]
-    fold_standards: bool
-    bundles: List[Dict[str, Any]]
-    #: The procedures the profile produces in topic mode; empty otherwise.
-    topics: List[Dict[str, Any]] = []
-
-
-class PreviewScope(BaseModel):
-    key: str
-    title: str
-
-
-class PreviewProcedure(BaseModel):
-    key: str
-    title: str
-    #: Set when the organisation has a stored document under this key.
-    document_id: Optional[str] = None
-    lifecycle_status: Optional[str] = None
-    #: Superseded entries: the target structure's procedures that take over.
-    replaced_by: List[PreviewScope] = []
-    #: Created entries: stored procedures whose text the first draft starts from.
-    seeded_from: List[PreviewScope] = []
-    #: Kept entries: superseded today, current again under the target.
-    restored: bool = False
-
-
-class PreviewProcedures(BaseModel):
-    superseded: List[PreviewProcedure] = []
-    created: List[PreviewProcedure] = []
-    kept: List[PreviewProcedure] = []
-
-
-class PreviewCount(BaseModel):
-    #: Current documents the switch would supersede, and how many of those
-    #: are approved or published.
-    superseded: int = 0
-    signed_off: int = 0
-
-
-class ProfilePreviewResponse(BaseModel):
-    current: PreviewScope
-    target: PreviewScope
-    procedures: PreviewProcedures
-    counts: Dict[str, PreviewCount]
-    superseded_total: int = 0
-    signed_off_total: int = 0
-
-
 class GenerationRequestItem(BaseModel):
     generator: str
-    #: The scope key: a domain ("IAC"), bundle ("B-ACCESS") or topic
-    #: ("T-INCIDENT"), as listed by GET .../documents/scopes.
+    #: Accepted for older callers. No remaining generator is domain-scoped.
     domain_id: Optional[str] = None
 
 
@@ -389,15 +258,23 @@ class SettingsOut(BaseModel):
     daily_generation_limit: int
     platform_disabled: bool
     acknowledgement_text: str
+    #: The stored profile. Profiles only grouped the removed AI-written
+    #: documents; reported so superseded flags on those documents still make
+    #: sense, and no longer changeable.
     document_profile: str = "granular"
-    profiles: List[ProfileInfo] = []
+    #: Always empty: there is nothing left to choose between.
+    profiles: List[Dict[str, Any]] = []
     allow_self_approval: bool = False
 
 
 class SettingsUpdate(BaseModel):
     enabled: Optional[bool] = None
+    #: Only ``false`` is accepted. AI-written generation was removed; ``true``
+    #: is answered 422.
     derivative_generators_enabled: Optional[bool] = None
     acknowledge_licence: bool = False
+    #: Refused with 422 when set: profiles only grouped the removed AI-written
+    #: documents.
     document_profile: Optional[str] = None
     allow_self_approval: Optional[bool] = None
 
@@ -660,22 +537,6 @@ def _profile_of(settings: Optional[DocGenSettings]) -> "scopes.Profile":
     return scopes.get_profile(settings.document_profile if settings else None)
 
 
-def _profile_infos() -> List[ProfileInfo]:
-    out = []
-    for name in scopes.profile_names():
-        p = scopes.get_profile(name)
-        out.append(ProfileInfo(
-            name=p.name, display_name=p.display_name, description=p.description,
-            recommended_for=p.recommended_for, generators=dict(p.generators),
-            fold_standards=p.fold_standards,
-            bundles=[{"key": b.key, "title": b.title, "domains": list(b.domains)}
-                     for b in p.bundles],
-            topics=[{"key": t.key, "title": t.title, "topics": [m.key for m in t.members]}
-                    for t in p.topics],
-        ))
-    return out
-
-
 async def _get_settings(db: AsyncSession, organization_id: UUID) -> Optional[DocGenSettings]:
     return (await db.execute(
         select(DocGenSettings).where(DocGenSettings.organization_id == organization_id)
@@ -692,7 +553,7 @@ async def list_generators(
     org_id: UUID,
     membership: OrgMembership = Depends(require_org_role("viewer")),
 ):
-    """List available generators and their derivation classification."""
+    """List the available generators. All are Tier 1 and non-derivative."""
     return [
         GeneratorInfo(
             name=g.name, display_name=g.display_name, tier=g.tier,
@@ -701,267 +562,6 @@ async def list_generators(
         )
         for g in all_generators()
     ]
-
-
-@router.get(
-    "/organizations/{org_id}/documents/domains",
-    response_model=List[DomainOption],
-)
-async def list_generatable_domains(
-    org_id: UUID,
-    membership: OrgMembership = Depends(require_org_role("viewer")),
-    db: AsyncSession = Depends(get_db),
-):
-    """Domains that have at least one in-scope control.
-
-    The generate panel needs this to offer domain-scoped generators. Without it
-    the picker has nothing to show and Tier 2 generation cannot be started from
-    the UI at all.
-    """
-    from catalog_models import SCFCatalogControl, SCFCatalogDomain
-    from models import ScopedControl
-
-    result = await db.execute(
-        select(
-            SCFCatalogDomain.identifier,
-            SCFCatalogDomain.name,
-            func.count(ScopedControl.id),
-        )
-        .select_from(ScopedControl)
-        .join(SCFCatalogControl, SCFCatalogControl.scf_id == ScopedControl.scf_id)
-        .join(SCFCatalogDomain, SCFCatalogDomain.name == SCFCatalogControl.scf_domain)
-        .where(ScopedControl.organization_id == membership.organization_id)
-        .where(ScopedControl.selected.is_(True))
-        .group_by(SCFCatalogDomain.identifier, SCFCatalogDomain.name, SCFCatalogDomain.order)
-        .order_by(SCFCatalogDomain.order)
-    )
-    return [
-        DomainOption(identifier=identifier, name=name, control_count=count)
-        for identifier, name, count in result.all()
-    ]
-
-
-async def _scoped_controls(db: AsyncSession, organization_id):
-    """The organisation's selected controls with their domains, in catalog order.
-
-    Returns ``(rows, domains, pairs)``: rows of ``(scf_id, domain identifier,
-    domain name, control name)``, the distinct ``(identifier, name)`` domains
-    in order, and the ``(scf_id, identifier)`` pairs ``scopes`` works on.
-    """
-    from catalog_models import SCFCatalogControl, SCFCatalogDomain
-    from models import ScopedControl
-
-    rows = (await db.execute(
-        select(ScopedControl.scf_id, SCFCatalogDomain.identifier, SCFCatalogDomain.name,
-               SCFCatalogControl.control_name)
-        .select_from(ScopedControl)
-        .join(SCFCatalogControl, SCFCatalogControl.scf_id == ScopedControl.scf_id)
-        .join(SCFCatalogDomain, SCFCatalogDomain.name == SCFCatalogControl.scf_domain)
-        .where(ScopedControl.organization_id == organization_id)
-        .where(ScopedControl.selected.is_(True))
-        .order_by(SCFCatalogDomain.order, ScopedControl.scf_id)
-    )).all()
-    domains: List[tuple] = []
-    for _, ident, name, _ in rows:
-        if (ident, name) not in domains:
-            domains.append((ident, name))
-    pairs = [(scf_id, ident) for scf_id, ident, _, _ in rows]
-    return rows, domains, pairs
-
-
-def build_profile_preview(
-    current: "scopes.Profile",
-    target: "scopes.Profile",
-    documents: List[Any],
-    domains: List[tuple],
-    pairs: List[tuple],
-) -> ProfilePreviewResponse:
-    """What switching from ``current`` to ``target`` does to stored documents.
-
-    Pure: ``documents`` need only ``id``, ``generator_name``, ``domain_id``,
-    ``title`` and ``lifecycle_status``. Nothing is written; the switch itself
-    stays a settings write and supersession stays a read-time flag.
-    """
-    def in_scope(profile, name):
-        return [
-            s for s in scopes.scopes_for(profile, name, domains, pairs)
-            if any(s.includes(scf_id, ident) for scf_id, ident in pairs)
-        ]
-
-    def label(scope) -> PreviewScope:
-        return PreviewScope(key=scope.key, title=scope.document_title or scope.title)
-
-    counts: Dict[str, PreviewCount] = {}
-    for name in scopes.PROFILED_GENERATORS:
-        count = PreviewCount()
-        for d in documents:
-            if d.generator_name != name:
-                continue
-            key = d.domain_id or ""
-            if scopes.is_current(current, name, key) and not scopes.is_current(target, name, key):
-                count.superseded += 1
-                if d.lifecycle_status in (lifecycle.STATUS_APPROVED, lifecycle.STATUS_PUBLISHED):
-                    count.signed_off += 1
-        counts[name] = count
-
-    name = "procedure"
-    target_scopes = in_scope(target, name)
-    target_keys = {s.key for s in target_scopes}
-    stored = {
-        (d.domain_id or "").upper(): d for d in documents if d.generator_name == name
-    }
-    out = PreviewProcedures()
-    for key, d in stored.items():
-        now = scopes.is_current(current, name, key)
-        then = scopes.is_current(target, name, key)
-        entry = PreviewProcedure(
-            key=key, title=d.title, document_id=str(d.id),
-            lifecycle_status=d.lifecycle_status,
-        )
-        if then:
-            entry.restored = not now
-            out.kept.append(entry)
-        elif now:
-            entry.replaced_by = [
-                label(s) for s in scopes.covering(target, name, key)
-                if s.key in target_keys
-            ]
-            out.superseded.append(entry)
-    for scope in target_scopes:
-        if scope.key in stored:
-            continue
-        out.created.append(PreviewProcedure(
-            key=scope.key, title=scope.document_title or scope.title,
-            seeded_from=[
-                PreviewScope(key=m.key, title=stored[m.key].title)
-                for m in scopes.descendants(scope) if m.key in stored
-            ],
-        ))
-    order = [s.key for s in target_scopes]
-    out.kept.sort(key=lambda e: order.index(e.key) if e.key in order else len(order))
-    out.superseded.sort(key=lambda e: e.title)
-    return ProfilePreviewResponse(
-        current=PreviewScope(key=current.name, title=current.display_name),
-        target=PreviewScope(key=target.name, title=target.display_name),
-        procedures=out,
-        counts=counts,
-        superseded_total=sum(c.superseded for c in counts.values()),
-        signed_off_total=sum(c.signed_off for c in counts.values()),
-    )
-
-
-@router.get(
-    "/organizations/{org_id}/documents/profile-preview",
-    response_model=ProfilePreviewResponse,
-)
-async def preview_profile_switch(
-    org_id: UUID,
-    profile: str = Query(..., description="The document structure to preview switching to"),
-    membership: OrgMembership = Depends(require_org_role("viewer")),
-    db: AsyncSession = Depends(get_db),
-):
-    """What a switch to ``profile`` would supersede, create and keep.
-
-    Read-only. The settings card shows this before the switch is confirmed.
-    """
-    if profile not in scopes.profile_names():
-        raise HTTPException(status_code=422, detail=f"Unknown document profile: {profile}")
-    _, domains, pairs = await _scoped_controls(db, membership.organization_id)
-    documents = (await db.execute(
-        select(GeneratedDocument).where(
-            GeneratedDocument.organization_id == membership.organization_id,
-            GeneratedDocument.generator_name.in_(scopes.PROFILED_GENERATORS),
-        )
-    )).scalars().all()
-    current = _profile_of(await _get_settings(db, membership.organization_id))
-    return build_profile_preview(
-        current, scopes.get_profile(profile), list(documents), domains, pairs,
-    )
-
-
-@router.get("/organizations/{org_id}/documents/scopes", response_model=ScopesResponse)
-async def list_scopes(
-    org_id: UUID,
-    membership: OrgMembership = Depends(require_org_role("viewer")),
-    db: AsyncSession = Depends(get_db),
-):
-    """What each profiled generator can produce under the organisation's profile.
-
-    Only scopes with at least one in-scope control are listed, each with its
-    control count, so the generate panel never offers an empty document.
-    """
-    rows, domains, pairs = await _scoped_controls(db, membership.organization_id)
-
-    profile = _profile_of(await _get_settings(db, membership.organization_id))
-    generators: Dict[str, GeneratorScopes] = {}
-    for name in scopes.PROFILED_GENERATORS:
-        options = []
-        for scope in scopes.scopes_for(profile, name, domains, pairs):
-            count = sum(1 for scf_id, ident in pairs if scope.includes(scf_id, ident))
-            if count:
-                options.append(ScopeOption(
-                    key=scope.key, kind=scope.kind,
-                    title=scope.document_title or scope.title,
-                    domains=list(scope.domains), control_count=count,
-                    topics=[m.key for m in scope.members],
-                ))
-        generators[name] = GeneratorScopes(
-            mode=profile.mode_for(name) or scopes.MODE_NONE, scopes=options,
-        )
-    return ScopesResponse(
-        profile=profile.name, fold_standards=profile.fold_standards,
-        generators=generators,
-    )
-
-
-@router.get("/organizations/{org_id}/documents/map", response_model=DocumentMapResponse)
-async def document_map(
-    org_id: UUID,
-    membership: OrgMembership = Depends(require_org_role("viewer")),
-    db: AsyncSession = Depends(get_db),
-):
-    """Every in-scope control and the policy, standard and procedure it lands in.
-
-    Answers "which document is this control in?" under the organisation's
-    document profile. Read-only; the same computation as ``/documents/scopes``
-    with the membership spelled out per control.
-    """
-    rows, domains, pairs = await _scoped_controls(db, membership.organization_id)
-    profile = _profile_of(await _get_settings(db, membership.organization_id))
-
-    generators: Dict[str, MapGenerator] = {}
-    for name in scopes.PROFILED_GENERATORS:
-        options = []
-        for scope in scopes.scopes_for(profile, name, domains, pairs):
-            members = [scf_id for scf_id, ident in pairs if scope.includes(scf_id, ident)]
-            if members:
-                # The domains this document actually draws on: a bundle names
-                # every domain it could hold, most of which may be out of scope.
-                drawn = {ident for scf_id, ident in pairs if scope.includes(scf_id, ident)}
-                options.append(MapScope(
-                    key=scope.key, kind=scope.kind,
-                    title=scope.document_title or scope.title,
-                    domains=[i for i, _ in domains if i in drawn], controls=members,
-                ))
-        try:
-            display_name = get_generator(name).display_name
-        except GeneratorNotFound:
-            display_name = name.title()
-        generators[name] = MapGenerator(
-            display_name=display_name,
-            mode=profile.mode_for(name) or scopes.MODE_NONE, scopes=options,
-        )
-
-    counts: Dict[str, int] = {}
-    for _, ident in pairs:
-        counts[ident] = counts.get(ident, 0) + 1
-    return DocumentMapResponse(
-        profile=profile.name, profile_display_name=profile.display_name,
-        fold_standards=profile.fold_standards,
-        domains=[MapDomain(identifier=i, name=n, control_count=counts.get(i, 0)) for i, n in domains],
-        controls=[MapControl(scf_id=c, name=cn, domain=i) for c, i, _, cn in rows],
-        generators=generators,
-    )
 
 
 @router.get("/organizations/{org_id}/documents/settings", response_model=SettingsOut)
@@ -985,7 +585,7 @@ async def get_settings(
         platform_disabled=platform_kill_switch_engaged(),
         acknowledgement_text=ACKNOWLEDGEMENT_TEXT,
         document_profile=_profile_of(settings).name,
-        profiles=_profile_infos(),
+        profiles=[],
         allow_self_approval=bool(settings and settings.allow_self_approval),
     )
 
@@ -1007,7 +607,22 @@ async def update_settings(
     Disabling never clears the acknowledgement or deletes documents. Turning
     the feature off does not un-derive work that has already been produced, and
     the record of who accepted that is the part most worth keeping.
+
+    AI-written (derivative) generation was removed to comply with the SCF
+    licence: ``derivative_generators_enabled: true`` and any
+    ``document_profile`` are refused with 422 before anything is written.
     """
+    if payload.derivative_generators_enabled:
+        raise HTTPException(status_code=422, detail=DERIVATIVE_REMOVED_MESSAGE)
+    if payload.document_profile is not None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Document profiles grouped the AI-written documents, which were "
+                "removed to comply with the SCF licence. There is no profile to choose."
+            ),
+        )
+
     settings = await _get_settings(db, membership.organization_id)
     if settings is None:
         settings = DocGenSettings(organization_id=membership.organization_id)
@@ -1051,30 +666,11 @@ async def update_settings(
             settings.disabled_at = now
         settings.enabled = payload.enabled
 
-    if payload.derivative_generators_enabled is not None:
-        if payload.derivative_generators_enabled and not settings.enabled:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Enable document generation before enabling AI-augmented "
-                    "generators."
-                ),
-            )
-        settings.derivative_generators_enabled = payload.derivative_generators_enabled
-
-    if payload.document_profile is not None:
-        if payload.document_profile not in scopes.profile_names():
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Unknown document profile '{payload.document_profile}'. "
-                    f"Available: {', '.join(scopes.profile_names())}"
-                ),
-            )
-        # Switching profile deletes nothing. Documents produced under the old
-        # profile are reported as superseded and stay readable and exportable;
-        # purging them would destroy an organisation's approved ISMS.
-        settings.document_profile = payload.document_profile
+    if payload.derivative_generators_enabled is False:
+        # Turning it off is still accepted, so a row left on from before can
+        # be cleared. The column is kept so no data is dropped; generation
+        # ignores it either way.
+        settings.derivative_generators_enabled = False
 
     if payload.allow_self_approval is not None:
         # #1405. Recorded in the audit row below like every other switch here.
@@ -1127,26 +723,14 @@ async def generate(
     from services.doc_gen.licence import check_generation_allowed
 
     settings = await _get_settings(db, membership.organization_id)
-    profile = _profile_of(settings)
 
     for item in payload.requests:
+        # A removed AI-written generator is simply unknown here: the registry
+        # no longer holds it, so this is a 400 whatever the settings say.
         try:
             spec = get_generator(item.generator)
         except GeneratorNotFound as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if spec.domain_scoped and not item.domain_id:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Generator '{spec.name}' requires a domain, bundle or topic.",
-            )
-        if profile.mode_for(spec.name) == scopes.MODE_NONE:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"The {profile.display_name} profile does not produce a separate "
-                    f"{spec.name}; its requirements are part of each policy."
-                ),
-            )
         permission = check_generation_allowed(
             settings, tier=spec.tier, is_derivative=spec.is_derivative
         )

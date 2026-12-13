@@ -20,6 +20,10 @@ import { getScopedControl, getEvidenceTracking } from '../../data/scopingService
 import { evidenceOwnerLabel, evidenceOwnerUserId } from '../../data/userDisplay'
 import { ContractorBadge } from '../ContractorBadge'
 import { AssessmentReviewQueueCard } from './AssessmentReviewQueueCard'
+import {
+  AI_ASSESSMENT_SWITCHED_OFF_NOTE,
+  useAiEvidenceAssessmentEnabled,
+} from '../../hooks/useAiEvidenceAssessmentEnabled'
 import { useOrgMemberTypes } from '../../hooks/useOrgMemberTypes'
 import { frequencyLabel } from '../../data/frequencyVocabulary'
 import {
@@ -238,6 +242,8 @@ function AssessmentSummaryCard({ organizationId }: { organizationId: string }) {
   const [summary, setSummary] = useState<EvidenceWindowAssessmentSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshLoading, setRefreshLoading] = useState(false)
+  // Off by default on the backend: no nightly run and no manual refresh.
+  const aiAssessmentOff = useAiEvidenceAssessmentEnabled() === false
   const [refreshMessage, setRefreshMessage] = useState<string | null>(null)
   // Why items were skipped, grouped by reason (#788). The endpoint has always
   // returned `skipped_detail`; the UI used to read only the counts, so a
@@ -341,18 +347,24 @@ function AssessmentSummaryCard({ organizationId }: { organizationId: string }) {
         </>
       ) : (
         <div className="ai-assessment-empty">
-          No windowed assessments yet. The nightly job runs at 04:00 UTC.
+          {aiAssessmentOff
+            ? 'No windowed assessments yet.'
+            : 'No windowed assessments yet. The nightly job runs at 04:00 UTC.'}
         </div>
       )}
 
       <div style={{ marginTop: 8 }}>
-        <button
-          className="ai-assessment-bulk-btn"
-          onClick={handleRefresh}
-          disabled={refreshLoading}
-        >
-          {refreshLoading ? 'Queuing...' : 'Reassess Stale Windows'}
-        </button>
+        {aiAssessmentOff ? (
+          <span className="edt-refresh-message">{AI_ASSESSMENT_SWITCHED_OFF_NOTE}</span>
+        ) : (
+          <button
+            className="ai-assessment-bulk-btn"
+            onClick={handleRefresh}
+            disabled={refreshLoading}
+          >
+            {refreshLoading ? 'Queuing...' : 'Reassess Stale Windows'}
+          </button>
+        )}
         {refreshMessage && (
           <span className="edt-refresh-message">{refreshMessage}</span>
         )}

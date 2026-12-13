@@ -3,10 +3,10 @@
   "tool": "osv",
   "scanner": "OSV-Scanner",
   "version": "2.7.0",
-  "commit": "4a6147f094c073aabadea3d1138173088eec1250",
+  "commit": "e9a7d799b9f352664b6759fd36120edc6d397f12",
   "workflow": "CI",
   "job": "OSV Scan",
-  "run_id": 48169684946,
+  "run_id": 49094623456,
   "run_attempt": 1,
   "event": "push",
   "job_conclusion": "success",
@@ -22,7 +22,7 @@
   "counts": {
     "critical": 0,
     "high": 0,
-    "medium": 0,
+    "medium": 3,
     "low": 1,
     "unrated": 0
   },

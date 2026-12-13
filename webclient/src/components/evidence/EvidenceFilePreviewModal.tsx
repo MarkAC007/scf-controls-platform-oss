@@ -9,6 +9,10 @@ import {
   type EvidenceFileStructuredPreview,
 } from '../../data/apiClient'
 import { useAssessmentPolling } from '../../hooks/useAssessmentPolling'
+import {
+  AI_ASSESSMENT_SWITCHED_OFF_NOTE,
+  useAiEvidenceAssessmentEnabled,
+} from '../../hooks/useAiEvidenceAssessmentEnabled'
 import { useEvidenceFileTypes } from '../../hooks/useEvidenceFileTypes'
 import { listedPreviewMode } from './evidenceFileTypes'
 import { parseCsv } from './csvPreview'
@@ -374,6 +378,9 @@ export function EvidenceFilePreviewModal({
     requestError,
     retry,
   } = useAssessmentPolling(orgId, evidenceId, file.id)
+  // Off by default on the backend. A stored verdict is still shown; only the
+  // buttons that would start a new run give way to a plain note.
+  const aiAssessmentOff = useAiEvidenceAssessmentEnabled() === false
 
   // A recorded review returns the updated row, and it is fresher than anything
   // the poller is holding. Keyed to the *version*, not just the row id: the
@@ -926,15 +933,25 @@ export function EvidenceFilePreviewModal({
                           backend may serve the cached verdict, and the button
                           would look broken to the one user who most wants a
                           second opinion. */}
-                      <button
-                        className="ai-assess-btn"
-                        onClick={() => trigger({ force: true })}
-                        disabled={triggering}
-                      >
-                        {triggering ? 'Re-assessing...' : 'Re-assess'}
-                      </button>
+                      {aiAssessmentOff ? (
+                        <span className="ai-assessment-switched-off">{AI_ASSESSMENT_SWITCHED_OFF_NOTE}</span>
+                      ) : (
+                        <button
+                          className="ai-assess-btn"
+                          onClick={() => trigger({ force: true })}
+                          disabled={triggering}
+                        >
+                          {triggering ? 'Re-assessing...' : 'Re-assess'}
+                        </button>
+                      )}
                     </div>
                   </>
+                ) : aiAssessmentOff && !requestError ? (
+                  // Nothing stored to show, or a run queued before the switch
+                  // was turned off that the worker will now skip.
+                  <div className="ai-assessment-empty">
+                    <span>{AI_ASSESSMENT_SWITCHED_OFF_NOTE}</span>
+                  </div>
                 ) : assessment && (assessment.status === 'pending' || assessment.status === 'processing') ? (
                   <div className="ai-assessment-empty">
                     <span className="ai-chip ai-chip-pending">Assessing...</span>

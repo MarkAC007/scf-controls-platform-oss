@@ -24,7 +24,7 @@ from typing import Any, Dict, Iterable, List, Sequence
 
 from .context import OrganisationContext
 from .tier1 import _cell, _header, _level_index, _tally, status_label
-from .tier2 import display_doc_version
+from .versioning import display_doc_version
 
 #: Shown wherever the organisation has not recorded a fact.
 TBC = "*[To be completed]*"

@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * The document library: one list of every document the organisation's
- * structure can produce, generated or not.
+ * The document library: one list of every document the platform can
+ * produce, generated or not.
  *
- * It replaces three surfaces that each showed part of the same thing: a card
- * grid of generated documents, a Generate panel listing what could be
- * generated, and a Document map pairing the two. Here a document is one row
- * from the moment the structure calls for it: Generate on the row creates
- * it, the row then carries its status and its Regenerate, and the control
- * search answers "which document is this control in?" in place.
+ * A document is one row from the moment it can be generated: Generate on the
+ * row creates it, and the row then carries its status and its Regenerate.
+ * Documents written by the removed AI feature stay listed as records, with a
+ * note, and cannot be regenerated.
  *
  * Documents are grouped by type rather than listed flat. An ISMS is a set of
  * related artefacts, and a reader looking for "the access control policy"
@@ -22,22 +20,19 @@ import {
   deleteDocument,
   downloadDocument,
   generateDocuments,
-  getDocumentMap,
   getGenerationStatus,
-  listDocumentScopes,
   listGenerators,
   type DocGenSettings,
   type DocumentSummary,
   type ExportFormat,
   type GenerationRequestItem,
-  type ScopeOption,
 } from '../../data/documentsApi'
-import ControlSearchResults from './ControlSearchResults'
 import GenerationRunCard from './GenerationRunCard'
 import RowMenu, { type RowMenuItem } from './RowMenu'
 import StatusPill, { type PillStatus } from './StatusPill'
 import { docVersionLabel } from './docVersion'
 import {
+  DERIVATIVE_NOTE,
   NOT_GENERATED,
   buildCatalogue,
   entryKey,
@@ -74,9 +69,6 @@ const EXPORTS: Array<{ format: ExportFormat; label: string }> = [
 
 /** Group key for documents from a document structure no longer in use. */
 const SUPERSEDED = 'superseded'
-
-/** Domain codes listed in full up to this many; beyond it, a count. */
-const DOMAIN_CODES_SHOWN = 9
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
@@ -146,17 +138,6 @@ function Flags({ d }: { d: DocumentSummary }) {
   )
 }
 
-/** What a scoped document covers: a control count and its domain codes. */
-function coverageParts(scope: ScopeOption, generated: boolean): ReactNode[] {
-  const out: ReactNode[] = [`${generated ? 'covers' : 'Covers'} ${plural(scope.control_count, 'control')}`]
-  if (scope.domains.length > DOMAIN_CODES_SHOWN) {
-    out.push(<span title={scope.domains.join(', ')}>{scope.domains.length} domains</span>)
-  } else if (scope.domains.length > 0) {
-    out.push(scope.domains.join(' '))
-  }
-  return out
-}
-
 /**
  * Operative sections only — `section_count` excludes pending_retirement rows
  * (backend `_section_stats`). The retiring tally is a separate badge rather
@@ -183,12 +164,10 @@ export default function DocumentLibrary({
   isLoading,
   settings,
   onOpenDocument,
-  onOpenSettings,
 }: Props) {
   const queryClient = useQueryClient()
   const confirm = useConfirm()
   const [statusFilter, setStatusFilter] = useState('')
-  const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [force, setForce] = useState(false)
   // Superseded documents are kept, not current: closed until asked for.
@@ -198,15 +177,6 @@ export default function DocumentLibrary({
     queryKey: ['docgen-generators', organizationId],
     queryFn: () => listGenerators(organizationId),
   })
-  // Keyed on the structure so switching it in Org Settings refetches both.
-  const { data: scopeData } = useQuery({
-    queryKey: ['docgen-scopes', organizationId, settings?.document_profile],
-    queryFn: () => listDocumentScopes(organizationId),
-  })
-  const { data: map, isError: mapFailed } = useQuery({
-    queryKey: ['document-map', organizationId, settings?.document_profile],
-    queryFn: () => getDocumentMap(organizationId),
-  })
   // Shares the run card's query, which does the polling.
   const { data: status } = useQuery({
     queryKey: ['docgen-status', organizationId],
@@ -215,14 +185,9 @@ export default function DocumentLibrary({
   const running = status?.status === 'running' || status?.status === 'queued'
 
   const catalogue = useMemo(
-    () => buildCatalogue(generators, scopeData, documents),
-    [generators, scopeData, documents],
+    () => buildCatalogue(generators, documents),
+    [generators, documents],
   )
-  const generatedByKey = useMemo(() => {
-    const out = new Map<string, DocumentSummary>()
-    for (const e of catalogue.entries) if (e.document) out.set(e.key, e.document)
-    return out
-  }, [catalogue])
 
   /** Documents the run in progress has still to write, or is writing. */
   const inRun = useMemo(() => {
@@ -310,18 +275,12 @@ export default function DocumentLibrary({
   const supersededShown = catalogue.superseded.filter(
     (d) => !statusFilter || d.lifecycle_status === statusFilter,
   )
-  const profileName =
-    map?.profile_display_name ??
-    settings?.profiles?.find((p) => p.name === settings.document_profile)?.display_name
-
-  const needle = query.trim()
-
   function menuFor(d: DocumentSummary, entry?: CatalogueEntry): { items: RowMenuItem[]; note: string | null } {
     const items: RowMenuItem[] = [
       { label: 'Open document', onSelect: () => onOpenDocument(d.id) },
       ...EXPORTS.map(({ format, label }) => ({ label, onSelect: () => exportDocument(d, format) })),
     ]
-    if (entry && !blockOf(entry) && !busy) {
+    if (entry && !d.is_derivative && !blockOf(entry) && !busy) {
       items.push({
         label: 'Regenerate even if nothing has changed',
         onSelect: () => start([entry], true),
@@ -337,8 +296,7 @@ export default function DocumentLibrary({
     const d = e.document
     const block = blockOf(e)
     const runState = inRun.get(e.key)
-    const parts: ReactNode[] = d ? documentParts(d, e.scope?.kind === 'topic' ? 'Topic' : null) : []
-    if (e.scope) parts.push(...coverageParts(e.scope, Boolean(d)))
+    const parts: ReactNode[] = d ? documentParts(d, null) : []
     const menu = d ? menuFor(d, e) : null
     return (
       <li
@@ -370,19 +328,30 @@ export default function DocumentLibrary({
             {d && <Flags d={d} />}
           </div>
           {parts.length > 0 && <MetaLine parts={parts} />}
-          {!d && !e.scope && e.generator.description && (
+          {!d && e.generator.description && (
             <p className="doclib-desc">{e.generator.description}</p>
           )}
           {/* Said on the row, not in a tooltip: a disabled button's title is
               not reliably shown, and this is the answer to "why can't I?". */}
-          {block && settings?.enabled && <p className="doclib-desc is-reason">{block}</p>}
+          {block && (settings?.enabled || e.generator.is_derivative) && (
+            <p className="doclib-desc is-reason">{block}</p>
+          )}
         </div>
         <span className="doclib-cell-status">
           <StatusPill status={runState ?? (statusOf(e) as PillStatus)} />
         </span>
         <span className="doclib-cell-when">{updatedLabel(d)}</span>
         <span className="doclib-cell-action">
-          {runState ? (
+          {d?.is_derivative ? (
+            <button
+              type="button"
+              className="doclib-action"
+              aria-label={`Open ${e.title}`}
+              onClick={() => onOpenDocument(d.id)}
+            >
+              Open
+            </button>
+          ) : runState ? (
             <button type="button" className="doclib-action" disabled>
               Generating
             </button>
@@ -420,6 +389,7 @@ export default function DocumentLibrary({
             <Flags d={d} />
           </div>
           <MetaLine parts={documentParts(d, supersededScopeLabel(d))} />
+          {d.is_derivative && <p className="doclib-desc is-reason">{DERIVATIVE_NOTE}</p>}
         </div>
         <span className="doclib-cell-status">
           <StatusPill status={d.lifecycle_status} />
@@ -444,16 +414,10 @@ export default function DocumentLibrary({
 
   function renderGroup(group: CatalogueGroup) {
     const rows = group.entries.filter(shown)
-    // Under a status filter a group with nothing to show is left out; the
-    // note-only Standards group belongs to the unfiltered list.
-    if (rows.length === 0 && (statusFilter || !group.note)) return null
+    // Under a status filter a group with nothing to show is left out.
+    if (rows.length === 0) return null
     const open = !collapsed.has(group.type)
     const ready = group.entries.filter((e) => !e.document && !blockOf(e))
-    const mapped = map?.generators[group.type]
-    const uncovered =
-      map && mapped?.mode === 'topic'
-        ? map.controls.length - new Set(mapped.scopes.flatMap((s) => s.controls)).size
-        : 0
     return (
       <section key={group.type} className="doclib-group" aria-label={group.label}>
         <div className="doclib-group-head">
@@ -483,65 +447,22 @@ export default function DocumentLibrary({
             </button>
           )}
         </div>
-        {open && group.note && <p className="doclib-note">{group.note}</p>}
-        {open && uncovered > 0 && (
-          <p className="doclib-note is-warning">
-            {uncovered} in-scope control{uncovered === 1 ? ' has' : 's have'} no{' '}
-            {mapped!.display_name.toLowerCase()} under this structure. Every in-scope control should be in
-            one; search a control to check it, and report this if it persists.
-          </p>
-        )}
         {open && rows.length > 0 && <ul className="doclib-rows">{rows.map(renderEntry)}</ul>}
       </section>
     )
   }
 
-  const documentKinds = map
-    ? ['policy', 'standard', 'procedure']
-        .filter((g) => (map.generators[g]?.scopes.length ?? 0) > 0)
-        .map((g) => map.generators[g].display_name.toLowerCase())
-    : []
-  const structureDocuments = map
-    ? Object.values(map.generators).reduce((n, g) => n + g.scopes.length, 0)
-    : 0
-  const kindsText =
-    documentKinds.length > 1
-      ? `${documentKinds.slice(0, -1).join(', ')} and ${documentKinds[documentKinds.length - 1]}`
-      : documentKinds[0] ?? ''
-
   const loading = isLoading || generatorsLoading
   const nothingShown =
     !loading &&
     supersededShown.length === 0 &&
-    catalogue.groups.every((g) => g.entries.filter(shown).length === 0 && (statusFilter || !g.note))
+    catalogue.groups.every((g) => g.entries.filter(shown).length === 0)
 
   return (
     <div className="doclib">
-      {map && (
-        <section className="doclib-structure" aria-label="Document structure">
-          <div>
-            <p className="doclib-eyebrow">Document structure</p>
-            <h2>{map.profile_display_name}</h2>
-            <p className="doclib-structure-summary">
-              {plural(map.controls.length, 'in-scope control')} across {plural(map.domains.length, 'domain')},
-              written into {structureDocuments} {kindsText} document{structureDocuments === 1 ? '' : 's'}.
-              {map.fold_standards &&
-                ' Standards are written into the policies rather than as separate documents.'}
-            </p>
-          </div>
-          {onOpenSettings && (
-            <button type="button" className="btn-secondary" onClick={onOpenSettings}>
-              Change in Org Settings
-            </button>
-          )}
-        </section>
-      )}
-
       {!loading && total > 0 && (
         <div className="doclib-summary">
           <p className="doclib-summary-text">
-            {profileName && <strong>{profileName} structure</strong>}
-            {profileName && <span aria-hidden="true"> · </span>}
             {plural(total, 'document')}
             <span aria-hidden="true"> · </span>
             {generatedCount} generated
@@ -581,17 +502,6 @@ export default function DocumentLibrary({
               </button>
             ))}
           </div>
-          <div className="doclib-search">
-            <label htmlFor="doclib-search-input">Find a control</label>
-            <input
-              id="doclib-search-input"
-              type="search"
-              value={query}
-              placeholder="Control ID, name or domain"
-              onChange={(e) => setQuery(e.target.value)}
-              autoComplete="off"
-            />
-          </div>
         </div>
         {selectedEntries.length > 0 && (
           <div className="doclib-selection" role="group" aria-label="Selected documents">
@@ -618,37 +528,13 @@ export default function DocumentLibrary({
         )}
       </div>
 
-      {needle ? (
-        map ? (
-          <ControlSearchResults
-            map={map}
-            query={query}
-            generated={generatedByKey}
-            onOpenDocument={onOpenDocument}
-            onGenerate={(generator, scopeKey) => {
-              const entry = catalogue.entries.find((e) => e.key === entryKey(generator, scopeKey))
-              if (entry) start([entry])
-            }}
-            blockFor={(generator) => {
-              const g = generators.find((x) => x.name === generator)
-              return g ? generationBlock(g, settings) : 'This document cannot be generated here.'
-            }}
-            busy={busy}
-            onClear={() => setQuery('')}
-          />
-        ) : (
-          <p className="docs-list-loading">
-            {mapFailed ? 'The document map could not be loaded.' : 'Loading the document map…'}
-          </p>
-        )
-      ) : loading ? (
+      {loading ? (
         <p className="docs-list-loading">Loading documents…</p>
       ) : (
         <>
           {generatedCount === 0 && catalogue.superseded.length === 0 && settings?.enabled && (
             <p className="doclib-note">
-              Nothing generated yet. Generate a Statement of Applicability to start: it needs no AI and
-              no additional licence position.
+              Nothing generated yet. Generate a Statement of Applicability to start.
             </p>
           )}
           {catalogue.groups.map(renderGroup)}

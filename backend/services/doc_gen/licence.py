@@ -5,22 +5,19 @@ Licence gating for document generation.
 The Secure Controls Framework is published under CC BY-ND 4.0 — attribution
 required, **no derivatives**. That "ND" is why this module exists.
 
-Two distinct questions, deliberately not collapsed into one switch:
+**What is generated.** Every generator fills a document from the
+organisation's own records -- scope decisions, implementation status, owners,
+risks, evidence, systems -- and quotes SCF identifiers and control names
+verbatim beside them, with attribution. Nothing is reworded and no language
+model is called. That is the position that keeps the free Council licence
+intact: verbatim quotation with attribution, no derivative.
 
-**Tier 1 — tabular output.** A Statement of Applicability lists SCF IDs and
-control names beside the organisation's own implementation status. Nothing is
-reworded. This is arguably a compilation of factual identifiers rather than a
-derivative work, which is the position that keeps the free Council licence
-intact. Tier 1 is therefore gated only by the feature toggle.
-
-**Tier 2/3 — generated prose.** A language model reads SCF control descriptions
-and assessment objectives and writes policy text from them. That is
-unambiguously a derivative work. It needs its own switch, its own
-acknowledgement, and its own audit trail.
-
-Gating both behind a single boolean would surrender the free-licence position
-for no benefit — an organisation that only wants an SoA would be made to
-acknowledge a derivative-work notice that does not apply to what it is doing.
+**What is not.** AI-written policies, standards and procedures (a language
+model writing prose from SCF content) were derivative works. They were removed
+to comply with the SCF licence. The registry refuses to load a derivative
+generator, and :func:`check_generation_allowed` refuses one regardless of any
+setting, so ``derivative_generators_enabled`` (still a column, so no data is
+dropped) no longer has any effect and cannot be turned on through the API.
 
 Enforcement is layered, because a boolean in a settings table proves nothing on
 its own:
@@ -47,9 +44,14 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 #: Bump when the acknowledgement wording changes materially. Stored on the
-#: settings row so an organisation that acknowledged v1 is not silently treated
-#: as having accepted v2.
-LICENCE_TEXT_VERSION = "v1"
+#: settings row as a record of which wording each organisation accepted.
+#:
+#: v1 accepted AI-augmented (derivative) generation; v2 describes the remaining
+#: verbatim, non-AI generation. Nothing compares the stored version against this
+#: one, so an organisation that acknowledged v1 keeps its acknowledgement and is
+#: not locked out: v1 accepted responsibility for a superset of what generation
+#: now does. New acknowledgements record v2.
+LICENCE_TEXT_VERSION = "v2"
 
 #: Platform-wide kill switch, independent of any organisation's settings.
 #: Set ``DOC_GEN_DISABLED=1`` to stop all generation everywhere — the lever to
@@ -58,11 +60,18 @@ LICENCE_TEXT_VERSION = "v1"
 _PLATFORM_KILL_SWITCH_ENV = "DOC_GEN_DISABLED"
 
 ACKNOWLEDGEMENT_TEXT = (
-    "Enabling AI-augmented document generation produces derivative works of the "
-    "Secure Controls Framework. The SCF is licensed CC BY-ND 4.0, which does not "
-    "permit derivatives without separate arrangement with the SCF Council. By "
-    "enabling this, you confirm your organisation has reviewed its SCF licence "
+    "Generated documents are filled from your organisation's own records. Where "
+    "they include Secure Controls Framework content, such as control identifiers "
+    "and names, it is quoted verbatim with attribution and is not changed. The "
+    "SCF is licensed CC BY-ND 4.0 by the SCF Council. By enabling document "
+    "generation, you confirm your organisation has reviewed its SCF licence "
     "position and accepts responsibility for the documents it generates."
+)
+
+#: Shown when anything asks for an AI-written (derivative) document.
+DERIVATIVE_REMOVED_MESSAGE = (
+    "AI-written documents were removed to comply with the SCF licence "
+    "(CC BY-ND 4.0). Documents filled from your own records are still available."
 )
 
 
@@ -94,9 +103,9 @@ def platform_kill_switch_engaged() -> bool:
 def is_derivative_tier(tier: int) -> bool:
     """Whether a tier produces derivative work.
 
-    Tier 1 renders tables from data. Tier 2 and 3 have a model write prose from
-    SCF content. The per-generator ``is_derivative`` flag in the registry is
-    authoritative; this is the default when a generator does not override it.
+    Tier 1 renders tables from data. Tiers 2 and 3 were AI-written and have been
+    removed; they are still classed as derivative so a stored document from them
+    is described correctly.
     """
     return tier >= 2
 
@@ -114,6 +123,11 @@ def check_generation_allowed(settings, *, tier: int, is_derivative: bool) -> Gen
         A :class:`GenerationPermission`. The refusal reason is written to be
         shown to a user, so it says what to do, not just what failed.
     """
+    # Regardless of any setting: derivative generation was removed. The
+    # registry no longer holds such a generator, so this is a backstop.
+    if is_derivative or is_derivative_tier(tier):
+        return GenerationPermission(False, DERIVATIVE_REMOVED_MESSAGE)
+
     if platform_kill_switch_engaged():
         return GenerationPermission(
             False,
@@ -134,14 +148,6 @@ def check_generation_allowed(settings, *, tier: int, is_derivative: bool) -> Gen
             False,
             "Document generation is enabled but the SCF licence acknowledgement "
             "is missing. An administrator must re-confirm it in Settings.",
-        )
-
-    if is_derivative and not settings.derivative_generators_enabled:
-        return GenerationPermission(
-            False,
-            "This document is AI-generated from SCF content, which produces a "
-            "derivative work. An administrator must enable AI-augmented "
-            "generation separately in Settings.",
         )
 
     return GenerationPermission(True)

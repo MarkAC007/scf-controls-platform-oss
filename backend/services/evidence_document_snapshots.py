@@ -89,7 +89,7 @@ class AuditContext:
 
 
 def _version_label(document: GeneratedDocument) -> str:
-    from services.doc_gen.tier2 import display_doc_version
+    from services.doc_gen.versioning import display_doc_version
 
     return display_doc_version(document.generation_version) or "1.0"
 

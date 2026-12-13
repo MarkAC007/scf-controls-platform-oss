@@ -1,11 +1,13 @@
-# v1.15.0
+# v1.16.0
 
 .
 
 ## What's new
 
-- One view for the library, generation and the document map (PR 1440)
+- Remove AI-written document generation; AI evidence assessment off by default (SCF licence) (PR 1442)
 
 ## Upgrading
 
-- Run `scripts/upgrade.sh v1.15.0` (read `UPGRADING.md` first).
+- Run `scripts/upgrade.sh v1.16.0` (read `UPGRADING.md` first).
+- New environment variables (all optional unless noted):
+  - `AI_EVIDENCE_ASSESSMENT_ENABLED`

@@ -96,7 +96,7 @@ MODELS: Dict[str, ModelSpec] = {
         provider="anthropic",
         input_cost_per_mtok=3.0,
         output_cost_per_mtok=15.0,
-        notes="Sonnet tier. Already live for vendor assessment, recipe generation and doc-gen.",
+        notes="Sonnet tier. Already live for vendor assessment and recipe generation.",
     ),
     "claude-opus-5": ModelSpec(
         id="claude-opus-5",
@@ -123,7 +123,7 @@ MODELS: Dict[str, ModelSpec] = {
 
 #: Role -> (environment variable that overrides it, default model id).
 #:
-#: Call sites name a role. The env var names for vendor / systems / doc-gen are
+#: Call sites name a role. The env var names for vendor / systems are
 #: the ones already deployed and are kept exactly as they were — renaming them
 #: would silently drop whatever is configured in production today.
 ROLES: Dict[str, Tuple[str, str]] = {
@@ -131,7 +131,6 @@ ROLES: Dict[str, Tuple[str, str]] = {
     "artifact_type_extraction": ("ARTIFACT_TYPE_AI_MODEL", "claude-sonnet-4-6"),
     "vendor_assessment": ("VENDOR_AI_MODEL", "claude-sonnet-4-6"),
     "recipe_generation": ("SYSTEMS_AI_MODEL", "claude-sonnet-4-6"),
-    "doc_gen": ("DOC_GEN_AI_MODEL", "claude-sonnet-4-6"),
     # The Jev engine for evidence assessment (shadow or primary, chosen per
     # organisation in Settings). A different provider from every other role,
     # which is why it is excluded from GLOBAL_DEFAULT_ROLES below.
@@ -232,7 +231,7 @@ def resolve(role: str) -> str:
 
     The global sits *between* them rather than replacing per-role variables
     because both questions get asked: "put everything on the new model" is the
-    common one, and "everything except doc-gen, which regressed" is the one you
+    common one, and "everything except vendor assessment, which regressed" is the one you
     need at 2am.
     """
     try:

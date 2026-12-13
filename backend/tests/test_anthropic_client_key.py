@@ -26,7 +26,7 @@ here passes against the broken code:
 The patch point is the `Anthropic` attribute on the real `anthropic` module.
 Every call site resolves it at call time — the two engines via
 `anthropic.Anthropic`, the rest via a function-local `from anthropic import
-Anthropic` — so one `setattr` intercepts all six both before and after the fix.
+Anthropic` — so one `setattr` intercepts every one of them before and after the fix.
 That equivalence is what makes the pre-fix negative control meaningful.
 """
 import contextlib
@@ -154,33 +154,6 @@ def test_tasks_assessment_passes_the_db_tier_key(db_tier_key):
     _assert_key_reached_sdk(db_tier_key)
 
 
-def test_doc_gen_tier2_passes_the_db_tier_key(db_tier_key, monkeypatch):
-    """Tier 2 document generation.
-
-    Prompt assembly is stubbed out: `build_user_prompt` loads a template from
-    disk and walks a full `OrganisationContext`/`DomainWithControls` pair, none
-    of which this test is about. Neither stub is on the path under test — the
-    `build_anthropic_client(timeout=...)` call executes for real, which is the
-    whole point.
-
-    `is_mock_mode()` is NOT stubbed, deliberately. It reads the same
-    `get_secret("ANTHROPIC_API_KEY")`, so the database-tier sentinel is what
-    takes this function off the mock path and into the live branch. If the
-    database tier were not wired up, generation would return mock content and
-    never construct a client — which `_assert_key_reached_sdk` reports as zero
-    constructions rather than passing silently.
-    """
-    from services.doc_gen import tier2
-
-    monkeypatch.setattr(tier2, "build_user_prompt", lambda *a, **k: "user prompt")
-    monkeypatch.setattr(tier2, "resolve_model", lambda *a, **k: "model-x")
-
-    with contextlib.suppress(Exception):
-        tier2.generate_document(object(), object(), object())
-
-    _assert_key_reached_sdk(db_tier_key, expected_timeout=tier2.MODEL_CALL_TIMEOUT_SECONDS)
-
-
 # ---------------------------------------------------------------------------
 # Class sweep: the assertion above is per-site, so pin the site list itself
 # ---------------------------------------------------------------------------
@@ -188,7 +161,7 @@ def test_doc_gen_tier2_passes_the_db_tier_key(db_tier_key, monkeypatch):
 def test_no_call_site_constructs_the_sdk_client_directly():
     """`services/llm_client.py` is the only place that names the constructor.
 
-    The six tests above each pin one known site. This pins the *set*: a seventh
+    The tests above each pin one known site. This pins the *set*: a seventh
     call site added tomorrow with a bare `anthropic.Anthropic()` reintroduces
     #1000 and no per-site test would notice.
     """

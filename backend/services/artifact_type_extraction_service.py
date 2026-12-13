@@ -14,6 +14,12 @@ window.
 Advisory only — the artifact types are suggestions that guide scoring, not
 hard gates. Re-run when the catalog version changes or the extractor prompt
 is materially revised.
+
+Off by default. Extraction sends SCF control text to a model, so it runs only
+when an operator sets ``ARTIFACT_TYPE_LAZY_EXTRACTION=true``
+(:func:`artifact_type_extraction_enabled`). The check sits in
+:func:`extract_for_control`, the one function every entry point (the window
+assessor's lazy path, :func:`extract_batch`, the CLI) goes through.
 """
 from __future__ import annotations
 
@@ -31,6 +37,10 @@ from catalog_models import SCFCatalogControl, SCFCatalogAssessmentObjective
 from services.anthropic_response import extract_text
 from services.model_registry import cost_cents as model_cost_cents, resolve as resolve_model
 
+from services.ai_switches import (  # noqa: F401 — re-exported for callers
+    ARTIFACT_TYPE_EXTRACTION_ENV,
+    artifact_type_extraction_enabled,
+)
 from services.llm_client import build_anthropic_client
 from services.secrets import get_secret
 
@@ -250,6 +260,16 @@ def extract_for_control(session: Session, scf_id: str, force: bool = False) -> E
     Returns:
         ExtractionResult describing what was written (or the error).
     """
+    if not artifact_type_extraction_enabled():
+        return ExtractionResult(
+            scf_id=scf_id, artifact_types=[], model_id="", input_tokens=0,
+            output_tokens=0, cost_cents=0.0,
+            error=(
+                "Artifact-type extraction is switched off "
+                f"({ARTIFACT_TYPE_EXTRACTION_ENV} is not true)"
+            ),
+        )
+
     control = session.execute(
         select(SCFCatalogControl).where(SCFCatalogControl.scf_id == scf_id)
     ).scalar_one_or_none()

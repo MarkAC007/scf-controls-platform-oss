@@ -18,6 +18,7 @@ from celery import shared_task
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from services.ai_switches import ai_evidence_assessment_enabled
 from services.window_assessment_service import assess_window
 
 from db_url import get_sync_database_url
@@ -82,6 +83,14 @@ def assess_window_task(
 ) -> Dict[str, Any]:
     """Run a windowed assessment for one evidence ID in one org."""
     task_id = self.request.id
+    # Master switch, checked in the worker too: a job queued before the
+    # switch was turned off must not reach the model.
+    if not ai_evidence_assessment_enabled():
+        logger.info(
+            "assess_window_task[%s] skipped org=%s evidence=%s: AI evidence assessment is switched off",
+            task_id, organization_id, evidence_id,
+        )
+        return {"status": "disabled", "evidence_id": evidence_id}
     logger.info(
         "assess_window_task[%s] starting org=%s evidence=%s",
         task_id, organization_id, evidence_id,
@@ -183,6 +192,12 @@ def nightly_window_refresh_task(self) -> Dict[str, Any]:
     Cap is NIGHTLY_REFRESH_CAP to avoid cost spikes from big backlogs.
     """
     task_id = self.request.id
+    if not ai_evidence_assessment_enabled():
+        logger.info(
+            "nightly_window_refresh_task[%s] skipped: AI evidence assessment is switched off",
+            task_id,
+        )
+        return {"status": "disabled", "queued": 0}
     logger.info("nightly_window_refresh_task[%s] starting, cap=%d", task_id, NIGHTLY_REFRESH_CAP)
     session = _get_sync_session()
     try:

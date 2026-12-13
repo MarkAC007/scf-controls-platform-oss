@@ -447,7 +447,11 @@ config:
     compositeKsi: true
 
   windowAssessment:
-    artifactTypeLazyExtraction: true
+    # AI evidence assessment master switch; off by default. Nothing is sent
+    # to a model for assessment until this is true.
+    aiEvidenceAssessmentEnabled: false
+    # Sends SCF control text to a model; off by default.
+    artifactTypeLazyExtraction: false
     textBudget: 150000
     onIngest: true
     ingestDebounceSeconds: 120
@@ -472,7 +476,6 @@ config:
     artifactType: ""
     vendor: ""
     systems: ""
-    docGen: ""
 
   # Email delivery (Resend). The API key itself comes from the secret store.
   email:

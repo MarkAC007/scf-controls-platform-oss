@@ -38,10 +38,14 @@ class TestDefaults:
             "ENABLE_COMPOSITE_KSI",
         ):
             monkeypatch.delenv(name, raising=False)
+        # The AI evidence assessment switch is the exception: off by default
+        # (services/ai_switches.py).
+        monkeypatch.delenv("AI_EVIDENCE_ASSESSMENT_ENABLED", raising=False)
         assert client.get("/api/features").json() == {
             "per_window_review": True,
             "window_assessment_ksi": True,
             "composite_ksi": True,
+            "ai_evidence_assessment": False,
         }
 
     def test_empty_value_means_default_not_off(self, client, monkeypatch):
@@ -69,6 +73,8 @@ class TestReporting:
             "ENABLE_COMPOSITE_KSI",
         ):
             monkeypatch.delenv(name, raising=False)
+        # Off by default; pinned on so "every other flag is on" holds.
+        monkeypatch.setenv("AI_EVIDENCE_ASSESSMENT_ENABLED", "true")
         monkeypatch.setenv(env_name, "false")
         body = client.get("/api/features").json()
         assert body[key] is False
@@ -104,6 +110,7 @@ class TestPayloadShape:
             "per_window_review",
             "window_assessment_ksi",
             "composite_ksi",
+            "ai_evidence_assessment",
         }
 
     def test_values_are_booleans_not_strings(self, client, monkeypatch):

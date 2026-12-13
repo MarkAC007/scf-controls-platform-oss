@@ -23,9 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DocumentsPage from '../DocumentsPage'
 import {
   getDocGenSettings,
-  getDocumentMap,
   getGenerationStatus,
-  listDocumentScopes,
   listDocuments,
   listGenerators,
 } from '../../../data/documentsApi'
@@ -40,8 +38,6 @@ vi.mock('../../../data/documentsApi', async (importOriginal) => {
     // The library's own reads. Left empty: a generated document is listed
     // whether or not the catalogue reads have placed it.
     listGenerators: vi.fn(),
-    listDocumentScopes: vi.fn(),
-    getDocumentMap: vi.fn(),
     getGenerationStatus: vi.fn(),
   }
 })
@@ -65,7 +61,7 @@ const mockSettings = vi.mocked(getDocGenSettings)
 
 const SETTINGS: DocGenSettings = {
   enabled: true,
-  derivative_generators_enabled: true,
+  derivative_generators_enabled: false,
   licence_acknowledged: true,
   licence_acknowledged_at: null,
   licence_acknowledged_by_email: null,
@@ -111,8 +107,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockSettings.mockResolvedValue(SETTINGS)
   vi.mocked(listGenerators).mockResolvedValue([])
-  vi.mocked(listDocumentScopes).mockResolvedValue({ profile: 'granular', fold_standards: false, generators: {} })
-  vi.mocked(getDocumentMap).mockRejectedValue(new Error('not under test'))
   vi.mocked(getGenerationStatus).mockResolvedValue({ status: 'idle' })
   window.history.replaceState({}, '', '/')
 })

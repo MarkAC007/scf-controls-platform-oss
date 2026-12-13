@@ -323,6 +323,16 @@ def assess_evidence_task(
     verdict is still valid for the current control context and prompt version.
     """
     task_id = self.request.id
+    # Master switch, checked in the worker as well as at the API: a job queued
+    # before the switch was turned off must not reach the model.
+    from services.ai_switches import ai_evidence_assessment_enabled
+
+    if not ai_evidence_assessment_enabled():
+        logger.info(
+            "assess_evidence_task[%s] skipped for file=%s: AI evidence assessment is switched off",
+            task_id, evidence_file_id,
+        )
+        return {"status": "disabled", "evidence_file_id": evidence_file_id}
     start_time = time.monotonic()
     logger.info(
         "assess_evidence_task[%s] starting for file=%s org=%s force=%s",
