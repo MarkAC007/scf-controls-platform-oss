@@ -71,6 +71,15 @@ export type EvidenceView = (typeof EVIDENCE_VIEWS)[number]
 export const LIBRARY_MODES = ['in-scope', 'full-library'] as const
 export type LibraryMode = (typeof LIBRARY_MODES)[number]
 export const DEFAULT_LIBRARY_MODE: LibraryMode = 'in-scope'
+
+/**
+ * How the Control Library is presented: the list, or the canvas (a grid the
+ * reader filters, groups and saves as a named view). A second axis beside
+ * `LibraryMode`, not a third mode: either presentation works in either mode.
+ */
+export const LIBRARY_VIEWS = ['list', 'canvas'] as const
+export type LibraryView = (typeof LIBRARY_VIEWS)[number]
+export const DEFAULT_LIBRARY_VIEW: LibraryView = 'list'
 /** The deficiencies page's two presentations of one record (#1155). */
 export const DEFICIENCY_VIEWS = ['list', 'board'] as const
 export type DeficiencyView = (typeof DEFICIENCY_VIEWS)[number]
@@ -146,6 +155,14 @@ export const PARAM_EVIDENCE_VIEW = 'view'
 export const PARAM_EVIDENCE_ITEM = 'item'
 export const PARAM_LIBRARY_ITEM = 'item'
 export const PARAM_LIBRARY_MODE = 'mode'
+/**
+ * `?view=canvas` on the library tab. The literal `view` is shared with
+ * evidence, tasks, deficiencies and analytics; each reads it only on its own
+ * tab, and no library value is also an evidence view.
+ */
+export const PARAM_LIBRARY_VIEW = 'view'
+/** The canvas view that is open: a starter view's key or a saved view's id. */
+export const PARAM_LIBRARY_SAVED_VIEW = 'saved'
 export const PARAM_RISK_ITEM = 'risk'
 export const PARAM_VENDOR_ITEM = 'vendor'
 export const PARAM_SYSTEM_ITEM = 'system'
@@ -275,7 +292,7 @@ export interface IsmsMetricFilters { team: string; clause: string; status: strin
 export const TAB_OWNED_PARAMS: Partial<Record<SyncedTab, readonly string[]>> = {
   documents: ['doc', 'mode'],
   evidence: [PARAM_EVIDENCE_VIEW, PARAM_EVIDENCE_ITEM],
-  library: [PARAM_LIBRARY_MODE, PARAM_LIBRARY_ITEM],
+  library: [PARAM_LIBRARY_MODE, PARAM_LIBRARY_ITEM, PARAM_LIBRARY_VIEW, PARAM_LIBRARY_SAVED_VIEW],
   'risk-register': [PARAM_RISK_ITEM],
   vendors: [PARAM_VENDOR_ITEM],
   systems: [PARAM_SYSTEM_ITEM],
@@ -297,6 +314,10 @@ export interface AppLocation {
   libraryItem: string | null
   /** Primary Control Library presentation, bookmarkable as ?mode=. */
   libraryMode: LibraryMode
+  /** List or canvas, bookmarkable as ?view=. Only meaningful when tab is library. */
+  libraryView: LibraryView
+  /** The canvas view that is open, or null for the default. Only on the library tab. */
+  librarySavedView: string | null
   /** The risk assessment to deep-link, or null. Only meaningful when tab is risk-register. */
   riskItem: string | null
   /** The vendor to deep-link, or null. Only meaningful when tab is vendors. */
@@ -367,6 +388,14 @@ export function readAppLocation(search: string): AppLocation {
   const libraryItem = tab === 'library' ? rawItem : null
   const requestedLibraryMode = p.get(PARAM_LIBRARY_MODE)
   const libraryMode = LIBRARY_MODES.find(mode => mode === requestedLibraryMode) ?? DEFAULT_LIBRARY_MODE
+  const requestedLibraryView = tab === 'library' ? p.get(PARAM_LIBRARY_VIEW) : null
+  const libraryView = LIBRARY_VIEWS.find(view => view === requestedLibraryView) ?? DEFAULT_LIBRARY_VIEW
+  // A saved view is named by its id or by a starter key (`starter:all`).
+  // Anything else in the address is ignored, never passed on.
+  const requestedSavedView = tab === 'library' && libraryView === 'canvas'
+    ? (p.get(PARAM_LIBRARY_SAVED_VIEW)?.trim() ?? '')
+    : ''
+  const librarySavedView = /^[A-Za-z0-9:_-]{1,64}$/.test(requestedSavedView) ? requestedSavedView : null
 
   // detail params — each scoped to its own tab and its own param name
   const riskItem = tab === 'risk-register' ? (p.get(PARAM_RISK_ITEM)?.trim() || null) : null
@@ -405,6 +434,8 @@ export function readAppLocation(search: string): AppLocation {
     evidenceItem,
     libraryItem,
     libraryMode,
+    libraryView,
+    librarySavedView,
     riskItem,
     vendorItem,
     systemItem,
@@ -547,6 +578,33 @@ export function withLibraryMode(search: string, mode: LibraryMode): string {
   const p = params(onLibrary ? search : withTab(search, 'library'))
   p.set(PARAM_LIBRARY_MODE, mode)
   p.delete(PARAM_LIBRARY_ITEM)
+  return p.toString()
+}
+
+/**
+ * Switch the Control Library between the list and the canvas.
+ *
+ * The list is the default and is written as the absence of `view`, so every
+ * library link made before the canvas existed still means what it meant.
+ * Leaving the canvas drops the open canvas view with it.
+ */
+export function withLibraryView(search: string, view: LibraryView): string {
+  const onLibrary = readAppLocation(search).tab === 'library'
+  const p = params(onLibrary ? search : withTab(search, 'library'))
+  if (view === DEFAULT_LIBRARY_VIEW) {
+    p.delete(PARAM_LIBRARY_VIEW)
+    p.delete(PARAM_LIBRARY_SAVED_VIEW)
+  } else {
+    p.set(PARAM_LIBRARY_VIEW, view)
+  }
+  return p.toString()
+}
+
+/** Name the canvas view that is open (a starter key or a saved view's id), or clear it. */
+export function withLibrarySavedView(search: string, viewId: string | null): string {
+  const p = params(withLibraryView(search, 'canvas'))
+  if (viewId) p.set(PARAM_LIBRARY_SAVED_VIEW, viewId)
+  else p.delete(PARAM_LIBRARY_SAVED_VIEW)
   return p.toString()
 }
 

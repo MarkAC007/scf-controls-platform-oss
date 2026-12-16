@@ -125,6 +125,7 @@ _SEGMENT_TO_ENTITY: dict[str, str] = {
     "notifications": "notification",
     "tasks": "task",
     "api-keys": "api_key",
+    "library-views": "library_view",
     "audit-log": "audit_log",
     "dashboard": "dashboard",
     "users": "user",

@@ -248,6 +248,11 @@ TEAM_TRACKED_FIELDS: set = {
     'is_active',
 }
 
+#: Saved Control Library canvas views. Name and settings are recorded only
+#: while a view is shared (the audit log is readable by every member); the
+#: settings are bounded on the way in (see ``api/library_canvas.py``).
+LIBRARY_VIEW_TRACKED_FIELDS: frozenset = frozenset({'name', 'is_shared', 'config'})
+
 TEAM_MEMBER_TRACKED_FIELDS: set = {
     'team_id',
     'user_id',

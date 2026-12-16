@@ -19,10 +19,11 @@ import type {
   ScopedControlsFile,
   Team,
 } from '../../types'
-import type { LibraryMode } from '../../data/appUrl'
+import type { LibraryMode, LibraryView } from '../../data/appUrl'
 import type { UnifiedLibraryFilters } from './UnifiedLibraryList'
 import UnifiedLibraryList, { materialityParams } from './UnifiedLibraryList'
 import ControlDetailPage from './ControlDetailPage'
+import LibraryCanvas from './canvas/LibraryCanvas'
 import ScopingBulkBar from '../scoping/ScopingBulkBar'
 import {
   batchAssignTeamToItems,
@@ -62,7 +63,13 @@ const DEFAULT_FILTERS: UnifiedLibraryFilters = {
 interface Props {
   item: string | null
   mode: LibraryMode
-  onModeChange: (mode: LibraryMode) => void
+  onModeChange: (mode: LibraryMode, opts?: { replace?: boolean }) => void
+  /** List or canvas. Optional so callers written before the canvas still show the list. */
+  view?: LibraryView
+  onViewChange?: (view: LibraryView) => void
+  /** The canvas view that is open: a starter view's key or a saved view's id. */
+  savedView?: string | null
+  onSavedViewChange?: (viewId: string | null) => void
   onItemChange: (id: string | null) => void
   scopingData: ScopedControlsFile | null
   onScopingDataChange?: (data: ScopedControlsFile) => void
@@ -78,6 +85,10 @@ export default function UnifiedLibraryPage({
   item,
   mode,
   onModeChange,
+  view = 'list',
+  onViewChange,
+  savedView = null,
+  onSavedViewChange,
   onItemChange,
   scopingData,
   onScopingDataChange,
@@ -361,10 +372,42 @@ export default function UnifiedLibraryPage({
   const modeSelector = (
     <div className="library-mode-header">
       <div>
+        {onViewChange && (
+          <div className="library-view-switch" role="tablist" aria-label="Control Library view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'list'}
+              className={view === 'list' ? 'active' : ''}
+              onClick={() => onViewChange('list')}
+            >
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path d="M2 3.5h10M2 7h10M2 10.5h10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+              </svg>
+              List
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'canvas'}
+              className={view === 'canvas' ? 'active' : ''}
+              onClick={() => onViewChange('canvas')}
+            >
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <rect x="1.5" y="2" width="11" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
+                <path d="M1.5 5.5h11M5.5 5.5V12" stroke="currentColor" strokeWidth="1.3" />
+              </svg>
+              Canvas
+              <span className="library-new-tag">New</span>
+            </button>
+          </div>
+        )}
         <p>
-          {mode === 'in-scope'
-            ? 'Manage implementation records for controls in your effective scope.'
-            : 'Browse the read-only SCF catalog and add individual controls to scope.'}
+          {view === 'canvas'
+            ? 'Choose the rows, tick the filters, group them and save the view. The same records as the list.'
+            : mode === 'in-scope'
+              ? 'Manage implementation records for controls in your effective scope.'
+              : 'Browse the read-only SCF catalog and add individual controls to scope.'}
         </p>
       </div>
       <div className="library-mode-selector" role="tablist" aria-label="Control Library mode">
@@ -389,6 +432,30 @@ export default function UnifiedLibraryPage({
       </div>
     </div>
   )
+
+  // The canvas stays mounted, out of sight, while a control opened from it is on
+  // the page, so Back returns to the same filters, unsaved view and place. It
+  // sits at the same position in both returns below, which is what keeps it.
+  const canvas = view === 'canvas' ? (
+    <LibraryCanvas
+      key="library-canvas"
+      hidden={Boolean(item && activeControl)}
+      organizationId={orgId}
+      mode={mode}
+      onModeChange={onModeChange}
+      savedView={savedView}
+      onSavedViewChange={onSavedViewChange ?? (() => {})}
+      controls={bulkControls}
+      erlData={erlData}
+      frameworkNames={frameworkNames}
+      canEdit={canEdit}
+      canManageTeams={canManageTeams}
+      onOpenControl={onItemChange}
+      onOpenEvidence={onNavigateToEvidence}
+      onScopeAction={(scfId, selected) => applyScopeAction(scfId, selected)}
+      onTeamsChanged={() => void reloadTeams()}
+    />
+  ) : null
 
   if (item && activeControl) {
     const selected = activeScoping?.selected ?? activeListed?.selected ?? false
@@ -417,6 +484,7 @@ export default function UnifiedLibraryPage({
     return (
       <>
         {modeSelector}
+        {canvas}
         <ControlDetailPage
           control={activeControl}
           scopingEntry={activeScoping ? {
@@ -468,6 +536,15 @@ export default function UnifiedLibraryPage({
       onClear={() => setSelection(new Set())}
     />
   ) : undefined
+
+  if (canvas) {
+    return (
+      <>
+        {modeSelector}
+        {canvas}
+      </>
+    )
+  }
 
   return (
     <>

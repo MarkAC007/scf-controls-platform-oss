@@ -169,6 +169,8 @@ describe('writers', () => {
       evidenceItem: 'E-HRS-16',
       libraryItem: null,
       libraryMode: DEFAULT_LIBRARY_MODE,
+      libraryView: 'list',
+      librarySavedView: null,
       riskItem: null,
       vendorItem: null,
       systemItem: null,
