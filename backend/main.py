@@ -57,6 +57,7 @@ from api import (
     dashboard,
     audit_log,
     scope_preferences,
+    library_canvas,
     capability_themes,
     features,
     webhook_endpoints,
@@ -454,6 +455,7 @@ app.include_router(api_keys.router, prefix="/api")  # Per-org user API keys
 app.include_router(dashboard.router, prefix="/api")  # GRC Dashboard work queue
 app.include_router(audit_log.router, prefix="/api")  # Audit trail (SOC 2 Type II)
 app.include_router(scope_preferences.router, prefix="/api")  # Audit scope preferences (Issue #362)
+app.include_router(library_canvas.router, prefix="/api")  # Control Library canvas view and saved views
 app.include_router(capability_themes.router, prefix="/api")  # KSI capability themes (Epic #317)
 app.include_router(features.router, prefix="/api")  # Runtime feature flags (#787)
 app.include_router(evidence_files.router, prefix="/api")  # Evidence S3 file uploads (Issue #324)

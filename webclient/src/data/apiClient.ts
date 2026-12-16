@@ -4953,6 +4953,106 @@ export async function getCatalogImportStatus(taskId: string): Promise<CatalogImp
   return apiFetch<CatalogImportStatus>(`/admin/catalog/import/${taskId}`)
 }
 
+// ---------------------------------------------------------------------------
+// Control Library canvas
+// ---------------------------------------------------------------------------
+
+/** One control's organisation-side record. Catalogue fields are joined in the browser on scf_id. */
+export interface LibraryCanvasControlRow {
+  scf_id: string
+  scoped_control_id?: string
+  selected: boolean
+  implementation_status?: string
+  maturity_level?: string
+  priority?: string
+  obligation_basis?: ObligationBasis
+  material: boolean
+  accountable_team_id?: string
+  /** Every team assigned to the control, accountable or supporting. */
+  team_ids: string[]
+}
+
+/** One evidence tracking record. The evidence request's text is in the catalogue. */
+export interface LibraryCanvasEvidenceRow {
+  evidence_id: string
+  tracking_id: string
+  is_tracked: boolean
+  frequency?: string
+  /** The linked system's name, else the free-text collecting system. */
+  system_name?: string
+  method_of_collection?: string
+  next_collection_date?: string
+  last_collection_date?: string
+  accountable_team_id?: string
+  team_ids: string[]
+}
+
+export interface LibraryCanvasData {
+  controls: LibraryCanvasControlRow[]
+  evidence: LibraryCanvasEvidenceRow[]
+  /** Every team of the organisation; `is_active` is false for an archived one. */
+  teams: { id: string; name: string; is_active?: boolean }[]
+  /** The teams the signed-in person belongs to. */
+  my_team_ids: string[]
+}
+
+/** The organisation's side of the Control Library canvas, in one read. */
+export async function getLibraryCanvas(orgId: string): Promise<LibraryCanvasData> {
+  return apiFetch<LibraryCanvasData>(`/organizations/${orgId}/library-canvas`)
+}
+
+/** The filters a canvas view can hold. The server refuses any other key. */
+export type LibraryViewFilterKey =
+  | 'owner' | 'pptdf' | 'csf' | 'scrm' | 'impl' | 'system' | 'fresh'
+  | 'domain' | 'framework' | 'basis' | 'scope'
+
+/** The settings of one canvas view, as the canvas reads them and the server stores them. */
+export interface LibraryViewConfig {
+  rows: 'controls' | 'evidence'
+  mode: 'in-scope' | 'full-library'
+  filters: Partial<Record<LibraryViewFilterKey, string[]>>
+  weight_min: number
+  material_only: boolean
+  search: string
+  group_by: string | null
+  columns: string[]
+  sort: { key: string; dir: 'asc' | 'desc' } | null
+}
+
+export interface LibrarySavedView {
+  id: string
+  name: string
+  is_shared: boolean
+  /** Whether the signed-in person saved it. Only they, or an admin for a shared view, may change it. */
+  is_mine: boolean
+  owner_name?: string | null
+  config: LibraryViewConfig
+  updated_at: string
+}
+
+export async function listLibraryViews(orgId: string): Promise<LibrarySavedView[]> {
+  return apiFetch<LibrarySavedView[]>(`/organizations/${orgId}/library-views`)
+}
+
+export async function createLibraryView(
+  orgId: string,
+  body: { name: string; is_shared: boolean; config: LibraryViewConfig },
+): Promise<LibrarySavedView> {
+  return apiClient.post<LibrarySavedView>(`/organizations/${orgId}/library-views`, body)
+}
+
+export async function updateLibraryView(
+  orgId: string,
+  viewId: string,
+  body: Partial<{ name: string; is_shared: boolean; config: LibraryViewConfig }>,
+): Promise<LibrarySavedView> {
+  return apiClient.patch<LibrarySavedView>(`/organizations/${orgId}/library-views/${encodeURIComponent(viewId)}`, body)
+}
+
+export async function deleteLibraryView(orgId: string, viewId: string): Promise<void> {
+  await apiClient.delete(`/organizations/${orgId}/library-views/${encodeURIComponent(viewId)}`)
+}
+
 // ---- Teams and business functions (Issue #822, phase 1) ----
 //
 // Teams are descriptive only. Nothing below grants, checks or implies a

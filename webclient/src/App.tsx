@@ -86,6 +86,8 @@ import {
   withEvidenceView,
   withLibraryItem,
   withLibraryMode,
+  withLibraryView,
+  withLibrarySavedView,
   withRiskItem,
   withVendorItem,
   withSystemItem,
@@ -183,6 +185,13 @@ function AppContent() {
   // Risk register tab: the ?risk= param from the URL (risk code to show in detail, or null).
   const [libraryMode, setLibraryMode] = useState(
     () => readAppLocation(window.location.search).libraryMode,
+  )
+  // Library tab: list or canvas (?view=), and which canvas view is open (?saved=).
+  const [libraryView, setLibraryView] = useState(
+    () => readAppLocation(window.location.search).libraryView,
+  )
+  const [librarySavedView, setLibrarySavedView] = useState<string | null>(
+    () => readAppLocation(window.location.search).librarySavedView,
   )
   // Seeded from the URL on mount so deep links land on the right risk.
   // An engagement review workspace asked for from outside the Engagements page
@@ -295,10 +304,26 @@ function AppContent() {
     }
     setLibraryItem(id)
   }, [])
-  const handleLibraryModeChange = useCallback((mode: typeof libraryMode) => {
-    pushSearch(withLibraryMode(window.location.search, mode))
+  // A mode the person picks is a place they went to (Back returns from it). A
+  // mode a canvas view brings with it is part of opening that view: no new entry.
+  const handleLibraryModeChange = useCallback((mode: typeof libraryMode, opts?: { replace?: boolean }) => {
+    const next = withLibraryMode(window.location.search, mode)
+    if (opts?.replace) replaceSearch(next)
+    else pushSearch(next)
     setLibraryMode(mode)
     setLibraryItem(null)
+  }, [])
+  // List <-> canvas is a place the reader goes to, so Back returns from it.
+  const handleLibraryViewChange = useCallback((view: typeof libraryView) => {
+    pushSearch(withLibraryView(window.location.search, view))
+    setLibraryView(view)
+    if (view !== 'canvas') setLibrarySavedView(null)
+  }, [])
+  // Changing which canvas view is open stays on the canvas: one history entry.
+  const handleLibrarySavedViewChange = useCallback((viewId: string | null) => {
+    replaceSearch(withLibrarySavedView(window.location.search, viewId))
+    setLibraryView('canvas')
+    setLibrarySavedView(viewId)
   }, [])
 
   // Handler for risk register tab ?risk= changes.
@@ -718,6 +743,8 @@ function AppContent() {
       // Restore libraryItem from the history entry we're navigating to
       setLibraryItem(loc.libraryItem)
       setLibraryMode(loc.libraryMode)
+      setLibraryView(loc.libraryView)
+      setLibrarySavedView(loc.librarySavedView)
       // Restore riskItem from the history entry we're navigating to
       setRiskItem(loc.riskItem)
       // Restore vendorItem from the history entry we're navigating to
@@ -980,6 +1007,10 @@ function AppContent() {
               onItemChange={handleLibraryItemChange}
               mode={libraryMode}
               onModeChange={handleLibraryModeChange}
+              view={libraryView}
+              onViewChange={handleLibraryViewChange}
+              savedView={librarySavedView}
+              onSavedViewChange={handleLibrarySavedViewChange}
               scopingData={scopingData}
               erlData={erlData}
               frameworkNames={frameworkNames}

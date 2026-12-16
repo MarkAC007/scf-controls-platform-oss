@@ -220,6 +220,11 @@ TENANT_SCOPED_EXCLUDED_TABLES: Dict[str, str] = {
         "not yet represented in the export set; computed and logged ISMS metric readings "
         "of the source deployment, which a tenant move does not carry yet"
     ),
+    # Control Library canvas.
+    "library_views": (
+        "not yet represented in the export set; saved Control Library canvas views, which "
+        "name teams and an owning user of the source deployment that a tenant move does not carry"
+    ),
 }
 
 

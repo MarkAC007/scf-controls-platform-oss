@@ -3,6 +3,19 @@
   "findings": [
     {
       "image": "scf-backend",
+      "id": "CVE-2026-119586",
+      "severity": "High",
+      "package": "libsqlite3-0 3.46.1-7+deb13u2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.01577,
+      "outcome": "accepted"
+    },
+    {
+      "image": "scf-backend",
       "id": "CVE-2026-148636",
       "severity": "High",
       "package": "perl-base 5.40.1-6+deb13u1",
@@ -152,58 +165,6 @@
     },
     {
       "image": "scf-backend",
-      "id": "CVE-2025-69720",
-      "severity": "High",
-      "package": "libncursesw6 6.5+20250216-2",
-      "fix_state": "wont-fix",
-      "fix_versions": [],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00521,
-      "outcome": "accepted"
-    },
-    {
-      "image": "scf-backend",
-      "id": "CVE-2025-69720",
-      "severity": "High",
-      "package": "libtinfo6 6.5+20250216-2",
-      "fix_state": "wont-fix",
-      "fix_versions": [],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00521,
-      "outcome": "accepted"
-    },
-    {
-      "image": "scf-backend",
-      "id": "CVE-2025-69720",
-      "severity": "High",
-      "package": "ncurses-base 6.5+20250216-2",
-      "fix_state": "wont-fix",
-      "fix_versions": [],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00521,
-      "outcome": "accepted"
-    },
-    {
-      "image": "scf-backend",
-      "id": "CVE-2025-69720",
-      "severity": "High",
-      "package": "ncurses-bin 6.5+20250216-2",
-      "fix_state": "wont-fix",
-      "fix_versions": [],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00521,
-      "outcome": "accepted"
-    },
-    {
-      "image": "scf-backend",
       "id": "CVE-2026-82560",
       "severity": "High",
       "package": "perl-base 5.40.1-6+deb13u1",
@@ -227,6 +188,58 @@
       "known_exploited": false,
       "epss": 0.00688,
       "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2025-69720",
+      "severity": "High",
+      "package": "libncursesw6 6.5+20250216-2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00513,
+      "outcome": "accepted"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2025-69720",
+      "severity": "High",
+      "package": "libtinfo6 6.5+20250216-2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00513,
+      "outcome": "accepted"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2025-69720",
+      "severity": "High",
+      "package": "ncurses-base 6.5+20250216-2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00513,
+      "outcome": "accepted"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2025-69720",
+      "severity": "High",
+      "package": "ncurses-bin 6.5+20250216-2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00513,
+      "outcome": "accepted"
     },
     {
       "image": "scf-backend",
@@ -503,6 +516,21 @@
     },
     {
       "image": "scf-backend",
+      "id": "GHSA-4xh5-x5gv-qwph",
+      "severity": "Medium",
+      "package": "pip 24.0",
+      "fix_state": "fixed",
+      "fix_versions": [
+        "25.3"
+      ],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00544,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
       "id": "CVE-2026-134703",
       "severity": "Medium",
       "package": "libexpat1 2.9.0-1~deb13u1",
@@ -551,21 +579,6 @@
       "ignored": false,
       "known_exploited": false,
       "epss": 0.00485,
-      "outcome": "reported"
-    },
-    {
-      "image": "scf-backend",
-      "id": "GHSA-4xh5-x5gv-qwph",
-      "severity": "Medium",
-      "package": "pip 24.0",
-      "fix_state": "fixed",
-      "fix_versions": [
-        "25.3"
-      ],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00513,
       "outcome": "reported"
     },
     {
@@ -1709,7 +1722,7 @@
       "image": "scf-backend",
       "id": "CVE-2024-56433",
       "severity": "Low",
-      "package": "login.defs 1:4.17.4-2+deb13u1",
+      "package": "login.defs 1:4.17.5-0+deb13u1",
       "fix_state": "wont-fix",
       "fix_versions": [],
       "vex": [],
@@ -1722,7 +1735,7 @@
       "image": "scf-backend",
       "id": "CVE-2024-56433",
       "severity": "Low",
-      "package": "passwd 1:4.17.4-2+deb13u1",
+      "package": "passwd 1:4.17.5-0+deb13u1",
       "fix_state": "wont-fix",
       "fix_versions": [],
       "vex": [],
@@ -1960,6 +1973,19 @@
     },
     {
       "image": "scf-backend",
+      "id": "CVE-2026-151128",
+      "severity": "Unknown",
+      "package": "perl-base 5.40.1-6+deb13u1",
+      "fix_state": "not-fixed",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00232,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
       "id": "CVE-2025-66382",
       "severity": "Medium",
       "package": "libexpat1 2.9.0-1~deb13u1",
@@ -2176,6 +2202,19 @@
     },
     {
       "image": "scf-backend",
+      "id": "CVE-2026-151129",
+      "severity": "Unknown",
+      "package": "perl-base 5.40.1-6+deb13u1",
+      "fix_state": "not-fixed",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00203,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
       "id": "CVE-2026-16052",
       "severity": "Low",
       "package": "python 3.11.18",
@@ -2191,6 +2230,19 @@
     },
     {
       "image": "scf-backend",
+      "id": "CVE-2026-139842",
+      "severity": "Unknown",
+      "package": "perl-base 5.40.1-6+deb13u1",
+      "fix_state": "not-fixed",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00198,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
       "id": "CVE-2026-103995",
       "severity": "Low",
       "package": "python 3.11.18",
@@ -2202,6 +2254,19 @@
       "ignored": false,
       "known_exploited": false,
       "epss": 0.00388,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2026-139843",
+      "severity": "Unknown",
+      "package": "perl-base 5.40.1-6+deb13u1",
+      "fix_state": "not-fixed",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00189,
       "outcome": "reported"
     },
     {
@@ -2299,6 +2364,32 @@
     },
     {
       "image": "scf-backend",
+      "id": "CVE-2026-139841",
+      "severity": "Unknown",
+      "package": "perl-base 5.40.1-6+deb13u1",
+      "fix_state": "not-fixed",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00146,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2026-139845",
+      "severity": "Unknown",
+      "package": "perl-base 5.40.1-6+deb13u1",
+      "fix_state": "not-fixed",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00146,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
       "id": "GHSA-jp4c-xjxw-mgf9",
       "severity": "Medium",
       "package": "pip 24.0",
@@ -2309,7 +2400,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00132,
+      "epss": 0.00135,
       "outcome": "reported"
     },
     {
@@ -2448,7 +2539,7 @@
       "image": "scf-backend",
       "id": "CVE-2007-5686",
       "severity": "Negligible",
-      "package": "login.defs 1:4.17.4-2+deb13u1",
+      "package": "login.defs 1:4.17.5-0+deb13u1",
       "fix_state": "not-fixed",
       "fix_versions": [],
       "vex": [],
@@ -2461,7 +2552,7 @@
       "image": "scf-backend",
       "id": "CVE-2007-5686",
       "severity": "Negligible",
-      "package": "passwd 1:4.17.4-2+deb13u1",
+      "package": "passwd 1:4.17.5-0+deb13u1",
       "fix_state": "not-fixed",
       "fix_versions": [],
       "vex": [],
@@ -2636,7 +2727,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.0043,
+      "epss": 0.00463,
       "outcome": "reported"
     },
     {
@@ -2649,7 +2740,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.0043,
+      "epss": 0.00463,
       "outcome": "reported"
     },
     {
@@ -2662,7 +2753,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.0043,
+      "epss": 0.00463,
       "outcome": "reported"
     },
     {
@@ -2675,7 +2766,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.0043,
+      "epss": 0.00463,
       "outcome": "reported"
     },
     {
@@ -2688,7 +2779,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.0043,
+      "epss": 0.00463,
       "outcome": "reported"
     },
     {
@@ -2701,7 +2792,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.0043,
+      "epss": 0.00463,
       "outcome": "reported"
     },
     {
@@ -2714,7 +2805,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.0043,
+      "epss": 0.00463,
       "outcome": "reported"
     },
     {
@@ -2727,7 +2818,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.0043,
+      "epss": 0.00463,
       "outcome": "reported"
     },
     {
@@ -2740,7 +2831,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.0043,
+      "epss": 0.00463,
       "outcome": "reported"
     },
     {
@@ -3050,7 +3141,7 @@
     }
   ],
   "blocked": false,
-  "enforcing": false,
+  "enforcing": true,
   "enforce_from": "2026-12-14",
   "policy": {
     "accept_unfixed_until": "2027-05-21",

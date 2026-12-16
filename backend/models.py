@@ -5303,3 +5303,46 @@ class IsmsMetricResult(Base):
 
     def __repr__(self):
         return f"<IsmsMetricResult(metric={self.objective_metric_id}, on={self.measured_on})>"
+
+
+class LibraryView(Base):
+    """A saved view of the Control Library canvas.
+
+    The canvas lets a person choose which rows (controls or evidence items),
+    filters, grouping and columns they look at. A saved view is that choice
+    with a name, so it can be opened again and, when shared, opened by
+    everybody in the organisation.
+
+    ``config`` is the view's settings as the canvas reads them (rows, mode,
+    filters, grouping, columns, sort). It is validated on the way in by
+    ``api/library_canvas.py``; nothing in it is executed or used to build SQL.
+    It never holds data, only the choice of what to show.
+
+    ``owner_user_id`` is SET NULL, not CASCADE: a shared view should outlive
+    the account of the person who made it. A private view whose owner is gone
+    is unreachable, which is the correct outcome for something that was only
+    ever theirs.
+    """
+
+    __tablename__ = "library_views"
+    __table_args__ = (
+        Index('ix_library_views_org_owner', 'organization_id', 'owner_user_id'),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4,
+                server_default=text('gen_random_uuid()'))
+    organization_id = Column(UUID(as_uuid=True),
+                             ForeignKey("organizations.id", ondelete="CASCADE"),
+                             nullable=False)
+    owner_user_id = Column(UUID(as_uuid=True),
+                           ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    name = Column(String(120), nullable=False)
+    is_shared = Column(Boolean, nullable=False, default=False,
+                       server_default=text('false'))
+    config = Column(JSONB, nullable=False)
+    created_at = Column(DateTime(timezone=False), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=False), server_default=func.now(),
+                        onupdate=func.now(), nullable=False)
+
+    def __repr__(self):
+        return f"<LibraryView(id={self.id}, name={self.name!r}, shared={self.is_shared})>"
