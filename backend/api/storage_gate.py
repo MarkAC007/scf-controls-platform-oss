@@ -41,6 +41,38 @@ STORAGE_NOT_CONFIGURED_MESSAGE = (
 )
 
 
+#: Machine-readable discriminator for the platform-scope refusal.
+PLATFORM_STORAGE_NOT_CONFIGURED = "platform_storage_not_configured"
+
+PLATFORM_STORAGE_NOT_CONFIGURED_MESSAGE = (
+    "No platform store is configured, so the workbook cannot be handed to the "
+    "import worker. Organisation evidence stores are not affected. The "
+    "platform store is the bundled MinIO, or EVIDENCE_BUCKET and a credential "
+    "in the environment; on a single-organisation install (OSS_SINGLE_TENANT) "
+    f"it is that organisation's active store under {EVIDENCE_STORAGE_SCREEN}. "
+    "Until one exists, load the catalogue with the command-line importer: "
+    "docker compose --profile init run --rm catalog-importer."
+)
+
+
+def platform_storage_not_configured() -> HTTPException:
+    """The refusal for "the PLATFORM scope has no store" (#166).
+
+    A different condition from :func:`storage_not_configured`, with a different
+    person to clear it: that one is an organisation administrator and the
+    Settings screen, this one is whoever operates the installation. Answering
+    it with the organisation message told a platform administrator to do the
+    thing they had already done.
+    """
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "error": PLATFORM_STORAGE_NOT_CONFIGURED,
+            "message": PLATFORM_STORAGE_NOT_CONFIGURED_MESSAGE,
+        },
+    )
+
+
 def storage_not_configured() -> HTTPException:
     """The single refusal every unconfigured-storage path raises.
 

@@ -61,7 +61,9 @@ from schemas_catalog_upgrade import (
     UpgradeRevertResponse,
     UpgradeUploadResponse,
 )
+from api.storage_gate import platform_storage_not_configured
 from services import storage_service
+from services.storage_config import StorageNotConfigured
 from services.catalog_apply import (
     RevertBlockedError,
     RevertNotLatestError,
@@ -320,6 +322,12 @@ async def upload_upgrade_workbook(
         object_key = f"{UPGRADE_OBJECT_PREFIX}/{run.id}/workbook.xlsx"
         try:
             storage_service.put_bytes(object_key, body, _XLSX_CONTENT_TYPE, _PLATFORM_ORG_TAG)
+        except StorageNotConfigured as exc:
+            # Not a gateway failure: nothing was dialled. The platform scope
+            # has no store, and the operator needs to be told that, not that
+            # the store "could not" take the file (#166).
+            logger.warning("Upgrade workbook refused: no platform store is configured")
+            raise platform_storage_not_configured() from exc
         except Exception as exc:  # noqa: BLE001 — surface a clean 502 to the operator
             logger.exception("Failed to stash upgrade workbook")
             raise HTTPException(

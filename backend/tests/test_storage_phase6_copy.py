@@ -1438,7 +1438,7 @@ def _facade_capture(monkeypatch, name):
     import services.s3_service as s3
 
     monkeypatch.setattr(s3, name, _fake)
-    monkeypatch.setattr(facade, "_detect_backend", lambda: facade.BACKEND_S3)
+    monkeypatch.setattr(facade, "_detect_backend", lambda config=None: facade.BACKEND_S3)
     return seen
 
 
@@ -1501,7 +1501,7 @@ def test_the_validation_rule_passes_the_files_organisation_and_configuration(mon
         return True
 
     monkeypatch.setattr(facade, "check_object_exists", _check)
-    monkeypatch.setattr(facade, "is_configured", lambda: True)
+    monkeypatch.setattr(facade, "is_configured", lambda *scope: True)
 
     evidence_file = _StampedFile(
         s3_key="org/EV-1/f.pdf",
@@ -1530,7 +1530,7 @@ def test_the_validation_rule_sends_no_configuration_for_an_unstamped_file(monkey
             seen.update(args=(key, org_id, storage_config_id)) or True
         ),
     )
-    monkeypatch.setattr(facade, "is_configured", lambda: True)
+    monkeypatch.setattr(facade, "is_configured", lambda *scope: True)
 
     asyncio.run(
         validation_service._rule_s3_object_exists(

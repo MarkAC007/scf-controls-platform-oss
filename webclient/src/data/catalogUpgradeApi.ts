@@ -80,6 +80,9 @@ async function errorMessageFrom(response: Response): Promise<string> {
       message = detail.map((e: { msg?: string }) => e.msg || 'Validation error').join('; ')
     } else if (detail && typeof detail === 'object' && typeof detail.detail === 'string') {
       message = detail.detail
+    } else if (detail && typeof detail === 'object' && typeof detail.message === 'string') {
+      // The structured refusals (`api/storage_gate.py`) carry `error` + `message`.
+      message = detail.message
     }
   } catch {
     // non-JSON error body — keep status text

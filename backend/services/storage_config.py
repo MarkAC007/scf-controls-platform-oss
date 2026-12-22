@@ -1235,10 +1235,16 @@ class StorageConfigResolver:
         detail blobs belong to the platform, not to a tenant, and must keep
         resolving without an organisation in scope.
         """
-        _, platform = self._snapshot()
+        orgs, platform = self._snapshot()
         if platform is not None:
             return config_from_row(platform)
-        return resolve_from_env(None)
+        config = resolve_from_env(None)
+        if config.is_configured:
+            return config
+        sole = _single_tenant_sole_row(orgs)
+        if sole is not None:
+            return config_from_row(sole)
+        return config
 
     def resolve_for_file(
         self,
@@ -1302,6 +1308,38 @@ class StorageConfigResolver:
             # metadata tag and the key prefix.
             return replace(config, organization_id=str(organization_id))
         return config
+
+
+def _single_tenant_sole_row(
+    orgs: Dict[str, StoredConfigRow],
+) -> Optional[StoredConfigRow]:
+    """The one organisation's active row, on a single-organisation install.
+
+    The last resort for the platform scope (#166). A ``--no-minio`` install
+    whose administrator configured storage under Settings has an organisation
+    row and nothing else: no platform row, because nothing in the product
+    writes one outside the bundled-MinIO bootstrap, and no ``EVIDENCE_BUCKET``,
+    because the Settings screen is what replaced it. The catalogue workbook and
+    the upgrade diffs then had nowhere to go. On an install that is declared
+    single-tenant the organisation *is* the platform's only user, so its store
+    is the honest answer.
+
+    Deliberately narrow: only when ``OSS_SINGLE_TENANT`` is set, and only when
+    exactly one organisation has an active row. With two there is no way to
+    say whose store the platform's artefacts belong in, and a multi-tenant
+    install must never put them in a tenant's bucket.
+
+    The flag is read from the environment rather than from the cached startup
+    verdict in ``services.single_tenant``, because that verdict is evaluated by
+    the API process only and this also runs in the Celery worker.
+    """
+    if len(orgs) != 1:
+        return None
+    from services.single_tenant import single_tenant_flag_set
+
+    if not single_tenant_flag_set():
+        return None
+    return next(iter(orgs.values()))
 
 
 #: The resolver every caller shares. Tests that need two processes' worth of

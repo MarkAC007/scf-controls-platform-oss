@@ -768,7 +768,7 @@ def download_evidence_bytes(
     """
     from services.storage_service import download_blob_stream, is_configured
 
-    if not is_configured():
+    if not is_configured(org_id, storage_config_id):
         logger.warning("Evidence storage not configured — cannot download file")
         return None
 
