@@ -277,7 +277,16 @@ async def _rule_s3_object_exists(evidence_file: "EvidenceFile") -> Dict[str, str
     """
     from services.storage_service import is_configured, check_object_exists
 
-    if not is_configured():
+    # Asked about the store this file is in, not about the platform's: an
+    # organisation on its own store has one whether or not the platform does.
+    if not is_configured(
+        str(evidence_file.organization_id) if evidence_file.organization_id else None,
+        (
+            str(evidence_file.storage_config_id)
+            if getattr(evidence_file, "storage_config_id", None)
+            else None
+        ),
+    ):
         return {
             "rule": "s3_object_exists",
             "level": "warning",

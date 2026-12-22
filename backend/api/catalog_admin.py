@@ -20,9 +20,11 @@ from catalog_models import SCFCatalogControl
 from celery_app import celery_app
 from database import get_db
 from schemas_catalog_upgrade import CatalogStatusExtended
+from api.storage_gate import platform_storage_not_configured
 from services import storage_service
 from services.catalog_apply import get_current_catalog_version
-from services.single_tenant import is_single_tenant_active, single_tenant_org_id
+from services.single_tenant import is_single_tenant_active
+from services.storage_config import StorageNotConfigured
 
 logger = logging.getLogger(__name__)
 
@@ -124,9 +126,17 @@ async def import_catalog(
 
     task_id = str(uuid.uuid4())
     object_key = f"_catalog-import/{task_id}.xlsx"
-    org_id = single_tenant_org_id() or "single-tenant"
+    # Platform scope, like the upgrade workbook: the worker reads this key
+    # back with no organisation in scope, so it has to be written to the same
+    # store. Writing under the organisation resolved the organisation's own
+    # store when it had one, and the worker then looked in the platform's.
     try:
-        storage_service.put_bytes(object_key, body, _XLSX_CONTENT_TYPE, org_id)
+        storage_service.put_bytes(
+            object_key, body, _XLSX_CONTENT_TYPE, storage_service.PLATFORM_ORG_TAG
+        )
+    except StorageNotConfigured as exc:
+        logger.warning("Catalogue upload refused: no platform store is configured")
+        raise platform_storage_not_configured() from exc
     except Exception as exc:  # noqa: BLE001 — surface a clean 502 to the operator
         logger.exception("Failed to stash catalogue upload")
         raise HTTPException(

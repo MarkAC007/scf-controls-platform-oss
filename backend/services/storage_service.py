@@ -44,6 +44,12 @@ BACKEND_AZURE = "azure"
 BACKEND_S3 = "s3"
 BACKEND_NONE = "none"
 
+#: The ``org_id`` a platform-scope writer passes to :func:`put_bytes`. It is a
+#: metadata tag, not an organisation: the catalogue workbook and the upgrade
+#: diffs belong to the platform, are read back with no organisation in scope,
+#: and so must be written to the platform store too.
+PLATFORM_ORG_TAG = "platform"
+
 # ---------------------------------------------------------------------------
 # Backend detection
 # ---------------------------------------------------------------------------
@@ -54,9 +60,33 @@ BACKEND_NONE = "none"
 #: same verdict on every single storage operation.
 _BACKEND: Optional[str] = None
 
+#: Organisations already warned about as having no store, for the same reason:
+#: one line per organisation, not one per storage operation.
+_UNCONFIGURED_ORGS_WARNED: set = set()
 
-def _detect_backend() -> str:
-    """Detect which storage backend is configured, on every call."""
+NO_PLATFORM_STORE_MESSAGE = (
+    "No platform evidence store configured: no platform-scope configuration "
+    "row and no EVIDENCE_BUCKET. Platform artefacts (the catalogue upgrade "
+    "workbook and its diffs) need one: the bundled MinIO, EVIDENCE_BUCKET and "
+    "a credential in the environment, or, on a single-organisation install "
+    "(OSS_SINGLE_TENANT), that organisation's active store under Settings, "
+    "Evidence storage. Organisations with their own active store are not "
+    "affected."
+)
+
+
+def _detect_backend(config: Optional[ResolvedStorageConfig] = None) -> str:
+    """Detect which storage backend serves an operation, on every call.
+
+    ``config`` is the configuration the operation is about to use: the
+    organisation's, or one file's own. ``None`` asks about the platform scope.
+
+    The verdict has to be about *that* configuration. It used to be about the
+    platform scope alone, whatever was being asked, so an organisation with its
+    own active store was refused as "not configured" on any install that had no
+    platform store beside it (#166) — which is exactly a ``--no-minio`` install
+    that followed the installer's advice to configure storage in Settings.
+    """
     global _BACKEND
 
     if os.getenv("AZURE_STORAGE_ACCOUNT_NAME"):
@@ -92,16 +122,32 @@ def _detect_backend() -> str:
             "Evidence storage) or from the AWS_/EVIDENCE_ environment. "
             "Remove AZURE_STORAGE_ACCOUNT_NAME to silence this."
         )
+    if config is not None:
+        # Scoped to an organisation or a file. Logged only when there is no
+        # store, and once per organisation: the platform verdict below is the
+        # one that announces the backend.
+        if config.is_configured:
+            return BACKEND_S3
+        org_key = str(config.organization_id or "")
+        if org_key not in _UNCONFIGURED_ORGS_WARNED:
+            _UNCONFIGURED_ORGS_WARNED.add(org_key)
+            logger.warning(
+                "No evidence store configured for organisation %s: it has no "
+                "active configuration row, and there is no platform store or "
+                "EVIDENCE_BUCKET to fall back on. An organisation "
+                "administrator configures one under Settings, Evidence "
+                "storage.",
+                org_key or "(unknown)",
+            )
+        return BACKEND_NONE
+
     if storage_config.resolve_platform().is_configured:
         backend = BACKEND_S3
         message = "Storage backend: S3"
         level = logging.INFO
     else:
         backend = BACKEND_NONE
-        message = (
-            "No evidence store configured: no active configuration row and no "
-            "EVIDENCE_BUCKET. Configure one under Settings, Evidence storage."
-        )
+        message = NO_PLATFORM_STORE_MESSAGE
         level = logging.WARNING
 
     if backend != _BACKEND:
@@ -120,6 +166,7 @@ def reset_backend_cache() -> None:
     """
     global _BACKEND
     _BACKEND = None
+    _UNCONFIGURED_ORGS_WARNED.clear()
 
 
 def invalidate() -> None:
@@ -140,7 +187,7 @@ def invalidate() -> None:
 
 
 def get_backend() -> str:
-    """Return the detected backend name: 'azure', 's3', or 'none'."""
+    """Return the backend of the PLATFORM scope: 'azure', 's3', or 'none'."""
     return _detect_backend()
 
 
@@ -182,15 +229,32 @@ def resolve_config_for_file(
     return storage_config.resolve_for_file(org_id, storage_config_id)
 
 
-def is_configured() -> bool:
-    """Check if any evidence storage backend is configured and ready."""
-    backend = _detect_backend()
+def is_configured(
+    org_id: Optional[str] = None,
+    storage_config_id: Optional[str] = None,
+) -> bool:
+    """Whether there is a store for the scope being asked about.
+
+    With no arguments this is the platform scope, which is what it always
+    answered. A caller that holds an organisation, or one file's own
+    ``storage_config_id``, passes them, so the answer is about the store that
+    operation would actually use rather than about the platform's (#166).
+    """
+    if org_id is None and storage_config_id is None:
+        backend = _detect_backend()
+    else:
+        try:
+            config = resolve_config_for_file(org_id, storage_config_id)
+        except storage_config.StorageConfigError:
+            # A row applies and cannot be used (an undecryptable secret). That
+            # is a store that is configured and broken, not an absent one, and
+            # the operation itself is what reports why.
+            return True
+        backend = _detect_backend(config)
     if backend == BACKEND_AZURE:
         from services.azure_blob_service import is_configured as azure_configured
         return azure_configured()
-    elif backend == BACKEND_S3:
-        return storage_config.resolve_platform().is_configured
-    return False
+    return backend == BACKEND_S3
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +293,8 @@ def generate_upload_presigned_post(
     The result carries ``expires_in`` so the caller reports the expiry that was
     actually signed rather than a value frozen at import (R8).
     """
-    backend = _detect_backend()
+    config = resolve_config(org_id)
+    backend = _detect_backend(config)
     if backend == BACKEND_AZURE:
         from services.azure_blob_service import (
             EVIDENCE_URL_EXPIRY as azure_expiry,
@@ -240,7 +305,7 @@ def generate_upload_presigned_post(
         return result
     elif backend == BACKEND_S3:
         from services.s3_service import generate_upload_presigned_post as s3_fn
-        return s3_fn(org_id, filename, content_type, config=resolve_config(org_id))
+        return s3_fn(org_id, filename, content_type, config=config)
     raise StorageNotConfigured("Evidence storage not configured")
 
 
@@ -257,7 +322,8 @@ def generate_download_url(
     *current* store would produce a URL to an object that is not there yet —
     the failure a copy between stores is otherwise guaranteed to cause.
     """
-    backend = _detect_backend()
+    config = resolve_config_for_file(org_id, storage_config_id)
+    backend = _detect_backend(config)
     if backend == BACKEND_AZURE:
         if storage_config_id is not None:
             _refuse_azure_per_row()
@@ -265,12 +331,7 @@ def generate_download_url(
         return azure_fn(org_id, file_key, filename)
     elif backend == BACKEND_S3:
         from services.s3_service import generate_download_url as s3_fn
-        return s3_fn(
-            org_id,
-            file_key,
-            filename,
-            config=resolve_config_for_file(org_id, storage_config_id),
-        )
+        return s3_fn(org_id, file_key, filename, config=config)
     raise StorageNotConfigured("Evidence storage not configured")
 
 
@@ -296,15 +357,14 @@ def tag_evidence_object(
     uploaded_by: Optional[str] = None,
 ) -> dict:
     """Apply metadata/tags to an uploaded evidence file."""
-    backend = _detect_backend()
+    config = resolve_config(org_id)
+    backend = _detect_backend(config)
     if backend == BACKEND_AZURE:
         from services.azure_blob_service import tag_evidence_object as azure_fn
         return azure_fn(file_key, org_id, evidence_id, uploaded_by)
     elif backend == BACKEND_S3:
         from services.s3_service import tag_evidence_object as s3_fn
-        return s3_fn(
-            file_key, org_id, evidence_id, uploaded_by, config=resolve_config(org_id)
-        )
+        return s3_fn(file_key, org_id, evidence_id, uploaded_by, config=config)
     raise StorageNotConfigured("Evidence storage not configured")
 
 
@@ -322,7 +382,8 @@ def move_to_quarantine(
     moved nothing, and the failure surfaced only as an audit row with the key
     unchanged.
     """
-    backend = _detect_backend()
+    config = resolve_config_for_file(org_id, storage_config_id)
+    backend = _detect_backend(config)
     if backend == BACKEND_AZURE:
         if storage_config_id is not None:
             _refuse_azure_per_row()
@@ -330,11 +391,7 @@ def move_to_quarantine(
         return azure_fn(file_key, org_id)
     elif backend == BACKEND_S3:
         from services.s3_service import move_to_quarantine as s3_fn
-        return s3_fn(
-            file_key,
-            org_id,
-            config=resolve_config_for_file(org_id, storage_config_id),
-        )
+        return s3_fn(file_key, org_id, config=config)
     # Fallback: return quarantine key even if no backend
     import uuid
     file_id = uuid.uuid4().hex[:12]
@@ -344,13 +401,14 @@ def move_to_quarantine(
 
 def write_inbox_payload(s3_key: str, body: bytes, org_id: str) -> None:
     """Write raw webhook inbox payload bytes to storage."""
-    backend = _detect_backend()
+    config = resolve_config(org_id)
+    backend = _detect_backend(config)
     if backend == BACKEND_AZURE:
         from services.azure_blob_service import write_inbox_payload as azure_fn
         azure_fn(s3_key, body, org_id)
     elif backend == BACKEND_S3:
         from services.s3_service import write_inbox_payload as s3_fn
-        s3_fn(s3_key, body, org_id, config=resolve_config(org_id))
+        s3_fn(s3_key, body, org_id, config=config)
     else:
         raise StorageNotConfigured("Evidence storage not configured")
 
@@ -368,14 +426,25 @@ def put_bytes(
     both why the facade drifted and why the Azure path could never have
     completed a catalogue import, the mandatory first step of any install.
 
+    ``org_id`` of :data:`PLATFORM_ORG_TAG` is a platform-scope write. It
+    resolves the platform store, which is where :func:`download_blob_stream`
+    and :func:`delete_object` look for the same key when no organisation is
+    passed. Resolving the tag as if it were an organisation id happened to
+    give the same answer only while a platform row or the environment existed.
+
     Raises:
         ValueError: If evidence storage is not configured, or the active
             backend has no implementation.
     """
-    backend = _detect_backend()
+    if org_id == PLATFORM_ORG_TAG:
+        config = storage_config.resolve_platform()
+        backend = _detect_backend()
+    else:
+        config = resolve_config(org_id)
+        backend = _detect_backend(config)
     if backend == BACKEND_S3:
         from services.s3_service import put_bytes as s3_fn
-        s3_fn(s3_key, body, content_type, org_id, config=resolve_config(org_id))
+        s3_fn(s3_key, body, content_type, org_id, config=config)
         return
     if backend == BACKEND_AZURE:
         # Deliberately not implemented: D1/D13 retire Azure Blob evidence
@@ -448,7 +517,12 @@ def download_blob_stream(
     served from the store its bytes are in rather than from whichever store its
     organisation is writing to now.
     """
-    backend = _detect_backend()
+    if org_id is not None or storage_config_id is not None:
+        config = resolve_config_for_file(org_id, storage_config_id)
+        backend = _detect_backend(config)
+    else:
+        config = storage_config.resolve_platform()
+        backend = _detect_backend()
     if backend == BACKEND_AZURE:
         if storage_config_id is not None:
             _refuse_azure_per_row()
@@ -456,11 +530,6 @@ def download_blob_stream(
         return azure_fn(file_key)
     elif backend == BACKEND_S3:
         from services.s3_service import download_blob_stream as s3_fn
-        config = (
-            resolve_config_for_file(org_id, storage_config_id)
-            if (org_id is not None or storage_config_id is not None)
-            else storage_config.resolve_platform()
-        )
         return s3_fn(file_key, config=config)
     raise StorageNotConfigured("Evidence storage not configured")
 
@@ -482,7 +551,12 @@ def check_object_exists(
     before — reported every file of every organisation on its own store as
     missing, from its first upload onward, not merely after a switch.
     """
-    backend = _detect_backend()
+    if org_id is not None or storage_config_id is not None:
+        config = resolve_config_for_file(org_id, storage_config_id)
+        backend = _detect_backend(config)
+    else:
+        config = storage_config.resolve_platform()
+        backend = _detect_backend()
     if backend == BACKEND_AZURE:
         if storage_config_id is not None:
             _refuse_azure_per_row()
@@ -490,11 +564,6 @@ def check_object_exists(
         return azure_fn(file_key)
     elif backend == BACKEND_S3:
         from services.s3_service import check_object_exists as s3_fn
-        config = (
-            resolve_config_for_file(org_id, storage_config_id)
-            if (org_id is not None or storage_config_id is not None)
-            else storage_config.resolve_platform()
-        )
         return s3_fn(file_key, config=config)
     return False
 
@@ -619,7 +688,7 @@ HEALTH_OK = "ok"
 HEALTH_UNCONFIGURED = "unconfigured"
 HEALTH_ERROR = "error"
 
-# `source` vocabulary. Four values, because "bundled" and "platform" are the
+# `source` vocabulary. Five values, because "bundled" and "platform" are the
 # same row shape but a very different operational fact — one is inside this
 # stack and inside `scripts/backup.sh`, the other is not. `none` exists here
 # and deliberately does NOT exist on the org-scoped effective read (D42): the
@@ -628,6 +697,9 @@ HEALTH_ERROR = "error"
 HEALTH_SOURCE_BUNDLED = "bundled"
 HEALTH_SOURCE_PLATFORM = "platform"
 HEALTH_SOURCE_LEGACY_ENV = "legacy_env"
+#: A single-organisation install with no platform store of its own, where the
+#: platform scope is served by that organisation's active store (#166).
+HEALTH_SOURCE_ORGANISATION = "organisation"
 HEALTH_SOURCE_NONE = "none"
 
 
@@ -694,9 +766,11 @@ def evidence_storage_health() -> dict:
 
     if config.source == storage_config.SOURCE_PLATFORM:
         source = HEALTH_SOURCE_BUNDLED if config.is_bundled else HEALTH_SOURCE_PLATFORM
+    elif config.source == storage_config.SOURCE_ORG:
+        # The single-tenant fallback in `resolve_platform`: no platform row, no
+        # environment store, and exactly one organisation with an active row.
+        source = HEALTH_SOURCE_ORGANISATION
     else:
-        # `resolve_platform` yields either a platform row or the environment
-        # synthesis; there is no third case, and SOURCE_ORG cannot appear.
         source = HEALTH_SOURCE_LEGACY_ENV
 
     return {

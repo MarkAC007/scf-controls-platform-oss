@@ -285,6 +285,32 @@ def test_upload_creates_run_stashes_workbook_and_dispatches_staging(
     ]
 
 
+def test_upload_with_no_platform_store_is_a_409_that_says_so(client_factory, monkeypatch):
+    """#166: nothing was dialled, so it is not a 502, and the operator has to
+    be told it is the PLATFORM store that is missing, not their organisation's."""
+    from services.storage_config import StorageNotConfigured
+
+    calls = _patch_send_task(monkeypatch)
+
+    def _put(key, body, content_type, org_id):
+        raise StorageNotConfigured("Evidence storage not configured")
+
+    monkeypatch.setattr(cua.storage_service, "put_bytes", _put)
+
+    session = FakeSession([_Result([])])  # in-flight check: none
+    client = client_factory(session)
+    resp = client.post(
+        "/api/admin/catalog/upgrade",
+        files={"file": ("scf-new.xlsx", b"workbook-bytes", _XLSX)},
+    )
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert detail["error"] == "platform_storage_not_configured"
+    assert "platform store" in detail["message"]
+    assert not session.committed
+    assert calls == []
+
+
 def test_upload_second_in_flight_run_is_409(client_factory, monkeypatch):
     calls = _patch_send_task(monkeypatch)
     existing = _make_run(status="staged")
