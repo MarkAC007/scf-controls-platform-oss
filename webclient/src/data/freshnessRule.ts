@@ -36,7 +36,7 @@ export const FRESHNESS_RULE: Record<FreshnessStatus, string> = {
   green: 'Fresh — the period this evidence covers ended within the item’s collection threshold.',
   amber: `Stale — past the threshold, but within ${AMBER_GRACE_MULTIPLIER}× of it.`,
   red: `Critical — more than ${AMBER_GRACE_MULTIPLIER}× the threshold since the period it covers ended.`,
-  unknown: 'No Data — nothing collected yet, or the item has no collection frequency set.',
+  unknown: 'No Data — nothing collected yet, no file passed its integrity check, or the item has no collection frequency set.',
 }
 
 /** Shown once above the list, so the colours are legible without hovering. */

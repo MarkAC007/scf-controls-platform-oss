@@ -12,14 +12,14 @@ import {
 import { EvidenceFilePreviewModal } from './EvidenceFilePreviewModal'
 import { ASSESSMENT_STATUS_LABELS, verdictPresentation } from './assessmentVerdict'
 
-// M4 (#574) — when the per-window review workflow is enabled, the per-file
-// Approve/Reject buttons are hidden because reviews now happen at the window
-// level (see ``WindowReviewPanel``). The row-level review badge stays visible
-// for historical context. When the flag is unset (default), behaviour is
-// unchanged — existing tests and existing per-file reviews keep working.
+// M4 (#574) — when the per-window review workflow is enabled, a file that can
+// be reviewed through a window has no Approve/Reject buttons here: its review
+// happens at the window level (see ``WindowReviewPanel``). A file no window can
+// take keeps them (#1500). The row-level review badge stays visible either way.
 import { PER_WINDOW_REVIEW_ENABLED } from '../../data/featureFlags'
 import { useAiEvidenceAssessmentEnabled } from '../../hooks/useAiEvidenceAssessmentEnabled'
 import { docVersionLabel } from '../documents/docVersion'
+import type { EvidenceWindowAssessment } from '../../types'
 
 // ---- Props ----
 
@@ -31,6 +31,11 @@ interface EvidenceFileListProps {
   canReview?: boolean
   /** Whether this user may request AI assessments. Backend requires ``editor``. */
   canAssess?: boolean
+  /**
+   * The item's latest window assessment: ``null`` when it has none, undefined
+   * until that is known. Decides which files are reviewed one by one.
+   */
+  latestWindow?: EvidenceWindowAssessment | null
 }
 
 /**
@@ -418,11 +423,7 @@ function FileRow({ file, onDelete, onReview, isDeleting, isReviewing, onView, is
                 Delete
               </button>
             )}
-            {/* M4 (#574): when ``VITE_ENABLE_PER_WINDOW_REVIEW=true`` the
-                per-file Approve/Reject buttons hide — review happens at the
-                window level via ``WindowReviewPanel``. The review badge above
-                stays visible for historical context. */}
-            {!PER_WINDOW_REVIEW_ENABLED && canReview && onReview && file.review_status !== 'approved' && (
+            {canReview && onReview && file.review_status !== 'approved' && (
               <button
                 type="button"
                 className="evidence-files-approve-btn"
@@ -432,7 +433,7 @@ function FileRow({ file, onDelete, onReview, isDeleting, isReviewing, onView, is
                 Approve
               </button>
             )}
-            {!PER_WINDOW_REVIEW_ENABLED && canReview && onReview && file.review_status !== 'rejected' && (
+            {canReview && onReview && file.review_status !== 'rejected' && (
               <button
                 type="button"
                 className="evidence-files-reject-btn"
@@ -458,6 +459,7 @@ export function EvidenceFileList({
   canDelete,
   canReview,
   canAssess,
+  latestWindow,
 }: EvidenceFileListProps) {
   const [files, setFiles] = useState<EvidenceFileResponse[]>([])
   const [loading, setLoading] = useState(true)
@@ -472,6 +474,12 @@ export function EvidenceFileList({
   // backend has AI evidence assessment switched off (the default).
   const aiAssessmentOff = useAiEvidenceAssessmentEnabled() === false
   const bulkAssessAllowed = Boolean(canAssess) && !aiAssessmentOff
+  // The same rule as the single-file review route, which answers 410 for a file
+  // that can be reviewed through a window (#1500).
+  const reviewedOneByOne = (fileId: string) =>
+    !PER_WINDOW_REVIEW_ENABLED
+    || latestWindow === null
+    || (aiAssessmentOff && latestWindow?.file_ids?.includes(fileId) === false)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkMessage, setBulkMessage] = useState<string | null>(null)
 
@@ -779,7 +787,7 @@ export function EvidenceFileList({
               onView={handleOpenPreview}
               isLoadingPreview={loadingPreviewId === file.id}
               canDelete={canDelete}
-              canReview={canReview}
+              canReview={canReview && reviewedOneByOne(file.id)}
               assessment={assessments[file.id] ?? null}
               selectable={bulkAssessAllowed}
               selected={selectedIds.has(file.id)}

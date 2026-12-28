@@ -64,7 +64,7 @@ export default function InviteUserModal({ organizationId, onClose, onInviteSent 
   /**
    * 'auditor' is not a membership role. It invites an external auditor onto
    * the organisation's auditor list: any company email domain is allowed, the
-   * person never joins the organisation, takes no seat, and sees only the
+   * person never joins the organisation and sees only the
    * engagements an admin assigns them (Engagements → Auditors).
    */
   const [role, setRole] = useState<'admin' | 'editor' | 'viewer' | 'auditor'>('viewer')
@@ -462,7 +462,7 @@ export default function InviteUserModal({ organizationId, onClose, onInviteSent 
                 </select>
                 {isAuditor && (
                   <small className="form-text text-muted" data-testid="auditor-role-note">
-                    Not a member of your organisation and takes no seat. Any company email domain is
+                    Not a member of your organisation. Any company email domain is
                     allowed (public mail such as Gmail is refused). They see only the engagements you
                     assign them, and access ends the day after each engagement's end date.
                   </small>

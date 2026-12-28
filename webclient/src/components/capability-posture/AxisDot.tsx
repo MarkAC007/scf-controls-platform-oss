@@ -10,12 +10,14 @@ interface AxisDotProps {
   /** For the Maturity axis, pass the 0–5 score so we can show L{n} instead of %. */
   maturityScore?: number | null
   warning?: string | null
+  /** Plain facts added to the tooltip, one per line. */
+  facts?: string[]
 }
 
-export default function AxisDot({ axis, value, band, maturityScore, warning }: AxisDotProps) {
+export default function AxisDot({ axis, value, band, maturityScore, warning, facts = [] }: AxisDotProps) {
   const meta = AXIS_META[axis]
   const display = formatAxisDisplay(axis, value, maturityScore)
-  const tooltip = `${meta.fullLabel} — ${display}${band ? ` (${band})` : ''}\n${meta.formula}${warning ? `\n⚠ ${warningLabel(warning)}` : ''}`
+  const tooltip = `${meta.fullLabel} — ${display}${band ? ` (${band})` : ''}${facts.map(f => `\n${f}`).join('')}\n${meta.formula}${warning ? `\n⚠ ${warningLabel(warning)}` : ''}`
 
   return (
     <div

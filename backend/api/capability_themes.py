@@ -18,7 +18,12 @@ import logging
 
 from database import get_db
 from models import ScopedControl
-from catalog_models import CapabilityTheme, CapabilityThemeMapping, SCFCatalogControl
+from catalog_models import (
+    CapabilityTheme,
+    CapabilityThemeMapping,
+    SCFCatalogControl,
+    SCFCatalogEvidence,
+)
 from auth import require_org_role, OrgMembership
 from schemas import (
     CapabilityThemePosture,
@@ -41,7 +46,9 @@ from api.ksi_scoring import (
     compute_ic,
     compute_kps,
 )
+from services.accepted_evidence import accepted_files_stmt
 from services.assurance_policy import get_assurance_policy
+from services.evidence_integrity_service import COUNTS_TOWARD_POSTURE_SQL
 
 logger = logging.getLogger(__name__)
 
@@ -220,8 +227,10 @@ def _build_per_file_sql(attested_only: bool = False) -> "text":
     score = _FILE_SCORE_ATTESTED if attested_only else _FILE_SCORE_OPEN
     confirmed = _FILE_CONFIRMED
     # Verified false positive. The template is a module-level literal and every
-    # interpolated fragment is one of the module-private constants above,
-    # selected by a boolean. No string crosses this function's boundary --
+    # interpolated fragment is a constant: one of the module-private ones above,
+    # selected by a boolean, or COUNTS_TOWARD_POSTURE_SQL from
+    # services/evidence_integrity_service.py, which is always the same. No
+    # string crosses this function's boundary --
     # `test_metrics_builders_take_no_string_parameters` enforces that -- so
     # there is no path by which caller input reaches the statement. The only
     # value that varies at runtime, :org_id, stays a bind parameter.
@@ -263,6 +272,7 @@ def _build_per_file_sql(attested_only: bool = False) -> "text":
         LEFT JOIN evidence_assessments ea ON ea.evidence_file_id = ef.id
         WHERE ef.organization_id = :org_id
           AND ef.is_deleted = false
+          AND {COUNTS_TOWARD_POSTURE_SQL}
     )
     SELECT
         etm.theme_code,
@@ -311,8 +321,10 @@ def _build_window_aware_sql(attested_only: bool = False) -> "text":
     wconfirmed = _WINDOW_CONFIRMED
     confirmed = _MIXED_CONFIRMED
     # Verified false positive. The template is a module-level literal and every
-    # interpolated fragment is one of the module-private constants above,
-    # selected by a boolean. No string crosses this function's boundary --
+    # interpolated fragment is a constant: one of the module-private ones above,
+    # selected by a boolean, or COUNTS_TOWARD_POSTURE_SQL from
+    # services/evidence_integrity_service.py, which is always the same. No
+    # string crosses this function's boundary --
     # `test_metrics_builders_take_no_string_parameters` enforces that -- so
     # there is no path by which caller input reaches the statement. The only
     # value that varies at runtime, :org_id, stays a bind parameter.
@@ -365,6 +377,7 @@ def _build_window_aware_sql(attested_only: bool = False) -> "text":
         LEFT JOIN window_status ws ON ws.evidence_id = ef.evidence_id
         WHERE ef.organization_id = :org_id
           AND ef.is_deleted = false
+          AND {COUNTS_TOWARD_POSTURE_SQL}
     ),
     -- For evidence IDs with a window assessment, collapse to one row per evidence.
     -- For evidence without a window, keep per-file rows (legacy behavior).
@@ -511,6 +524,7 @@ def _build_composite_aware_sql(
             LEFT JOIN window_status ws ON ws.evidence_id = ef.evidence_id
             WHERE ef.organization_id = :org_id
               AND ef.is_deleted = false
+              AND {COUNTS_TOWARD_POSTURE_SQL}
         ),
         evidence_level AS (
             SELECT DISTINCT ON (oe.evidence_id)
@@ -551,6 +565,7 @@ def _build_composite_aware_sql(
             LEFT JOIN evidence_assessments ea ON ea.evidence_file_id = ef.id
             WHERE ef.organization_id = :org_id
               AND ef.is_deleted = false
+              AND {COUNTS_TOWARD_POSTURE_SQL}
         ),
         fallback_unified AS (
             SELECT evidence_id, file_id, assessment_status, relevance_score, assessment_confirmed
@@ -579,7 +594,9 @@ def _build_composite_aware_sql(
             JOIN capability_theme_mappings ctm ON ecm.scf_id = ctm.scf_id
             JOIN capability_themes ct ON ctm.theme_id = ct.id
         ),
-        -- Composite tier: one row per scf_id with a terminal composite.
+        -- Composite tier: one row per scf_id with a terminal composite. The
+        -- control must still have a file that counts: a composite outlives its
+        -- files, and one that failed its integrity check is not evidence.
         composite_status AS (
             SELECT
                 cac.scf_id,
@@ -591,6 +608,14 @@ def _build_composite_aware_sql(
               AND cac.composite_status IN (
                   'sufficient', 'partial', 'insufficient', 'insufficient_sample'
               ){composite_gate}
+              AND cac.scf_id IN (
+                  SELECT ecm.scf_id
+                  FROM evidence_control_map ecm
+                  JOIN evidence_files ef ON ef.evidence_id = ecm.evidence_id
+                  WHERE ef.organization_id = :org_id
+                    AND ef.is_deleted = false
+                    AND {COUNTS_TOWARD_POSTURE_SQL}
+              )
         ),
         -- Per-theme aggregation from composites: count distinct controls per
         -- bucket. Each composite row contributes once per theme it maps to.
@@ -760,6 +785,53 @@ async def _fetch_evidence_metrics_per_theme(db: AsyncSession, org_id: UUID) -> d
     return {row.theme_code: row for row in result.all()}
 
 
+def _build_accepted_files_query(org_id: UUID):
+    """Per theme: files a person accepted, and those their own uploader accepted.
+
+    Two plain counts for the place the quality band would take (#1481). They
+    feed no axis, band or score. The files are the ones that count toward
+    coverage: accepted (``services.accepted_evidence``, which leaves out the
+    deleted and those that failed on integrity) and mapped to an active control
+    the organisation has in scope.
+    """
+    accepted = accepted_files_stmt(org_id).subquery("accepted_file")
+    return (
+        select(
+            CapabilityTheme.theme_code,
+            func.count(func.distinct(accepted.c.id)).label("accepted_files"),
+            func.count(func.distinct(accepted.c.id)).filter(accepted.c.by_uploader).label(
+                "accepted_by_uploader"
+            ),
+        )
+        .select_from(accepted)
+        .join(
+            SCFCatalogEvidence,
+            and_(
+                SCFCatalogEvidence.evidence_id == accepted.c.evidence_id,
+                SCFCatalogEvidence.status == "active",
+            ),
+        )
+        .join(
+            ScopedControl,
+            and_(
+                SCFCatalogEvidence.control_mappings.has_key(ScopedControl.scf_id),
+                ScopedControl.organization_id == org_id,
+                ScopedControl.selected.is_(True),
+            ),
+        )
+        .join(
+            SCFCatalogControl,
+            and_(
+                SCFCatalogControl.scf_id == ScopedControl.scf_id,
+                SCFCatalogControl.status == "active",
+            ),
+        )
+        .join(CapabilityThemeMapping, CapabilityThemeMapping.scf_id == ScopedControl.scf_id)
+        .join(CapabilityTheme, CapabilityTheme.id == CapabilityThemeMapping.theme_id)
+        .group_by(CapabilityTheme.theme_code)
+    )
+
+
 def _compute_axis_bundle(
     posture: CapabilityThemePosture,
     scoped: int,
@@ -821,7 +893,13 @@ def _compute_axis_bundle(
         total_assessed=sufficient + partial + insufficient + insufficient_sample,
     )
     eq_warning = compute_eq_warning(unassessed, total_files, unassessable_count=unassessable)
-    kps = compute_kps(ic, maturity_score / 5.0 if maturity_score is not None else None, ec, eq)
+    # No overall score, and so no overall band, while any axis is empty: a
+    # composite of the axes that happen to have data reads as a verdict on all
+    # four (#1481).
+    if None in (ic, maturity_score, ec, eq):
+        kps = None
+    else:
+        kps = compute_kps(ic, maturity_score / 5.0, ec, eq)
 
     return {
         "implementation_coverage": ic,
@@ -1021,7 +1099,10 @@ def _derive_evidence_confidence(
 
     For each theme, shows how many controls have evidence, assessment status
     distribution (sufficient/partial/insufficient/pending/unassessed), and
-    a derived evidence confidence level (strong/moderate/weak/none).
+    a derived evidence confidence level (strong/moderate/weak/none, or
+    not_assessed when there are files but none has a verdict). Also gives two
+    plain counts: files accepted by a person, and those accepted by their own
+    uploader.
 
     Uses the evidence -> control_mappings -> theme linkage chain.
     Fetched independently from the main posture endpoint for parallel loading.
@@ -1038,6 +1119,9 @@ async def get_evidence_posture(
     """
     # Evidence aggregates per theme — shared helper (also used by /scorecard, #549).
     evidence_by_theme = await _fetch_evidence_metrics_per_theme(db, org_id)
+
+    accepted_result = await db.execute(_build_accepted_files_query(org_id))
+    accepted_by_theme = {r.theme_code: r for r in accepted_result.all()}
 
     # Get scoped control counts per theme for confidence derivation
     scoped_query = (
@@ -1109,6 +1193,12 @@ async def get_evidence_posture(
             controls_with_evidence=controls_with_evidence,
             scoped_controls=scoped,
         )
+        # Files with no verdict between them are not weak evidence, only
+        # evidence nobody has assessed.
+        if total_files > 0 and not (sufficient or partial or insufficient or insufficient_sample):
+            confidence = "not_assessed"
+
+        accepted = accepted_by_theme.get(theme_code)
 
         themes.append(CapabilityThemeEvidencePosture(
             theme_code=theme_code,
@@ -1122,6 +1212,8 @@ async def get_evidence_posture(
             unassessed_count=unassessed,
             average_relevance_score=avg_score,
             evidence_confidence=confidence,
+            accepted_files=accepted.accepted_files if accepted else 0,
+            accepted_by_uploader=accepted.accepted_by_uploader if accepted else 0,
         ))
 
     return CapabilityThemeEvidencePostureResponse(themes=themes)

@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
 from models import (
+    AuditEngagement,
     Comment,
     CommentHistory,
     EngagementAuditor,
@@ -41,7 +42,13 @@ from models import (
     OrganizationMember,
     User as DBUser,
 )
-from api.audit_engagements import EngagementAccess, can_see_internal, require_engagement_read
+from api.audit_engagements import (
+    EngagementAccess,
+    can_see_internal,
+    is_closed,
+    refuse_if_closed,
+    require_engagement_read,
+)
 from services.audit_service import (
     COMMENT_TRACKED_FIELDS,
     detect_action_source,
@@ -136,6 +143,15 @@ async def _load_review(db: AsyncSession, org_id: UUID, engagement_id: UUID, evid
                 EngagementEvidenceReview.engagement_id == engagement_id,
                 EngagementEvidenceReview.evidence_id == evidence_id,
             )
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def _engagement_status(db: AsyncSession, org_id: UUID, engagement_id: UUID) -> Optional[str]:
+    result = await db.execute(
+        select(AuditEngagement.status).where(
+            and_(AuditEngagement.organization_id == org_id, AuditEngagement.id == engagement_id)
         )
     )
     return result.scalar_one_or_none()
@@ -253,7 +269,9 @@ def _mention_ids(comment: Comment) -> List[UUID]:
     return out
 
 
-def _serialize(comment: Comment, names: Dict[UUID, str], caller_id, moderator: bool) -> EngagementCommentItem:
+def _serialize(
+    comment: Comment, names: Dict[UUID, str], caller_id, moderator: bool, closed: bool = False,
+) -> EngagementCommentItem:
     deleted = bool(comment.is_deleted)
     is_author = caller_id is not None and comment.user_id == caller_id
     return EngagementCommentItem(
@@ -270,8 +288,8 @@ def _serialize(comment: Comment, names: Dict[UUID, str], caller_id, moderator: b
         edited_at=comment.edited_at,
         is_deleted=deleted,
         created_at=comment.created_at,
-        can_edit=is_author and not deleted,
-        can_delete=(is_author or moderator) and not deleted,
+        can_edit=is_author and not deleted and not closed,
+        can_delete=(is_author or moderator) and not deleted and not closed,
     )
 
 
@@ -329,7 +347,8 @@ async def list_review_comments(
     )
     moderator = _is_moderator(access, sees_internal)
     caller_id = _caller_id(access)
-    return [_serialize(c, names, caller_id, moderator) for c in thread]
+    closed = is_closed(await _engagement_status(db, org_id, engagement_id))
+    return [_serialize(c, names, caller_id, moderator, closed) for c in thread]
 
 
 @router.get(BASE + "/counts")
@@ -361,6 +380,7 @@ async def create_review_comment(
     db: AsyncSession = Depends(get_db),
 ):
     review, sees_internal = await _context(db, access, org_id, engagement_id, evidence_id)
+    refuse_if_closed(await _engagement_status(db, org_id, engagement_id))
     caller_id = _caller_id(access)
     if caller_id is None:
         raise HTTPException(status_code=403, detail="A user account is required to comment.")
@@ -442,6 +462,7 @@ async def update_review_comment(
 ):
     """Author only. Keeps the previous content in comment_history."""
     review, sees_internal = await _context(db, access, org_id, engagement_id, evidence_id)
+    refuse_if_closed(await _engagement_status(db, org_id, engagement_id))
     comment = await _visible_comment_or_404(db, review, comment_id, sees_internal)
     caller_id = _caller_id(access)
     if caller_id is None or comment.user_id != caller_id:
@@ -474,6 +495,7 @@ async def delete_review_comment(
 ):
     """Soft delete: the author, or an org admin acting as the organisation."""
     review, sees_internal = await _context(db, access, org_id, engagement_id, evidence_id)
+    refuse_if_closed(await _engagement_status(db, org_id, engagement_id))
     comment = await _visible_comment_or_404(db, review, comment_id, sees_internal)
     caller_id = _caller_id(access)
     is_author = caller_id is not None and comment.user_id == caller_id

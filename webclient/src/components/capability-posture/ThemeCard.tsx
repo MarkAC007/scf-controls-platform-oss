@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { CapabilityThemeResponse, CapabilityThemeEvidencePosture } from '../../types'
 import AxisDot from './AxisDot'
-import { bandToClass, formatAxisPercent } from './axisHelpers'
+import { acceptedFileCounts, bandToClass, formatAxisPercent } from './axisHelpers'
 
 /** Map icon field from capability_themes.json to inline SVGs */
 const themeIcons: Record<string, JSX.Element> = {
@@ -122,6 +122,7 @@ const CONFIDENCE_CONFIG: Record<string, { color: string; label: string }> = {
   moderate: { color: 'var(--warning)', label: 'Moderate Evidence' },
   weak: { color: 'var(--destructive)', label: 'Weak Evidence' },
   none: { color: 'var(--muted)', label: 'No Evidence' },
+  not_assessed: { color: 'var(--muted)', label: 'Evidence not assessed' },
 }
 
 interface ThemeCardProps {
@@ -186,6 +187,7 @@ export default function ThemeCard({ theme, evidencePosture, onClick }: ThemeCard
             value={theme.evidence_quality}
             band={theme.evidence_quality_band}
             warning={theme.evidence_quality_warning}
+            facts={evidencePosture && acceptedFileCounts(evidencePosture)}
           />
         </div>
 
@@ -217,7 +219,7 @@ export default function ThemeCard({ theme, evidencePosture, onClick }: ThemeCard
           )}
           {evidencePosture && (
             <span
-              className={`cp-evidence-badge cp-evidence-${evidencePosture.evidence_confidence}`}
+              className={`cp-evidence-badge cp-evidence-${evidencePosture.evidence_confidence === 'not_assessed' ? 'none' : evidencePosture.evidence_confidence}`}
               style={{ color: CONFIDENCE_CONFIG[evidencePosture.evidence_confidence]?.color }}
               title={`${evidencePosture.controls_with_evidence}/${theme.scoped_controls} controls have evidence, ${evidencePosture.sufficient_count} sufficient, ${evidencePosture.partial_count} partial, ${evidencePosture.insufficient_count} insufficient`}
             >

@@ -54,10 +54,10 @@ async def get_vendor_count(org_id: UUID, db: AsyncSession) -> int:
     return result.scalar() or 0
 
 
-async def check_vendor_limit(org_id: UUID, db: AsyncSession) -> bool:
+async def check_vendor_limit(org_id: UUID, db: AsyncSession, adding: int = 1) -> bool:
     """
-    Check if the organisation can create another vendor based on the
-    admin user's subscription tier.
+    Check if the organisation can create another vendor (or ``adding`` of
+    them at once) based on the admin user's subscription tier.
 
     Looks up the admin member of the org, finds their subscription,
     and checks against tier limits.
@@ -65,9 +65,10 @@ async def check_vendor_limit(org_id: UUID, db: AsyncSession) -> bool:
     Args:
         org_id: The organisation UUID
         db: Database session
+        adding: How many vendors are about to be created
 
     Returns:
-        bool: True if another vendor can be created, False if limit reached
+        bool: True if that many can be created, False if limit reached
     """
     # Self-hosted single-tenant deployments bypass subscription tier limits entirely (#657/#662).
     from services.single_tenant import is_single_tenant_active
@@ -110,7 +111,7 @@ async def check_vendor_limit(org_id: UUID, db: AsyncSession) -> bool:
     # Get current vendor count
     current_count = await get_vendor_count(org_id, db)
 
-    allowed = current_count < max_vendors
+    allowed = current_count + adding <= max_vendors
     logger.debug(
         f"Vendor limit check: org={org_id}, current={current_count}, "
         f"max={max_vendors}, tier={tier}, allowed={allowed}"

@@ -19188,7 +19188,8 @@ textarea.form-control{
   background: var(--border, #374151);
 }
 
-.toggle-switch-on {
+/* Two classes, so the later .toggle-switch rule (.is-on variant) does not hide the on state. */
+.toggle-switch.toggle-switch-on {
   background: var(--primary, #3b82f6);
 }
 
@@ -39590,7 +39591,8 @@ span.rich-text p { display: inline; margin: 0; }
 .delete-org-acknowledge input { margin-top: 2px; flex-shrink: 0; }
 
 /* ── Settings: task automation ───────────────────────────────────────────── */
-.task-automation-settings .trust-portal-toggle { margin-top: 12px; }
+.task-automation-settings .trust-portal-toggle,
+.evidence-review-settings .trust-portal-toggle { margin-top: 12px; }
 
 /* Dashboard — single page: Needs attention / Where we are / Who owns it */
 .dashboard-section .dashboard-section-title{

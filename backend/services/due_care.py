@@ -18,6 +18,9 @@ to see, and that the platform did not keep:
   compensating controls, gathered on the synchronous session document
   generation runs in.
 
+It also lists the claims with nothing behind them (#1497), for the Dashboard;
+the report gives the count of the same list.
+
 The SQL here is built once and executed by either an async session (the API,
 the scheduled tasks) or a sync one (document generation).
 """
@@ -28,12 +31,15 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from uuid import UUID
 
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import func, literal_column, select
+from sqlalchemy import and_, func, literal_column, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from catalog_models import SCFCatalogControl
+from catalog_models import SCFCatalogControl, SCFCatalogEvidence
 from models import (
+    EvidenceFile,
+    EvidenceHealthConfig,
+    EvidenceTracking,
     OrganizationFrameworkSelection,
     PostureSnapshot,
     RiskAssessment,
@@ -42,6 +48,7 @@ from models import (
     VendorActionItem,
     VendorCompensatingControl,
 )
+from services.accepted_evidence import accepted_files_stmt
 from services.doc_gen.context import IMPLEMENTED_STATUSES  # as the Tier 1 documents count them
 from services.deficiencies import _with_control, is_deficiency, is_open, material_deficiency
 from services.materiality import material_expr
@@ -317,6 +324,128 @@ def snapshot_values(snapshot: PostureSnapshot) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Claims with nothing behind them (#1497)
+# ---------------------------------------------------------------------------
+
+#: Why a material control's validation state puts it on the list, in the words
+#: the list shows. Every state outside WITHIN_CADENCE is here.
+_NOT_VALIDATED_REASONS = {
+    STATE_NEVER: "Material, never validated",
+    STATE_OVERDUE: "Material, validation overdue",
+    STATE_UNKNOWN_CADENCE: "Material, no usable validation cadence",
+}
+
+
+def _claim_control_stmt(org_id: UUID):
+    """In-scope controls with what the list asks of each. Not applicable claims nothing."""
+    return validation_rows_stmt(
+        org_id, ScopedControl.implementation_status.is_distinct_from("not_applicable"),
+    ).add_columns(ScopedControl.implementation_status, material_expr().label("material"))
+
+
+def _accepted_evidence_stmt(org_id: UUID):
+    """Per evidence item with an accepted file: its controls, and what decides if it is in date.
+
+    The newest date is over the accepted files alone, so a newer file nobody
+    has accepted does not keep an old acceptance in date.
+    """
+    # Imported here: the API module pulls in the web stack, which the
+    # scheduled tasks importing this module do not need.
+    from api.evidence_health import latest_coverage_expr
+
+    accepted = accepted_files_stmt(org_id).subquery("accepted_file")
+    newest = (
+        select(EvidenceFile.evidence_id, latest_coverage_expr().label("covers_through"))
+        .join(accepted, accepted.c.id == EvidenceFile.id)
+        .group_by(EvidenceFile.evidence_id)
+        .subquery("newest")
+    )
+    return (
+        select(
+            SCFCatalogEvidence.control_mappings,
+            newest.c.covers_through,
+            EvidenceTracking.frequency,
+            EvidenceHealthConfig,
+        )
+        .join(newest, newest.c.evidence_id == SCFCatalogEvidence.evidence_id)
+        .outerjoin(
+            EvidenceTracking,
+            and_(
+                EvidenceTracking.organization_id == org_id,
+                EvidenceTracking.evidence_id == newest.c.evidence_id,
+            ),
+        )
+        .outerjoin(
+            EvidenceHealthConfig,
+            and_(
+                EvidenceHealthConfig.organization_id == org_id,
+                EvidenceHealthConfig.evidence_id == newest.c.evidence_id,
+            ),
+        )
+        .where(SCFCatalogEvidence.status == "active")
+    )
+
+
+def _claims_from_rows(control_rows, evidence_rows, today: date) -> List[Dict[str, Any]]:
+    """The list from the two queries' rows: one entry per control, with every reason."""
+    from api.evidence_health import _calculate_status, staleness_threshold
+
+    accepted: set = set()
+    in_date: set = set()
+    for row in evidence_rows:
+        controls = row.control_mappings or []
+        accepted.update(controls)
+        threshold = staleness_threshold(row.EvidenceHealthConfig, row.frequency)
+        age = (today - row.covers_through).days if row.covers_through else None
+        # "green" is the evidence dashboard's Fresh: within the item's threshold.
+        if _calculate_status(age, threshold) == "green":
+            in_date.update(controls)
+
+    claims = []
+    for row in control_rows:
+        evidence_reason = validation_reason = None
+        if row.implementation_status in IMPLEMENTED_STATUSES and row.scf_id not in in_date:
+            evidence_reason = (
+                "Counted as implemented, no accepted evidence in date"
+                if row.scf_id in accepted
+                else "Counted as implemented, no accepted evidence"
+            )
+        if row.material:
+            state = validation_state(row.last_validated_at, row.cadence, today)
+            if state not in WITHIN_CADENCE:
+                validation_reason = _NOT_VALIDATED_REASONS[state]
+        if evidence_reason or validation_reason:
+            claims.append({
+                "scf_id": row.scf_id,
+                "material": bool(row.material),
+                "without_evidence": evidence_reason is not None,
+                "not_validated": validation_reason is not None,
+                "reasons": [r for r in (evidence_reason, validation_reason) if r],
+            })
+    # Both reasons first, then material controls, then by identifier.
+    claims.sort(key=lambda c: (-len(c["reasons"]), not c["material"], c["scf_id"]))
+    return claims
+
+
+def unsupported_claim_counts(claims: List[Dict[str, Any]]) -> Dict[str, int]:
+    """The list's count and its two parts. A control with both reasons counts once in the total."""
+    return {
+        "total": len(claims),
+        "without_evidence": sum(1 for c in claims if c["without_evidence"]),
+        "not_validated": sum(1 for c in claims if c["not_validated"]),
+    }
+
+
+async def unsupported_claims(
+    db: AsyncSession, org_id: UUID, today: Optional[date] = None
+) -> List[Dict[str, Any]]:
+    """Controls whose claim has nothing behind it, for the Dashboard."""
+    controls = (await db.execute(_claim_control_stmt(org_id))).all()
+    evidence = (await db.execute(_accepted_evidence_stmt(org_id))).all()
+    return _claims_from_rows(controls, evidence, today or date.today())
+
+
+# ---------------------------------------------------------------------------
 # Governance Oversight Report data (synchronous: document generation)
 # ---------------------------------------------------------------------------
 
@@ -357,6 +486,13 @@ def governance_data(session, organization_id, today: Optional[date] = None) -> D
     validations = validation_counts(validation_rows, today)
     validated_recently = sum(
         1 for r in validation_rows if r.last_validated_at and r.last_validated_at.date() >= recent
+    )
+
+    # The same two queries and the same rule as the Dashboard's list.
+    claims = _claims_from_rows(
+        session.execute(_claim_control_stmt(org_id)).all(),
+        session.execute(_accepted_evidence_stmt(org_id)).all(),
+        today,
     )
 
     # Open material deficiencies, soonest due first; none due last.
@@ -483,6 +619,7 @@ def governance_data(session, organization_id, today: Optional[date] = None) -> D
         "material_implemented": material_implemented,
         "validation": validations,
         "validated_recently": validated_recently,
+        "unsupported_claims": unsupported_claim_counts(claims),
         "material_open_deficiencies": material_list,
         "deficiencies_without_owner": without_owner,
         "deficiencies_raised_recently": dict(sorted(raised_recently.items())),

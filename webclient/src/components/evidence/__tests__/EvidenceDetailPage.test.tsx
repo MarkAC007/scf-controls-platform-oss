@@ -485,13 +485,14 @@ import { afterEach as afterEachRoleTest } from 'vitest'
 describe('EvidenceDetailPage — who is offered the upload zone', () => {
   afterEachRoleTest(() => { role.rank = 'viewer' })
 
-  it('shows a viewer the file list with a note in place of the upload zone', () => {
+  it('shows a viewer the file list with a note in place of the upload zone', async () => {
     role.rank = 'viewer'
     render(<EvidenceDetailPage {...makeProps()} />)
     expect(screen.getByTestId('evidence-file-list')).toBeInTheDocument()
+    // The note waits for the server to say whether the item is the viewer's own.
+    expect(await screen.findByTestId('evidence-upload-readonly')).toHaveTextContent('needs the editor role')
     expect(screen.queryByTestId('evidence-file-upload')).not.toBeInTheDocument()
     expect(screen.queryByTestId('untracked-upload-notice')).not.toBeInTheDocument()
-    expect(screen.getByTestId('evidence-upload-readonly')).toHaveTextContent('needs the editor role')
   })
 
   it('shows neither the upload zone nor the note while the role is not yet known', () => {

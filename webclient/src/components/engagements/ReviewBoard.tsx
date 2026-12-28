@@ -212,7 +212,9 @@ function ReviewBoardInner({
       const msg = errorMessage(err)
       const what = `${card.evidence_id} was not moved to ${REVIEW_STATUS_LABELS[to]}.`
       if (status === 409) {
-        setMoveError({ kind: 'conflict', message: `${what} Someone else has already moved it: ${msg} The board has been refreshed.` })
+        // A 409 has several causes (the card moved, the engagement closed), so
+        // the server's reason stands alone.
+        setMoveError({ kind: 'conflict', message: `${what} ${msg} The board has been refreshed.` })
       } else if (status === 403) {
         setMoveError({ kind: 'forbidden', message: `${what} You are not permitted to make this move: ${msg}` })
       } else {
@@ -328,6 +330,7 @@ function ReviewBoardInner({
 
   const selectedCard = selectedId ? board.cards.find(c => c.evidence_id === selectedId) ?? null : null
   const totalCards = board.cards.length
+  const engagementClosed = board.engagement.status === 'closed'
   const isEmpty = board.totals.evidence === 0 && board.no_evidence_controls.length === 0 && !filtersApplied
 
   const onPanelKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -504,6 +507,7 @@ function ReviewBoardInner({
                           frameworkLabel={frameworkLabel}
                           selected={card.evidence_id === selectedId}
                           pending={pending.has(card.evidence_id)}
+                          engagementClosed={engagementClosed}
                           onOpen={(c, opener) => openCard(c.evidence_id, opener)}
                           onMove={requestMove}
                           onDragStart={setDragging}
@@ -530,6 +534,7 @@ function ReviewBoardInner({
                 frameworkLabel={frameworkLabel}
                 evidenceId={selectedId}
                 viewer={board.viewer}
+                engagementClosed={engagementClosed}
                 onClose={closePanel}
                 pendingMove={pendingMove?.evidenceId === selectedId ? pendingMove.to : null}
                 onPendingMoveConsumed={clearPendingMove}

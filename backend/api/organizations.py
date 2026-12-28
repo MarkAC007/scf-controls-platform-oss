@@ -8,6 +8,8 @@ SECURITY: Multi-tenancy enforcement
 - GET /organizations/{org_id}: Requires viewer role via membership or consultant relationship
 - POST /organizations: Requires authentication, enforces subscription limits
 - PATCH /organizations/{org_id}: Requires admin role
+- GET /organizations/{org_id}/settings/assurance-policy: Requires viewer role
+- PATCH /organizations/{org_id}/settings/assurance-policy: Requires admin role
 - DELETE /organizations/{org_id}: Requires admin role
 
 SUBSCRIPTION: Organisation creation limits
@@ -17,6 +19,7 @@ SUBSCRIPTION: Organisation creation limits
 - API key authenticated requests bypass subscription limits
 """
 import logging
+from dataclasses import asdict
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Request, File, UploadFile
 from fastapi.responses import Response
@@ -30,7 +33,7 @@ from models import Organization, OrganizationMember
 from schemas import (
     OrganizationResponse, OrganizationCreate, SuccessResponse, OrganizationSettingsResponse,
     OrganizationSettingsUpdate, OrganizationLogoResponse, OrganizationDeleteRequest, OrganizationDeleteResponse,
-    BusinessSize,
+    BusinessSize, AssurancePolicyResponse, AssurancePolicyUpdate,
 )
 from auth import (
     refuse_auditor_session,
@@ -41,7 +44,11 @@ from auth import (
     OrgMembership
 )
 from services.subscription import get_user_subscription, can_create_organisation
-from services.audit_service import log_entity_changes, detect_action_source, get_request_id, ORGANIZATION_TRACKED_FIELDS
+from services.assurance_policy import get_assurance_policy, set_assurance_policy
+from services.audit_service import (
+    log_entity_changes, detect_action_source, get_request_id,
+    ASSURANCE_POLICY_TRACKED_FIELDS, ORGANIZATION_TRACKED_FIELDS,
+)
 from services.jev_assessment import ENGINE_SETTING_KEY, resolve_engine
 from services.task_generator import AUTO_TASK_GENERATION_SETTING_KEY, resolve_auto_task_generation
 from services.isms_metrics.reminders import MEASUREMENT_REMINDER_DAYS_KEY, resolve_measurement_reminder_days
@@ -477,6 +484,62 @@ async def update_organization_settings(
         maturity_targets=stored_domain_targets(current_settings),
         isms_measurement_reminder_days=resolve_measurement_reminder_days(current_settings),
     )
+
+
+async def _require_organization(db: AsyncSession, org_id: UUID) -> None:
+    result = await db.execute(select(Organization.id).where(Organization.id == org_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+
+@router.get("/{org_id}/settings/assurance-policy", response_model=AssurancePolicyResponse)
+async def read_assurance_policy(
+    org_id: UUID,
+    membership: OrgMembership = Depends(require_org_role("viewer")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Get the organization's assurance policy. Both rules are off until set.
+
+    SECURITY: Requires viewer role.
+    """
+    await _require_organization(db, org_id)
+    return await get_assurance_policy(db, org_id)
+
+
+@router.patch("/{org_id}/settings/assurance-policy", response_model=AssurancePolicyResponse)
+async def update_assurance_policy(
+    org_id: UUID,
+    policy_data: AssurancePolicyUpdate,
+    request: Request,
+    membership: OrgMembership = Depends(require_org_role("admin")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Update the organization's assurance policy (partial merge).
+
+    Every flag that changes is written to the audit log with its old and new value.
+
+    SECURITY: Requires admin role.
+    """
+    await _require_organization(db, org_id)
+    before, after = await set_assurance_policy(
+        db, org_id,
+        require_evidence_attestation=policy_data.require_evidence_attestation,
+        require_reviewer_independence=policy_data.require_reviewer_independence,
+    )
+    await log_entity_changes(
+        db=db, organization_id=org_id, entity_type='organization',
+        entity_id=org_id, action='update',
+        changed_by_user_id=UUID(membership.user.db_id) if membership.user and membership.user.db_id else None,
+        old_values=asdict(before),
+        new_values=asdict(after),
+        tracked_fields=ASSURANCE_POLICY_TRACKED_FIELDS,
+        action_source=detect_action_source(request),
+        request_id=get_request_id(request),
+    )
+    await db.commit()
+    return after
 
 
 ALLOWED_LOGO_CONTENT_TYPES = {

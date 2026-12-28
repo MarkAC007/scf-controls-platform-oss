@@ -6,7 +6,7 @@ Analyse existing users' usage and generate subscription tier recommendations.
 This script is used for the initial subscription system deployment to:
 1. Count organisations per user
 2. Count team members per organisation
-3. Identify users exceeding free tier limits
+3. Identify users who need a tier above free
 4. Generate tier assignment recommendations
 
 Usage:
@@ -43,6 +43,12 @@ FREE_TIER_LIMITS = DEFAULT_TIER_LIMITS[SubscriptionTier.FREE.value]
 PROFESSIONAL_TIER_LIMITS = DEFAULT_TIER_LIMITS[SubscriptionTier.PROFESSIONAL.value]
 ENTERPRISE_TIER_LIMITS = DEFAULT_TIER_LIMITS[SubscriptionTier.ENTERPRISE.value]
 
+# Size of a user's largest organisation above which a higher tier is recommended.
+# These only choose the tier, and so the organisations limit, for a user who has no
+# subscription row. Members themselves are not capped on any tier.
+FREE_TIER_LARGEST_ORG = 5
+PROFESSIONAL_TIER_LARGEST_ORG = 50
+
 
 async def get_db_session():
     """Create an async database session."""
@@ -69,7 +75,7 @@ async def analyse_user_usage(db: AsyncSession) -> List[Dict[str, Any]]:
     - total_team_members: sum of members across owned orgs
     - has_subscription: whether user already has a subscription record
     - recommended_tier: suggested tier based on usage
-    - exceeds_free: whether user exceeds free tier limits
+    - exceeds_free: whether user needs a tier above free
     """
     results = []
 
@@ -126,9 +132,9 @@ async def analyse_user_usage(db: AsyncSession) -> List[Dict[str, Any]]:
             else:
                 recommended_tier = SubscriptionTier.ENTERPRISE.value
 
-        if max_team_members_in_org > FREE_TIER_LIMITS["max_team_members"]:
+        if max_team_members_in_org > FREE_TIER_LARGEST_ORG:
             exceeds_free = True
-            if max_team_members_in_org <= PROFESSIONAL_TIER_LIMITS["max_team_members"]:
+            if max_team_members_in_org <= PROFESSIONAL_TIER_LARGEST_ORG:
                 if recommended_tier == SubscriptionTier.FREE.value:
                     recommended_tier = SubscriptionTier.PROFESSIONAL.value
             else:
@@ -161,14 +167,17 @@ def get_recommendation_reason(org_count: int, max_members: int, tier: str) -> st
     reasons = []
     if org_count > FREE_TIER_LIMITS["max_organisations"]:
         reasons.append(f"{org_count} organisations (free limit: {FREE_TIER_LIMITS['max_organisations']})")
-    if max_members > FREE_TIER_LIMITS["max_team_members"]:
-        reasons.append(f"{max_members} team members in one org (free limit: {FREE_TIER_LIMITS['max_team_members']})")
+    if max_members > FREE_TIER_LARGEST_ORG:
+        reasons.append(
+            f"{max_members} team members in one org (more than {FREE_TIER_LARGEST_ORG}; "
+            "used only to choose the organisations limit, members are not capped)"
+        )
 
     if tier == SubscriptionTier.ENTERPRISE.value:
         if org_count > PROFESSIONAL_TIER_LIMITS["max_organisations"]:
             reasons.append(f"exceeds professional org limit ({PROFESSIONAL_TIER_LIMITS['max_organisations']})")
-        if max_members > PROFESSIONAL_TIER_LIMITS["max_team_members"]:
-            reasons.append(f"exceeds professional member limit ({PROFESSIONAL_TIER_LIMITS['max_team_members']})")
+        if max_members > PROFESSIONAL_TIER_LARGEST_ORG:
+            reasons.append(f"more than {PROFESSIONAL_TIER_LARGEST_ORG} team members in one org")
 
     return "; ".join(reasons)
 
@@ -221,7 +230,7 @@ async def apply_subscriptions(
         db: Database session
         analysis: User analysis results
         grandfather_exceeding: If True, assign recommended tier to users
-                               exceeding free limits (grandfather clause).
+                               who need a tier above free (grandfather clause).
                                If False, assign free tier to all.
 
     Returns:
@@ -307,7 +316,7 @@ async def main():
         print()
 
         if summary["users_exceeding_free_tier"] > 0:
-            print(f"Users exceeding free tier limits: {summary['users_exceeding_free_tier']}")
+            print(f"Users who need a tier above free: {summary['users_exceeding_free_tier']}")
             print()
             print("Affected users:")
             for user in summary["exceeding_users"]:

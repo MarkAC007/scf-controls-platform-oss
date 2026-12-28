@@ -43,6 +43,8 @@ export interface ReviewCardPanelProps {
   evidenceId: string
   /** What the caller may do, from the board response. */
   viewer: ReviewViewer
+  /** The engagement is closed: no next move, and no comment box. */
+  engagementClosed?: boolean
   onClose: () => void
   /** Open a control in the Control Library. Absent for an external auditor. */
   onNavigateToControl?: (scfId: string, mode?: 'in-scope' | 'full-library') => void
@@ -62,7 +64,7 @@ export interface ReviewCardPanelProps {
  * blanks the panel.
  */
 export default function ReviewCardPanel({
-  organizationId, engagementId, framework, frameworkLabel, evidenceId, viewer,
+  organizationId, engagementId, framework, frameworkLabel, evidenceId, viewer, engagementClosed = false,
   onClose, onNavigateToControl, onNavigateToEvidence, pendingMove = null, onPendingMoveConsumed,
 }: ReviewCardPanelProps) {
   const queryClient = useQueryClient()
@@ -135,6 +137,7 @@ export default function ReviewCardPanel({
               framework={framework}
               card={data}
               viewer={viewer}
+              engagementClosed={engagementClosed}
               pendingMove={pendingMove}
               onPendingMoveConsumed={onPendingMoveConsumed}
             />
@@ -176,6 +179,7 @@ export default function ReviewCardPanel({
           engagementId={engagementId}
           evidenceId={evidenceId}
           people={people.data}
+          closed={engagementClosed}
         />
 
         <EventsSection organizationId={organizationId} engagementId={engagementId} evidenceId={evidenceId} />

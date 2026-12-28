@@ -27,6 +27,8 @@ from __future__ import annotations
 import hashlib
 from typing import Optional, Tuple
 
+from sqlalchemy import and_
+
 # ---------------------------------------------------------------------------
 # Verification states
 # ---------------------------------------------------------------------------
@@ -138,6 +140,22 @@ def counts_toward_posture(
     if hash_verification_status == HASH_MISMATCH:
         return False
     return True
+
+
+#: `counts_toward_posture` for raw SQL that reads `evidence_files` as `ef`.
+#: `IS DISTINCT FROM` so an empty status counts, as it does in the function.
+COUNTS_TOWARD_POSTURE_SQL = (
+    f"ef.scan_status IS DISTINCT FROM '{SCAN_INFECTED}' "
+    f"AND ef.hash_verification_status IS DISTINCT FROM '{HASH_MISMATCH}'"
+)
+
+
+def counts_toward_posture_expr(evidence_file):
+    """`counts_toward_posture` as a SQLAlchemy condition on the EvidenceFile model."""
+    return and_(
+        evidence_file.scan_status.is_distinct_from(SCAN_INFECTED),
+        evidence_file.hash_verification_status.is_distinct_from(HASH_MISMATCH),
+    )
 
 
 def integrity_badge(

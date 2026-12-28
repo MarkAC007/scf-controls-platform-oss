@@ -48,6 +48,7 @@ interface StageActionsProps {
 }
 
 interface ReviewCardStageActionsProps extends StageActionsProps {
+  engagementClosed: boolean
   /** A move begun on the board that needs a note: its form opens straight away. */
   pendingMove?: ReviewStatus | null
   /** Called once `pendingMove` has been taken, so it is not taken twice. */
@@ -76,7 +77,7 @@ function nextMoveText(card: EvidenceCardDetail): string {
 }
 
 export default function ReviewCardStageActions({
-  organizationId, engagementId, framework, card, viewer, pendingMove = null, onPendingMoveConsumed,
+  organizationId, engagementId, framework, card, viewer, engagementClosed, pendingMove = null, onPendingMoveConsumed,
 }: ReviewCardStageActionsProps) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<ReviewStatus | null>(() =>
@@ -147,7 +148,11 @@ export default function ReviewCardStageActions({
   return (
     <section className="erp-section erp-actions" aria-label="Review stage">
       {moves.length === 0 && !showResponseForm && (
-        <p className="erp-next-move">{nextMoveText(card)}</p>
+        <p className="erp-next-move">
+          {engagementClosed
+            ? 'This engagement is closed. The card can no longer be moved, and comments can no longer be added or changed.'
+            : nextMoveText(card)}
+        </p>
       )}
 
       {moves.length > 0 && (

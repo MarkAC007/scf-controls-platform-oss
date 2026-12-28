@@ -29,6 +29,8 @@ interface DiscussionProps {
   engagementId: string
   evidenceId: string
   people: ReviewPeople | undefined
+  /** The engagement is closed: the thread is read only. */
+  closed: boolean
 }
 
 interface MentionOption { user_id: string; name: string }
@@ -48,7 +50,7 @@ function mentionOptions(people: ReviewPeople | undefined, visibility: CommentVis
   return list.filter(p => (seen.has(p.user_id) ? false : (seen.add(p.user_id), true)))
 }
 
-export default function ReviewCardDiscussion({ organizationId, engagementId, evidenceId, people }: DiscussionProps) {
+export default function ReviewCardDiscussion({ organizationId, engagementId, evidenceId, people, closed }: DiscussionProps) {
   const [tab, setTab] = useState<CommentVisibility>('shared')
 
   const counts = useQuery({
@@ -123,17 +125,20 @@ export default function ReviewCardDiscussion({ organizationId, engagementId, evi
             evidenceId={evidenceId}
             visibility={active}
             mentions={mentionOptions(people, active)}
+            closed={closed}
           />
         )}
 
-        <Composer
-          key={active}
-          organizationId={organizationId}
-          engagementId={engagementId}
-          evidenceId={evidenceId}
-          visibility={active}
-          mentions={mentionOptions(people, active)}
-        />
+        {!closed && (
+          <Composer
+            key={active}
+            organizationId={organizationId}
+            engagementId={engagementId}
+            evidenceId={evidenceId}
+            visibility={active}
+            mentions={mentionOptions(people, active)}
+          />
+        )}
       </div>
     </section>
   )
@@ -149,7 +154,7 @@ interface ThreadContext {
   mentions: MentionOption[]
 }
 
-function Thread({ comments, ...ctx }: ThreadContext & { comments: ReviewComment[] }) {
+function Thread({ comments, ...ctx }: ThreadContext & { comments: ReviewComment[]; closed: boolean }) {
   const children = useMemo(() => {
     const map = new Map<string | null, ReviewComment[]>()
     const ids = new Set(comments.map(c => c.id))
@@ -175,8 +180,8 @@ function Thread({ comments, ...ctx }: ThreadContext & { comments: ReviewComment[
 }
 
 function CommentItem({
-  comment, childrenOf, ...ctx
-}: ThreadContext & { comment: ReviewComment; childrenOf: Map<string | null, ReviewComment[]> }) {
+  comment, childrenOf, closed, ...ctx
+}: ThreadContext & { comment: ReviewComment; childrenOf: Map<string | null, ReviewComment[]>; closed: boolean }) {
   const { organizationId, engagementId, evidenceId } = ctx
   const queryClient = useQueryClient()
   const [mode, setMode] = useState<'view' | 'edit' | 'reply' | 'confirm-delete'>('view')
@@ -289,7 +294,7 @@ function CommentItem({
         </div>
       )}
 
-      {!comment.is_deleted && mode === 'view' && (
+      {!closed && !comment.is_deleted && mode === 'view' && (
         <div className="erp-comment-actions">
           <button type="button" className="erp-btn-link" onClick={() => setMode('reply')}>Reply</button>
           {comment.can_edit && (
@@ -317,7 +322,7 @@ function CommentItem({
 
       {replies.length > 0 && (
         <ul className="erp-comments erp-replies">
-          {replies.map(r => <CommentItem key={r.id} comment={r} childrenOf={childrenOf} {...ctx} />)}
+          {replies.map(r => <CommentItem key={r.id} comment={r} childrenOf={childrenOf} closed={closed} {...ctx} />)}
         </ul>
       )}
     </li>

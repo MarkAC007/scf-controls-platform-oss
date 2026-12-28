@@ -118,7 +118,11 @@ def _build_theme_stats_query(org_id: UUID):
     )
 
 
-# Scoped-framework rollup — active catalog controls only (see above).
+# The frameworks the organisation selected, with their controls in scope —
+# active catalog controls only (see above). A control maps to many frameworks,
+# so a mapping alone is not a claim: only an active selection puts a framework
+# on the public page (#1482). A 'backfill' selection is a guess the
+# organisation has not confirmed; confirming it changes its source.
 _FRAMEWORK_QUERY = text("""
     SELECT
         fw_key,
@@ -126,6 +130,11 @@ _FRAMEWORK_QUERY = text("""
     FROM scoped_controls sc
     JOIN scf_catalog_controls cat ON sc.scf_id = cat.scf_id,
          jsonb_object_keys(cat.framework_mappings) AS fw_key
+    JOIN organization_framework_selections ofs
+      ON ofs.framework_id = fw_key
+     AND ofs.organization_id = :org_id
+     AND ofs.active = true
+     AND ofs.source <> 'backfill'
     WHERE sc.organization_id = :org_id
       AND sc.selected = true
       AND cat.status = 'active'
@@ -298,7 +307,7 @@ async def get_trust_portal(
         ))
 
     # ------------------------------------------------------------------
-    # 7. Query scoped frameworks
+    # 7. Query the organisation's selected frameworks
     # ------------------------------------------------------------------
     fw_result = await db.execute(_FRAMEWORK_QUERY, {"org_id": str(org_id)})
     live_names = await live_framework_names(db)

@@ -1478,7 +1478,9 @@ class TestReviewEvidenceFile410Gating:
         ewa_id = uuid4()
 
         ewa_lookup_result = MagicMock()
-        ewa_lookup_result.scalar_one_or_none.return_value = ewa_id
+        ewa_lookup_result.scalar_one_or_none.return_value = MagicMock(
+            id=ewa_id, file_ids=[str(file_id)]
+        )
         mock_db.execute.return_value = ewa_lookup_result
 
         body = EvidenceFileReviewRequest(
@@ -1517,7 +1519,9 @@ class TestReviewEvidenceFile410Gating:
         ewa_id = uuid4()
 
         ewa_lookup_result = MagicMock()
-        ewa_lookup_result.scalar_one_or_none.return_value = ewa_id
+        ewa_lookup_result.scalar_one_or_none.return_value = MagicMock(
+            id=ewa_id, file_ids=[str(file_id)]
+        )
         mock_db.execute.return_value = ewa_lookup_result
 
         body = EvidenceFileReviewRequest(

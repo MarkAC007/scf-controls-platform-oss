@@ -72,6 +72,7 @@ interface Props {
   selection: Set<string>
   onSelectionChange: (selection: Set<string>) => void
   bulkBar?: ReactNode
+  toolbarActions?: ReactNode
   initialScrollOffset: number
   onScrollOffsetChange: (offset: number) => void
   frameworkNames?: Record<string, string>
@@ -126,6 +127,7 @@ export default function UnifiedLibraryList({
   selection,
   onSelectionChange,
   bulkBar,
+  toolbarActions,
   initialScrollOffset,
   onScrollOffsetChange,
   frameworkNames = {},
@@ -445,6 +447,7 @@ export default function UnifiedLibraryList({
               )}
             </span>
           }
+          actions={toolbarActions}
         />
         {/* Pinned above the rows: the header owns changing the scope, this owns
             saying why the list below is short. */}

@@ -293,7 +293,7 @@ def render_risk_treatment(ctx: OrganisationContext, **_: Any) -> str:
             f"| Medium (up to) | {_cell(profile.get('medium_max'))} |",
             f"| High (up to) | {_cell(profile.get('high_max'))} |",
             f"| Acceptable risk level | {_cell(profile.get('acceptable_risk_level'))} |",
-            f"| Auto-escalate above | {_cell(profile.get('auto_escalate_above'))} |",
+            f"| Escalation required above | {_cell(profile.get('auto_escalate_above'))} |",
             "",
         ]
     else:
@@ -659,6 +659,7 @@ def render_governance_report(ctx: OrganisationContext, **_: Any) -> str:
 
     # 1. Implementation and known deficiencies ----------------------------
     material = posture["materiality"]["material"]
+    claims = g["unsupported_claims"]  # the count of the Dashboard's list (#1497)
     lines += [
         "## 1. Implementation and Known Deficiencies",
         "",
@@ -673,6 +674,11 @@ def render_governance_report(ctx: OrganisationContext, **_: Any) -> str:
         f"| Open deficiencies past due | {deficiencies['overdue']} |",
         f"| Open deficiencies without a due date | {deficiencies['without_due_date']} |",
         f"| Open deficiencies without an owner | {g['deficiencies_without_owner']} |",
+        "",
+        f"Claims with nothing behind them: {_tally(claims['total'], 'control')}, of which "
+        f"{claims['without_evidence']} counted as implemented without accepted evidence in date "
+        f"and {claims['not_validated']} material but not validated within the cadence "
+        "(a control can be both, and counts once in the total).",
         "",
     ]
     if posture["status"]:

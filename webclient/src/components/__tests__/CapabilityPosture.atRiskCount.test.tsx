@@ -112,10 +112,10 @@ describe('headlineStats', () => {
     expect(headlineStats(THEMES, undefined)?.atRisk).toBeNull()
   })
 
-  it('keeps OVERALL KPS as the unweighted mean of the scored themes', () => {
-    const themes = [theme(1, 0, 0.1), theme(2, 0, 0.4), theme(3, 0, 0.7), theme(4, 0, null)]
+  it('keeps OVERALL KPS as the unweighted mean, withheld while any theme in scope has no score', () => {
+    const themes = [theme(1, 0, 0.1), theme(2, 0, 0.4), theme(3, 0, 0.7)]
     expect(headlineStats(themes, stats())?.overallKps).toBeCloseTo(0.4)
-    expect(headlineStats([theme(1, 0, null)], stats())?.overallKps).toBeNull()
+    expect(headlineStats([...themes, theme(4, 0, null)], stats())?.overallKps).toBeNull()
   })
 
   it('is null when there are no themes', () => {

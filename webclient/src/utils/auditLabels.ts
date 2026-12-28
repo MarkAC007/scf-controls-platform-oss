@@ -66,6 +66,36 @@ const FIELD_LABELS: Record<string, string> = {
   is_subprocessor: 'Listed as Subprocessor',
   subprocessor_purpose: 'Public Purpose',
   subprocessor_location: 'Public Processing Location',
+  // Vendor assessments (#1484).
+  vendor_id: 'Vendor',
+  assessment_type: 'Assessment Type',
+  assessment_date: 'Assessment Date',
+  rag_status: 'RAG Status',
+  recommendation: 'Recommendation',
+  confidentiality_score: 'Confidentiality Score',
+  integrity_score: 'Integrity Score',
+  availability_score: 'Availability Score',
+  breach_score: 'Breach Score',
+  certification_score: 'Certification Score',
+  cve_score: 'CVE Score',
+  regulatory_score: 'Regulatory Score',
+  data_handling_score: 'Data Handling Score',
+  likelihood: 'Likelihood',
+  impact: 'Impact',
+  final_risk_score: 'Final Risk Score',
+  risk_level: 'Risk Level',
+  risk_rating: 'Risk Rating',
+  findings: 'Findings',
+  next_assessment_date: 'Next Assessment Date',
+  assessor_user_id: 'Assessor',
+  inherent_risk_score: 'Inherent Risk Score',
+  inherent_risk_level: 'Inherent Risk Level',
+  control_effectiveness_pct: 'Control Effectiveness (%)',
+  // A vendor's rating, cleared when the sample that set it is deleted (#1484).
+  risk_score: 'Risk Score',
+  risk_score_source: 'Risk Score Source',
+  risk_scored_at: 'Risk Scored',
+  next_review_date: 'Next Review Date',
   // Risk acceptance (PIG R7) and a custom risk's supporting document.
   owner_user_id: 'Owner',
   accepted_by: 'Accepted By',
@@ -113,6 +143,9 @@ const FIELD_LABELS: Record<string, string> = {
   attested_at: 'Attested',
   attestation_note: 'Attestation Note',
   precondition_spec: 'Preconditions',
+  // Assurance policy (#1486), written against the organisation.
+  require_reviewer_independence: 'Reviewer Independence',
+  require_evidence_attestation: 'Approval Before AI Assessments Count',
 }
 
 export function auditFieldLabel(field: string): string {
@@ -130,6 +163,7 @@ export const AUDIT_ENTITY_TYPES: readonly string[] = [
   'evidence_document_link',
   'risk',
   'vendor',
+  'vendor_assessment',
   'system',
   'user',
   'organization',
@@ -194,6 +228,7 @@ const USER_ID_FIELDS = new Set([
   'scope_override_approved_by',
   'accepted_by',
   'owner_user_id',
+  'assessor_user_id',
 ])
 
 const isUserIdField = (field: string) => USER_ID_FIELDS.has(field) || field.endsWith('_by_user_id')
@@ -207,12 +242,20 @@ export const UNKNOWN_MEMBER = 'Unknown member'
 const BASIS_FIELDS = new Set(['basis', 'basis_override'])
 
 /** Fields that store a JSON boolean. */
-const BOOLEAN_FIELDS = new Set(['selected', 'in_scope', 'material_override', 'is_subprocessor'])
+const BOOLEAN_FIELDS = new Set([
+  'selected',
+  'in_scope',
+  'material_override',
+  'is_subprocessor',
+  'require_reviewer_independence',
+  'require_evidence_attestation',
+])
 
 /** Server timestamps, shown as the day the server recorded them. */
 const TIMESTAMP_FIELDS = new Set([
   'last_validated_at',
   'accepted_at',
+  'risk_scored_at',
   'scope_override_set_at',
   'started_at',
   'attested_at',

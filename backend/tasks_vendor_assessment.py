@@ -17,6 +17,11 @@ On completion:
   (risk_score_source + risk_scored_at) and the annual review date is set to
   completed_at + 12 months;
 - results are cached in Redis for the read endpoints.
+
+A sample (the canned mock-mode report, `is_sample_report`) keeps its report so
+the keyless demo can be read end to end, but it rates nothing: the rating
+columns on its own row stay empty, the vendor's risk score, level, source,
+scored-at and next review date are not touched, and it raises no action items.
 """
 import json
 import logging
@@ -30,6 +35,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from db_url import get_sync_database_url
+from services.vendor_assessment_engine import MOCK_ASSESSOR, is_sample_report
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +153,16 @@ def _add_months(dt: datetime, months: int) -> date:
 # Persistence helpers (unified vendor_assessments row)
 # ---------------------------------------------------------------------------
 
+# The parameters of the completion UPDATE that carry a rating or a review date.
+# A sample assessment leaves every one of them empty.
+_RATING_PARAMS = (
+    "rag_status", "recommendation", "risk_score", "risk_level",
+    "conf_score", "integ_score", "avail_score",
+    "inherent_risk_score", "inherent_risk_level", "control_effectiveness_pct",
+    "next_assessment_date",
+)
+
+
 def _update_assessment_status(job_id: str, status: str, **kwargs):
     """Update the unified assessment row's status (+ optional columns) by job_id."""
     try:
@@ -175,13 +191,40 @@ def _persist_completed(
     """
     Write a completed assessment onto the unified vendor_assessments row,
     create CIA control / action item children, and update the vendor's
-    authoritative risk score with provenance + next review date.
+    authoritative risk score with provenance + next review date. A sample
+    assessment stores its report and control entries but sets no rating
+    anywhere and raises no action items.
 
     Returns the assessment id (str) or None if the row was not found.
     """
     report_json = result["report_json"] or {}
     risk_level_lower = (result["risk_level"] or "").lower() or None
     review_date = _add_months(completed_at, 12)
+    sample = is_sample_report(report_json)
+
+    row_params = {
+        "job_id": job_id,
+        "assessment_date": completed_at.date(),
+        "completed_at": completed_at,
+        "rag_status": result["rag_status"],
+        "recommendation": result["recommendation"],
+        "executive_summary": result["executive_summary"],
+        "report_markdown": result["report_markdown"],
+        "report_json": json.dumps(report_json) if report_json else None,
+        "research_sources": json.dumps(result["research_sources"]) if result["research_sources"] else None,
+        "processing_time_ms": result["processing_time_ms"],
+        "risk_score": result["risk_score"],
+        "risk_level": risk_level_lower,
+        "conf_score": _avg_cia_score(report_json, "confidentialityControls"),
+        "integ_score": _avg_cia_score(report_json, "integrityControls"),
+        "avail_score": _avg_cia_score(report_json, "availabilityControls"),
+        "inherent_risk_score": report_json.get("inherentRiskScore"),
+        "inherent_risk_level": (report_json.get("inherentRiskLevel") or "").lower() or None,
+        "control_effectiveness_pct": report_json.get("controlEffectivenessPercent"),
+        "next_assessment_date": review_date,
+    }
+    if sample:
+        row_params.update(dict.fromkeys(_RATING_PARAMS))
 
     session = _get_sync_session()
     try:
@@ -214,27 +257,7 @@ def _persist_completed(
                 WHERE job_id = :job_id
                 RETURNING id
             """),
-            {
-                "job_id": job_id,
-                "assessment_date": completed_at.date(),
-                "completed_at": completed_at,
-                "rag_status": result["rag_status"],
-                "recommendation": result["recommendation"],
-                "executive_summary": result["executive_summary"],
-                "report_markdown": result["report_markdown"],
-                "report_json": json.dumps(report_json) if report_json else None,
-                "research_sources": json.dumps(result["research_sources"]) if result["research_sources"] else None,
-                "processing_time_ms": result["processing_time_ms"],
-                "risk_score": result["risk_score"],
-                "risk_level": risk_level_lower,
-                "conf_score": _avg_cia_score(report_json, "confidentialityControls"),
-                "integ_score": _avg_cia_score(report_json, "integrityControls"),
-                "avail_score": _avg_cia_score(report_json, "availabilityControls"),
-                "inherent_risk_score": report_json.get("inherentRiskScore"),
-                "inherent_risk_level": (report_json.get("inherentRiskLevel") or "").lower() or None,
-                "control_effectiveness_pct": report_json.get("controlEffectivenessPercent"),
-                "next_assessment_date": review_date,
-            },
+            row_params,
         ).fetchone()
 
         if not row:
@@ -269,19 +292,41 @@ def _persist_completed(
         # Supersede auto-generated items from earlier assessments: cancel any
         # still-open ones so the vendor carries a single current action list.
         # Items a user has started (in_progress) or finished are left alone.
-        session.execute(
-            text("""
-                UPDATE vendor_action_items
-                SET status = 'cancelled'
-                WHERE vendor_id = :vendor_id
-                  AND assessment_id != :assessment_id
-                  AND auto_generated = true
-                  AND category = 'dpsia_mandatory'
-                  AND status = 'open'
-            """),
-            {"vendor_id": vendor_id, "assessment_id": assessment_id},
-        )
-        for action in report_json.get("mandatoryActions", []):
+        # A sample raises none of its own (its report still lists them). It only
+        # clears those raised by samples from earlier releases: it must not
+        # cancel the actions a real assessment raised.
+        actions = [] if sample else report_json.get("mandatoryActions", [])
+        if sample:
+            session.execute(
+                text("""
+                    UPDATE vendor_action_items
+                    SET status = 'cancelled'
+                    WHERE vendor_id = :vendor_id
+                      AND assessment_id != :assessment_id
+                      AND auto_generated = true
+                      AND category = 'dpsia_mandatory'
+                      AND status = 'open'
+                      AND assessment_id IN (
+                          SELECT id FROM vendor_assessments
+                          WHERE vendor_id = :vendor_id AND report_json->>'assessor' = :mock_assessor
+                      )
+                """),
+                {"vendor_id": vendor_id, "assessment_id": assessment_id, "mock_assessor": MOCK_ASSESSOR},
+            )
+        else:
+            session.execute(
+                text("""
+                    UPDATE vendor_action_items
+                    SET status = 'cancelled'
+                    WHERE vendor_id = :vendor_id
+                      AND assessment_id != :assessment_id
+                      AND auto_generated = true
+                      AND category = 'dpsia_mandatory'
+                      AND status = 'open'
+                """),
+                {"vendor_id": vendor_id, "assessment_id": assessment_id},
+            )
+        for action in actions:
             session.execute(
                 text("""
                     INSERT INTO vendor_action_items (
@@ -305,7 +350,7 @@ def _persist_completed(
             )
 
         # --- Vendor: authoritative risk score with provenance + review date ---
-        if result["risk_score"] is not None:
+        if result["risk_score"] is not None and not sample:
             session.execute(
                 text("""
                     UPDATE vendors SET
@@ -330,7 +375,7 @@ def _persist_completed(
         logger.info(
             f"Persisted completed assessment {assessment_id} (job {job_id}): "
             f"controls={sum(len(report_json.get(k, [])) for k in ['confidentialityControls', 'integrityControls', 'availabilityControls'])}, "
-            f"actions={len(report_json.get('mandatoryActions', []))}"
+            f"actions={len(actions)}"
         )
         return assessment_id
     except Exception:
@@ -341,13 +386,18 @@ def _persist_completed(
 
 
 def _cache_results(vendor_id: str, job_id: str, payload: dict):
-    """Cache assessment results in Redis with 30-day TTL."""
+    """Cache assessment results in Redis with 30-day TTL.
+
+    A sample is cached under its own job only, never as the vendor's latest
+    assessment.
+    """
     try:
         r = _get_sync_redis()
         cache_key = f"{CACHE_KEY_PREFIX}:{vendor_id}:{job_id}"
         r.setex(cache_key, ASSESSMENT_CACHE_TTL, json.dumps(payload, default=str))
-        latest_key = f"{CACHE_KEY_PREFIX}:{vendor_id}:latest"
-        r.setex(latest_key, ASSESSMENT_CACHE_TTL, json.dumps(payload, default=str))
+        if not is_sample_report(payload.get("report_json")):
+            latest_key = f"{CACHE_KEY_PREFIX}:{vendor_id}:latest"
+            r.setex(latest_key, ASSESSMENT_CACHE_TTL, json.dumps(payload, default=str))
         logger.info(f"Cached assessment results for job {job_id}")
     except Exception as exc:
         logger.warning(f"Failed to cache assessment results for job {job_id}: {exc}")
@@ -529,6 +579,9 @@ def run_vendor_assessment(
             result=result,
             completed_at=now,
         )
+        if is_sample_report(result["report_json"]):
+            # Same blanks as the stored row, for the cache, the log and the return value.
+            result = {**result, "rag_status": None, "recommendation": None, "risk_score": None, "risk_level": None}
 
         _cache_results(vendor_id, job_id, {
             "assessment_id": assessment_id,

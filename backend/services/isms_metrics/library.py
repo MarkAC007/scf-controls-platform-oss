@@ -62,6 +62,7 @@ from models import (
 from services import deficiencies
 from services import target_maturity
 from services.doc_gen.context import IMPLEMENTED_STATUSES
+from services.dpsia_assessment import not_sample_filter
 from services.risk_acceptance import STATE_APPROVED, STATE_EXPIRED, STATE_UNAPPROVED, acceptance_state
 
 DASH = "—"
@@ -760,17 +761,20 @@ _IN_USE = ("active", "approved", "under_review")
 
 
 async def _supplier_rows(db, org_id, params, today) -> List[Row]:
+    # A mock-mode sample is stored as completed but assures nothing.
     cutoff = months_ago(today, params["months"])
     assessed_on = func.coalesce(cast(VendorAssessment.completed_at, Date), VendorAssessment.assessment_date)
     current = exists().where(
         VendorAssessment.vendor_id == Vendor.id,
         VendorAssessment.status == "completed",
+        not_sample_filter(),
         assessed_on >= cutoff,
         assessed_on <= today,
     )
     last = (
         select(func.max(assessed_on))
-        .where(VendorAssessment.vendor_id == Vendor.id, VendorAssessment.status == "completed", assessed_on <= today)
+        .where(VendorAssessment.vendor_id == Vendor.id, VendorAssessment.status == "completed",
+               not_sample_filter(), assessed_on <= today)
         .correlate(Vendor).scalar_subquery()
     )
     found = (await db.execute(

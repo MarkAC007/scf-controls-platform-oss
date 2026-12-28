@@ -291,7 +291,7 @@ describe('ReviewBoard', () => {
     await user.click(screen.getByRole('button', { name: 'Move E-IAC-07 to…' }))
     await user.click(screen.getByRole('menuitem', { name: 'In progress' }))
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Someone else has already moved it: Card is already In progress.')
+    expect(alert).toHaveTextContent('E-IAC-07 was not moved to In progress. Card is already In progress. The board has been refreshed.')
     expect(cardIn('Open', 'E-IAC-07')).toBeInTheDocument()
     expect(cardIn('In progress', 'E-IAC-07')).not.toBeInTheDocument()
   })

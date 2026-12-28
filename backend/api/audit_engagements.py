@@ -184,6 +184,23 @@ async def can_see_internal(db: AsyncSession, access: "EngagementAccess") -> bool
     return await _active_grant_kind(db, access.engagement_id, user_id) is None
 
 
+def is_closed(engagement_status: Optional[str]) -> bool:
+    return engagement_status == AuditEngagementStatus.CLOSED.value
+
+
+def refuse_if_closed(engagement_status: Optional[str]) -> None:
+    """Closing an engagement fixes its evidence reviews (#1487). Every route that
+    writes to a review calls this first: card moves, the reviewer, the discussion."""
+    if is_closed(engagement_status):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This engagement is closed, so its review cards and comments "
+                "can no longer be changed."
+            ),
+        )
+
+
 def require_engagement_read():
     """Dependency: read access to an engagement (org member OR active auditor)."""
     async def dependency(

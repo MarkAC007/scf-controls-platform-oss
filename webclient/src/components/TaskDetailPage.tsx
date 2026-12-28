@@ -68,6 +68,7 @@ import Avatar from './kit/Avatar'
 import { frequencyLabel } from '../data/frequencyVocabulary'
 import { useIsOrgAdmin } from '../hooks/useIsOrgAdmin'
 import { useOrgRoleState } from '../hooks/useHasOrgRole'
+import { useCanUploadEvidence } from '../hooks/useCanUploadEvidence'
 import { useOrgMemberTypes } from '../hooks/useOrgMemberTypes'
 import { useTaskTeamOwnership } from '../hooks/useTaskTeamOwnership'
 import { useTaskHistory } from '../hooks/useTaskHistory'
@@ -259,6 +260,8 @@ export default function TaskDetailPage({
   // Delete is an admin correction, not an edit: the API refuses anyone below
   // admin, and the button is hidden below admin so it never 403s on click.
   const isAdmin = useIsOrgAdmin(organizationId)
+  // Adding a file is wider than editing the task: a viewer may, on their own evidence item.
+  const { allowed: canUpload } = useCanUploadEvidence(organizationId, task?.evidence_id)
 
   const [fieldState, setFieldState] = useState<Partial<Record<FieldKey, FieldState>>>({})
   // A headline action (complete, won't do, reopen) in flight, and what it said if it failed.
@@ -1129,9 +1132,9 @@ export default function TaskDetailPage({
           </p>
         )}
         {/* The evidence item's own upload, unchanged: the same file types, size limit,
-            preparer statements and storage checks as on the evidence page. Editors only,
-            as there; the API refuses anyone below. */}
-        {canEdit && task.evidence_id && (
+            preparer statements and storage checks as on the evidence page, and offered to the
+            same people: an editor, or a viewer whose own evidence item it is. */}
+        {canUpload && task.evidence_id && (
           <div className="task-detail-upload">
             <EvidenceFileUpload
               orgId={organizationId}

@@ -11,7 +11,7 @@
  * Suppressed when focus is in input/textarea/select/contentEditable.
  * Suppressed when a dropdown overlay (.theme-menu-panel, .user-dropdown-menu) is open.
  */
-import { useEffect, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import type {
   EvidenceId,
   EvidenceTracking,
@@ -33,7 +33,7 @@ import {
   EvidenceFileList,
   UntrackedUploadNotice,
 } from '../evidence'
-import { WindowReviewPanel } from '../evidence/WindowReviewPanel'
+import { WindowReviewPanel, type LatestWindow } from '../evidence/WindowReviewPanel'
 import OwningTeams from '../OwningTeams'
 import { ModernCommentThread } from '../ModernCommentThread'
 import { EvidenceTaskList } from '../EvidenceTaskList'
@@ -43,7 +43,8 @@ import { frequencyOptionsFor } from '../../data/frequencyVocabulary'
 import { userLabel } from '../../data/userDisplay'
 import { PER_WINDOW_REVIEW_ENABLED } from '../../data/featureFlags'
 import { getEvidenceTracking } from '../../data/scopingService'
-import { useOrgRoleState } from '../../hooks/useHasOrgRole'
+import { useIsOrgEditor } from '../../hooks/useHasOrgRole'
+import { useCanUploadEvidence } from '../../hooks/useCanUploadEvidence'
 import DetailSplitLayout from '../explorer/DetailSplitLayout'
 import { keyEventBelongsToModal } from '../../hooks/useModalDismiss'
 
@@ -151,10 +152,20 @@ export default function EvidenceDetailPage({
   // Derived here rather than in ``EvidenceReview`` — the other permission on
   // this page (``canManageTeams``) arrives as a prop, and that remains the
   // grain for anything a sibling screen also needs.
-  const { allowed: canReviewFiles, resolved: roleResolved } = useOrgRoleState(
+  const canReviewFiles = useIsOrgEditor(scopingData.organizationId)
+
+  // Adding a file is wider than reviewing one: a viewer may hand in evidence on
+  // an item that is theirs (#1498). Everything else on this page stays on
+  // ``canReviewFiles``.
+  const { allowed: canUploadFiles, resolved: uploadResolved } = useCanUploadEvidence(
     scopingData.organizationId,
-    'editor',
+    evidenceItem.id,
   )
+
+  // Fetched by the window review panel and shared with the file list, which
+  // offers Approve and Reject only on files no window can take (#1500). Kept
+  // with its item: paging on must not read the last item's window as this one's.
+  const [latestWindow, setLatestWindow] = useState<LatestWindow | null>(null)
 
   // ── Keyboard shortcuts ──────────────────────────────────────────────────────
   useEffect(() => {
@@ -426,19 +437,23 @@ export default function EvidenceDetailPage({
                 }
               />
             )}
-            {/* Upload and file deletion need the editor role, like review. The note
-                waits until the role is known to be missing. */}
-            {canReviewFiles ? (
+            {/* Uploading needs the editor role, or an item that is the viewer's own.
+                Reviewing and deleting need the editor role. The note waits until
+                the answer is known. */}
+            {canUploadFiles && (
               <EvidenceFileUpload
                 orgId={scopingData.organizationId}
                 evidenceId={evidenceItem.id}
                 onUploadComplete={onFileUploaded}
               />
-            ) : roleResolved ? (
+            )}
+            {uploadResolved && !canReviewFiles && (
               <p className="form-hint" data-testid="evidence-upload-readonly">
-                You can view these files. Uploading, reviewing or deleting one needs the editor role.
+                {canUploadFiles
+                  ? 'You can add files here because this item is assigned to you or your team. Reviewing or deleting one needs the editor role.'
+                  : 'You can view these files. Uploading, reviewing or deleting one needs the editor role.'}
               </p>
-            ) : null}
+            )}
             <EvidenceFileList
               orgId={scopingData.organizationId}
               evidenceId={evidenceItem.id}
@@ -446,6 +461,7 @@ export default function EvidenceDetailPage({
               canDelete={canReviewFiles}
               canReview={canReviewFiles}
               canAssess={canReviewFiles}
+              latestWindow={latestWindow?.evidenceId === evidenceItem.id ? latestWindow.window : undefined}
             />
           </div>
         </div>
@@ -457,6 +473,7 @@ export default function EvidenceDetailPage({
           orgId={scopingData.organizationId}
           evidenceId={evidenceItem.id}
           refreshTrigger={fileListRefreshTrigger}
+          onLatestWindow={setLatestWindow}
         />
       )}
 

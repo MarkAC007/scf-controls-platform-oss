@@ -194,8 +194,8 @@ class TestBands:
     def test_m_moderate_at_two(self):
         assert band_for_axis("M", 2.0) == "Moderate"
 
-    def test_m_null_treated_as_developing(self):
-        assert band_for_axis("M", None) == "Developing"
+    def test_m_null_is_not_assessed(self):
+        assert band_for_axis("M", None) == "Not assessed"
 
     def test_ec_strong_at_threshold(self):
         assert band_for_axis("EC", 0.70) == "Strong"
@@ -203,8 +203,8 @@ class TestBands:
     def test_eq_developing_just_below_threshold(self):
         assert band_for_axis("EQ", 0.39) == "Developing"
 
-    def test_kps_null_treated_as_developing(self):
-        assert band_for_axis("KPS", None) == "Developing"
+    def test_kps_null_is_not_assessed(self):
+        assert band_for_axis("KPS", None) == "Not assessed"
 
     def test_unknown_axis_raises(self):
         with pytest.raises(ValueError):

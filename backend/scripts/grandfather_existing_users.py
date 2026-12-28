@@ -182,7 +182,7 @@ async def main():
             print()
             print("This will:")
             print("  - Give each user a FREE tier subscription")
-            print("  - Allow 1 organisation, 5 team members")
+            print("  - Allow 1 organisation")
             print("  - No Stripe customer ID (grandfathered)")
             print()
 

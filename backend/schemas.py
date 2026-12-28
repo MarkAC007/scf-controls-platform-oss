@@ -64,6 +64,7 @@ from services.frequency_vocabulary import (
 )
 from services.team_assignments import TEAM_ASSIGNMENT_TYPE_KEYS
 from services.org_utils import MEMBER_TYPES
+from services.vendor_assessment_engine import is_sample_report
 
 SYSTEM_TYPES = "|".join(SYSTEM_TYPE_LIST)
 SYSTEM_STATUSES = "active|inactive|deprecated"
@@ -520,6 +521,32 @@ class OrganizationSettingsUpdate(BaseModel):
                     raise ValueError(f"Domain {code} is given more than once ({seen[code]!r}, {key!r})")
                 seen[code] = key
         return v
+
+
+class AssurancePolicyResponse(BaseModel):
+    """What the organisation requires before it trusts a review of evidence.
+
+    An organisation that has never set its policy reads as both off.
+    """
+    # An AI assessment counts towards evidence quality only once a person has
+    # approved the evidence it is about.
+    require_evidence_attestation: bool = False
+    # The only person who uploaded the evidence may not approve it, or decide
+    # on its AI assessment.
+    require_reviewer_independence: bool = False
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AssurancePolicyUpdate(BaseModel):
+    """Update the assurance policy (partial). A flag left out keeps its value.
+
+    An unknown key is refused: a misspelt flag must not read as a rule switched on.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    require_evidence_attestation: Optional[bool] = None
+    require_reviewer_independence: Optional[bool] = None
 
 
 class OrganizationLogoResponse(BaseModel):
@@ -2627,7 +2654,7 @@ class RiskProfileResponse(BaseModel):
     medium_max: int = Field(..., ge=1, le=24, description="Max score for Medium risk level")
     high_max: int = Field(..., ge=1, le=24, description="Max score for High risk level")
     acceptable_risk_level: str = Field(..., description="Acceptable risk level")
-    auto_escalate_above: str = Field(..., description="Auto-escalate risks above this level")
+    auto_escalate_above: str = Field(..., description="Level above which the organisation's own procedure calls for escalation; the platform does not escalate anything itself")
     required_vendor_certifications: str = Field(default="[]", description="JSON array of required certifications")
     preferred_vendor_certifications: str = Field(default="[]", description="JSON array of preferred certifications")
     vendor_auto_approve_max: int = Field(..., ge=1, le=25, description="Auto-approve vendors scoring at or below this")
@@ -3156,6 +3183,12 @@ class VendorAssessmentResponse(VendorAssessmentBase):
     processing_time_ms: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_sample(self) -> bool:
+        """True for the canned mock-mode report, which rates nothing."""
+        return is_sample_report(self.report_json)
 
 
 class VendorAIAssessmentTriggerRequest(BaseModel):
@@ -3804,6 +3837,12 @@ class DPSIAResultResponse(BaseModel):
     completed_at: Optional[str] = None
     created_at: Optional[str] = None
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_sample(self) -> bool:
+        """True for the canned mock-mode report, which rates nothing."""
+        return is_sample_report(self.report_json)
+
 
 # ============================================================================
 # API Key Schemas
@@ -4007,27 +4046,27 @@ class CapabilityThemeResponse(BaseModel):
         None,
         description="IC axis: (monitored + implemented + 0.5·ready_for_review + 0.25·in_progress) / (scoped - not_applicable). 0.0–1.0.",
     )
-    implementation_band: Optional[str] = Field(None, description="IC band: Strong | Moderate | Developing.")
-    maturity_band: Optional[str] = Field(None, description="M band based on maturity_score: Strong (≥3.0) | Moderate (2.0–2.9) | Developing.")
+    implementation_band: Optional[str] = Field(None, description="IC band: Strong | Moderate | Developing, or Not assessed when the axis is empty.")
+    maturity_band: Optional[str] = Field(None, description="M band based on maturity_score: Strong (≥3.0) | Moderate (2.0–2.9) | Developing, or Not assessed when the axis is empty.")
     evidence_coverage: Optional[float] = Field(
         None,
         description="EC axis: controls_with_evidence / (scoped - not_applicable). 0.0–1.0.",
     )
-    evidence_coverage_band: Optional[str] = Field(None, description="EC band: Strong | Moderate | Developing.")
+    evidence_coverage_band: Optional[str] = Field(None, description="EC band: Strong | Moderate | Developing, or Not assessed when the axis is empty.")
     evidence_quality: Optional[float] = Field(
         None,
         description="EQ axis: weighted (sufficient/partial/insufficient) × (avg relevance / 100). 0.0–1.0.",
     )
-    evidence_quality_band: Optional[str] = Field(None, description="EQ band: Strong | Moderate | Developing.")
+    evidence_quality_band: Optional[str] = Field(None, description="EQ band: Strong | Moderate | Developing, or Not assessed when the axis is empty.")
     evidence_quality_warning: Optional[str] = Field(
         None,
         description="'low_ai_coverage' when more than 30% of evidence files are unassessed; null otherwise.",
     )
     composite_score: Optional[float] = Field(
         None,
-        description="KPS composite: weighted (0.35·IC + 0.20·M/5 + 0.20·EC + 0.25·EQ) with null-axis redistribution. 0.0–1.0.",
+        description="KPS composite: weighted (0.35·IC + 0.20·M/5 + 0.20·EC + 0.25·EQ). 0.0–1.0. Null while any axis is empty.",
     )
-    composite_band: Optional[str] = Field(None, description="KPS band: Strong | Moderate | Developing.")
+    composite_band: Optional[str] = Field(None, description="KPS band: Strong | Moderate | Developing, or Not assessed while any axis is empty.")
 
 
 class CapabilityThemeListResponse(BaseModel):
@@ -4071,7 +4110,16 @@ class CapabilityThemeEvidencePosture(BaseModel):
     pending_count: int = Field(description="Files with pending/processing assessment")
     unassessed_count: int = Field(description="Files with no assessment")
     average_relevance_score: Optional[float] = Field(None, description="Avg relevance score across assessed files (0-100)")
-    evidence_confidence: str = Field(description="Derived confidence level: strong, moderate, weak, none")
+    evidence_confidence: str = Field(
+        description="Derived confidence level: strong, moderate, weak, none, or not_assessed when no file has a verdict"
+    )
+    accepted_files: int = Field(
+        default=0,
+        description="Files a person has accepted, on the file itself or through the item's current assessment window",
+    )
+    accepted_by_uploader: int = Field(
+        default=0, description="Accepted files where the person who accepted them also uploaded them",
+    )
 
 
 class CapabilityThemeEvidencePostureResponse(BaseModel):
@@ -4116,18 +4164,18 @@ class TrustPortalThemeSummary(BaseModel):
     """Public projection of a capability theme — aggregated bands only, no raw data.
 
     The four `*_band` fields mirror the KSI multi-axis scoring already used in the
-    authenticated scorecard endpoint. They are optional so that legacy consumers still
-    parse successfully and so that orgs with no data for a given axis surface None
-    rather than a misleading band.
+    authenticated scorecard endpoint. An axis with no data reads "Not assessed", and so
+    does the composite while any axis is empty. They are optional so that legacy
+    consumers still parse successfully.
     """
     name: str = Field(description="Theme display name, e.g. 'Identity & Access Management'")
     icon: Optional[str] = Field(None, description="UI icon identifier")
     display_order: int = Field(description="Sort order for display")
-    posture_band: str = Field(description="Aggregated posture: Strong, Moderate, or Developing")
+    posture_band: str = Field(description="Implementation only: Strong, Moderate, or Developing. Not an overall band; see composite_band")
     evidence_confidence: str = Field(description="Evidence confidence: strong, moderate, weak, or none")
     implementation_band: Optional[str] = Field(
         None,
-        description="IC axis band (Strong/Moderate/Developing) — implementation coverage of scoped controls.",
+        description="IC axis band (Strong/Moderate/Developing, or Not assessed) — implementation coverage of scoped controls.",
     )
     maturity_band: Optional[str] = Field(
         None,
@@ -4143,13 +4191,14 @@ class TrustPortalThemeSummary(BaseModel):
     )
     composite_band: Optional[str] = Field(
         None,
-        description="KPS composite band blending IC/M/EC/EQ. Band only — the raw "
+        description="KPS composite band blending IC/M/EC/EQ, or Not assessed while any axis is empty. "
+        "Band only — the raw "
         "composite_score float stays internal. Preferred driver for public headline visuals.",
     )
 
 
 class TrustPortalFramework(BaseModel):
-    """Public projection of a scoped framework."""
+    """Public projection of a framework the organisation has selected."""
     name: str = Field(description="Framework display name, e.g. 'ISO 27001'")
     control_count: int = Field(description="Number of controls in scope for this framework")
 
@@ -4491,6 +4540,30 @@ class EvidenceFileReviewRequest(BaseModel):
 class EvidenceFileListResponse(BaseModel):
     """List of evidence files for an evidence item."""
     files: List[EvidenceFileResponse]
+    total: int
+    can_upload: bool = Field(
+        False,
+        description=(
+            "Whether the caller may add a file to this item: an editor, or a "
+            "viewer whose own evidence item it is."
+        ),
+    )
+
+
+class EvidenceFileAwaitingReviewItem(BaseModel):
+    """One evidence file no person has reviewed yet."""
+    id: UUID
+    evidence_id: str
+    filename: str
+    uploaded_at: datetime
+    uploaded_by: Optional[UserSimple] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class EvidenceFileAwaitingReviewResponse(BaseModel):
+    """Evidence files awaiting review, newest first. ``total`` ignores paging."""
+    files: List[EvidenceFileAwaitingReviewItem]
     total: int
 
 
@@ -5444,7 +5517,9 @@ class AuditEngagementCreate(BaseModel):
 class AuditEngagementUpdate(BaseModel):
     name: Optional[str] = None
     frameworks: Optional[list[str]] = None
-    status: Optional[str] = None
+    # The values of models.AuditEngagementStatus. Leave it out to keep the status;
+    # null is refused, because the column cannot hold it.
+    status: Literal["draft", "active", "under_review", "closed"] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
 

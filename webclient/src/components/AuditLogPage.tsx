@@ -42,6 +42,7 @@ const AUDIT_ENTITY_KINDS: Record<string, Exclude<AppDestination['kind'], 'contro
   risk_assessment: 'risk',
   evidence_tracking: 'evidence',
   vendor: 'vendor',
+  vendor_assessment: 'vendor',
   system: 'system',
   evidence_collection_task: 'task',
   deficiency: 'deficiency',

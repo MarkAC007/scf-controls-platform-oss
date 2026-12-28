@@ -36,7 +36,7 @@ from models import (
     System,
     Vendor,
 )
-from services.subscription import get_user_subscription, get_tier_limits
+from services.subscription import get_user_subscription, get_tier_limits, MAX_TEAM_MEMBERS
 from services.org_utils import generate_unique_slug
 from schemas import (
     SubscriptionResponse,
@@ -77,7 +77,7 @@ async def get_subscription(
     return SubscriptionResponse(
         tier=subscription.tier,
         max_organisations=subscription.max_organisations,
-        max_team_members=subscription.max_team_members,
+        max_team_members=MAX_TEAM_MEMBERS,
         is_active=subscription.is_active,
         stripe_customer_id=subscription.stripe_customer_id,
         stripe_subscription_id=subscription.stripe_subscription_id,
@@ -134,7 +134,7 @@ async def get_usage(
 
     return UsageResponse(
         organisations=UsageLimit(current=org_count, max=subscription.max_organisations),
-        team_members=UsageLimit(current=team_member_count, max=subscription.max_team_members),
+        team_members=UsageLimit(current=team_member_count, max=MAX_TEAM_MEMBERS),
         tier=subscription.tier,
     )
 

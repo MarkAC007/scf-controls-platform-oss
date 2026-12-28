@@ -7,7 +7,8 @@ Provides:
       VendorAssessment row (job_id, status='pending'), dispatches the Celery task
     - get_status(): returns current job status
     - get_results(): returns full results for a job (legacy DPSIA shape)
-    - get_latest(): returns the most recent completed AI assessment for a vendor
+    - get_latest(): returns the most recent completed AI assessment for a
+      vendor, never a mock-mode sample
     - get_active(): returns the pending/running AI assessment, if any
 
 The result dictionaries keep the legacy DPSIA response shape so the
@@ -23,6 +24,7 @@ from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Organization, Vendor, VendorAssessment
+from services.vendor_assessment_engine import MOCK_ASSESSOR, is_sample_report
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +55,11 @@ API_TO_LEGACY_TYPE = {
 def _ai_assessment_filter():
     """AI assessment rows are those carrying a job_id."""
     return VendorAssessment.job_id.isnot(None)
+
+
+def not_sample_filter():
+    """Leaves out canned mock-mode samples; rows with no report are kept."""
+    return VendorAssessment.report_json["assessor"].astext.is_distinct_from(MOCK_ASSESSOR)
 
 
 async def trigger_assessment(
@@ -208,15 +215,17 @@ async def get_latest(
     db: AsyncSession,
     vendor_id: str,
 ) -> Optional[Dict[str, Any]]:
-    """Return the most recent completed AI assessment for a vendor."""
+    """Return the most recent completed AI assessment for a vendor (not a sample)."""
     try:
         from redis_client import get_redis_client
         redis = await get_redis_client()
         latest_key = f"{CACHE_KEY_PREFIX}:{vendor_id}:latest"
         cached = await redis.get(latest_key)
-        if cached:
+        payload = json.loads(cached) if cached else None
+        # A sample cached here by an earlier release is ignored, not served.
+        if payload and not is_sample_report(payload.get("report_json")):
             logger.debug(f"Cache hit for latest assessment of vendor {vendor_id}")
-            return json.loads(cached)
+            return payload
     except Exception as exc:
         logger.warning(f"Redis cache read failed for vendor {vendor_id} latest assessment: {exc}")
 
@@ -230,13 +239,14 @@ async def get_latest_row(
     db: AsyncSession,
     vendor_id: str,
 ) -> Optional[VendorAssessment]:
-    """Return the most recent completed AI VendorAssessment ORM row."""
+    """Return the most recent completed AI VendorAssessment ORM row (not a sample)."""
     result = await db.execute(
         select(VendorAssessment)
         .where(
             VendorAssessment.vendor_id == vendor_id,
             _ai_assessment_filter(),
             VendorAssessment.status == "completed",
+            not_sample_filter(),
         )
         .order_by(desc(VendorAssessment.created_at))
         .limit(1)

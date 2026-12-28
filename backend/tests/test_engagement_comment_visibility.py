@@ -119,6 +119,8 @@ class FakeSession:
         entity, name = desc.get("entity"), desc.get("name")
         if entity is AuditEngagement and name == "id":
             return _Scalar(ENGAGEMENT_ID)
+        if entity is AuditEngagement and name == "status":
+            return _Scalar("active")
         if entity is EngagementAuditor and name in ("id", "kind"):
             grant = self.world.grants.get(self.caller_id)
             if grant and grant[1] == "active":
