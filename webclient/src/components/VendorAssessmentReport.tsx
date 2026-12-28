@@ -56,11 +56,25 @@ const PRIORITY_COLORS: Record<string, string> = {
   low: '#6b7280',
 }
 
-export default function VendorAssessmentReport({ assessment, vendorName }: VendorAssessmentReportProps) {
+export default function VendorAssessmentReport({ assessment: stored, vendorName }: VendorAssessmentReportProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [showFullReport, setShowFullReport] = useState(false)
 
-  const report = (assessment.report_json || {}) as Record<string, unknown>
+  const report = (stored.report_json || {}) as Record<string, unknown>
+  // A sample stores no rating on its record, so its own figures are read from
+  // the canned report. They are only ever shown under the Sample mark below.
+  const assessment: VendorAssessment = stored.is_sample
+    ? {
+        ...stored,
+        rag_status: report.ragStatus as VendorRAGStatus | undefined,
+        recommendation: report.recommendation as VendorRecommendation | undefined,
+        final_risk_score: report.residualRiskScore as number | undefined,
+        risk_level: asString(report.residualRiskLevel).toLowerCase(),
+        inherent_risk_score: report.inherentRiskScore as number | undefined,
+        inherent_risk_level: asString(report.inherentRiskLevel).toLowerCase(),
+        control_effectiveness_pct: report.controlEffectivenessPercent as number | undefined,
+      }
+    : stored
 
   const keyFindings = asArray<string>(report.keyFindings)
   const conditions = asArray<string>(report.conditions)
@@ -91,7 +105,7 @@ export default function VendorAssessmentReport({ assessment, vendorName }: Vendo
     const safeName = vendorName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'vendor'
     const dateSuffix = assessment.completed_at ? assessment.completed_at.slice(0, 10) : 'report'
     link.href = url
-    link.download = `${safeName}-assessment-${dateSuffix}.md`
+    link.download = `${safeName}-${assessment.is_sample ? 'sample-' : ''}assessment-${dateSuffix}.md`
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
@@ -174,6 +188,7 @@ export default function VendorAssessmentReport({ assessment, vendorName }: Vendo
       {/* Outcome badges + report actions */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          {assessment.is_sample && <span className="vendor-chip">Sample</span>}
           {ragStatus && (
             <span style={badgeStyle(VENDOR_RAG_COLORS[ragStatus] || '#6b7280')}>
               {ragStatus} — {VENDOR_RAG_LABELS[ragStatus] || ragStatus}
@@ -228,6 +243,13 @@ export default function VendorAssessmentReport({ assessment, vendorName }: Vendo
           )}
         </div>
       </div>
+
+      {assessment.is_sample && (
+        <div style={mutedStyle}>
+          This is a sample report. No AI call was made and its figures are placeholders, so it is
+          not a rating of this vendor.
+        </div>
+      )}
 
       {/* Full-text markdown view */}
       {showFullReport && assessment.report_markdown ? (

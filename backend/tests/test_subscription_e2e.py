@@ -5,7 +5,7 @@ End-to-end subscription enforcement tests (Issue #368).
 Covers all 7 checklist items from the issue:
 1. Free tier auto-provisioning for new users
 2. Organisation creation blocked at tier limit
-3. Member invite blocked at tier limit
+3. Member invite blocked only at the sanity ceiling, the same on every tier
 4. Sync upgrade updates tier and limits
 5. Sync downgrade updates tier and limits
 6. Consultant profile auto-provisioned on consultant tier
@@ -24,6 +24,7 @@ from services.subscription import (
     can_invite_member,
     get_tier_limits,
     DEFAULT_TIER_LIMITS,
+    MAX_TEAM_MEMBERS,
 )
 from models import SubscriptionTier
 
@@ -95,8 +96,8 @@ class TestFreeTierAutoProvisioning:
         assert new_sub.max_organisations == 1
 
     @pytest.mark.asyncio
-    async def test_free_tier_max_team_members_is_5(self):
-        """Auto-provisioned free tier sets max_team_members=5."""
+    async def test_free_tier_max_team_members_is_the_ceiling(self):
+        """Auto-provisioned free tier stores the ceiling every tier shares."""
         user_id = uuid4()
         mock_result = MagicMock()
         mock_result.scalar_one_or_none.return_value = None
@@ -109,7 +110,7 @@ class TestFreeTierAutoProvisioning:
         await get_user_subscription(user_id, db)
 
         new_sub = added_objects[0]
-        assert new_sub.max_team_members == 5
+        assert new_sub.max_team_members == MAX_TEAM_MEMBERS
 
     @pytest.mark.asyncio
     async def test_returns_existing_subscription_unchanged(self):
@@ -173,20 +174,20 @@ class TestOrgCreationLimits:
 # ===========================================================================
 
 class TestMemberInviteLimits:
-    """can_invite_member() enforces max_team_members."""
+    """can_invite_member() enforces one ceiling, not the stored max_team_members."""
 
     def test_blocked_at_limit(self):
-        """Returns False when current_count equals max_team_members."""
+        """Returns False when current_count equals the ceiling."""
         sub = _make_sub(max_team_members=5)
-        assert can_invite_member(sub, current_count=5) is False
+        assert can_invite_member(sub, current_count=MAX_TEAM_MEMBERS) is False
 
     def test_blocked_above_limit(self):
-        """Returns False when current_count exceeds max_team_members."""
+        """Returns False when current_count exceeds the ceiling."""
         sub = _make_sub(max_team_members=5)
-        assert can_invite_member(sub, current_count=6) is False
+        assert can_invite_member(sub, current_count=MAX_TEAM_MEMBERS + 1) is False
 
     def test_allowed_below_limit(self):
-        """Returns True when current_count is below max_team_members."""
+        """Returns True when current_count is below the ceiling."""
         sub = _make_sub(max_team_members=5)
         assert can_invite_member(sub, current_count=4) is True
 
@@ -199,12 +200,11 @@ class TestMemberInviteLimits:
         """Returns False when subscription is None."""
         assert can_invite_member(None, current_count=0) is False
 
-    def test_pro_tier_allows_up_to_10(self):
-        """Pro tier (max_team_members=10) allows 9 but blocks 10."""
-        limits = get_tier_limits("pro")
-        sub = _make_sub(max_team_members=limits["max_team_members"])
+    def test_pro_tier_ignores_stored_cap_of_10(self):
+        """A pro row still storing max_team_members=10 is not capped at 10."""
+        sub = _make_sub(tier="pro", max_team_members=10)
         assert can_invite_member(sub, current_count=9) is True
-        assert can_invite_member(sub, current_count=10) is False
+        assert can_invite_member(sub, current_count=10) is True
 
 
 # ===========================================================================
@@ -215,22 +215,22 @@ class TestTierLimitsForSync:
     """get_tier_limits() returns correct limits used by sync endpoint."""
 
     def test_free_tier_limits(self):
-        """Free tier: 1 org, 5 members."""
+        """Free tier: 1 org, no member cap."""
         limits = get_tier_limits("free")
         assert limits["max_organisations"] == 1
-        assert limits["max_team_members"] == 5
+        assert limits["max_team_members"] == MAX_TEAM_MEMBERS
 
     def test_pro_tier_limits(self):
-        """Pro tier (website alias): 1 org, 10 members."""
+        """Pro tier (website alias): 1 org, no member cap."""
         limits = get_tier_limits("pro")
         assert limits["max_organisations"] == 1
-        assert limits["max_team_members"] == 10
+        assert limits["max_team_members"] == MAX_TEAM_MEMBERS
 
     def test_professional_tier_limits(self):
-        """Professional tier (platform native): 10 orgs, 50 members."""
+        """Professional tier (platform native): 10 orgs, no member cap."""
         limits = get_tier_limits("professional")
         assert limits["max_organisations"] == 10
-        assert limits["max_team_members"] == 50
+        assert limits["max_team_members"] == MAX_TEAM_MEMBERS
 
     def test_enterprise_tier_limits(self):
         """Enterprise tier: 999 orgs, 999 members."""
@@ -239,10 +239,10 @@ class TestTierLimitsForSync:
         assert limits["max_team_members"] == 999
 
     def test_consultant_tier_limits(self):
-        """Consultant tier: 5 orgs, 25 members."""
+        """Consultant tier: 5 orgs, no member cap."""
         limits = get_tier_limits("consultant")
         assert limits["max_organisations"] == 5
-        assert limits["max_team_members"] == 25
+        assert limits["max_team_members"] == MAX_TEAM_MEMBERS
 
     def test_custom_tier_limits(self):
         """Custom tier: 999 orgs, 999 members."""
@@ -261,17 +261,17 @@ class TestTierLimitsForSync:
         limits["max_organisations"] = 999
         assert DEFAULT_TIER_LIMITS[SubscriptionTier.FREE.value]["max_organisations"] == 1
 
-    def test_upgrade_free_to_pro_increases_limits(self):
-        """Upgrading from free to pro increases max_team_members from 5 to 10."""
+    def test_upgrade_free_to_pro_keeps_member_ceiling(self):
+        """Upgrading from free to pro leaves the member ceiling unchanged."""
         free = get_tier_limits("free")
         pro = get_tier_limits("pro")
-        assert pro["max_team_members"] > free["max_team_members"]
+        assert pro["max_team_members"] == free["max_team_members"]
 
-    def test_downgrade_pro_to_free_decreases_limits(self):
-        """Downgrading from pro to free decreases max_team_members from 10 to 5."""
+    def test_downgrade_pro_to_free_keeps_member_ceiling(self):
+        """Downgrading from pro to free leaves the member ceiling unchanged."""
         pro = get_tier_limits("pro")
         free = get_tier_limits("free")
-        assert free["max_team_members"] < pro["max_team_members"]
+        assert free["max_team_members"] == pro["max_team_members"]
 
 
 # ===========================================================================
@@ -292,10 +292,10 @@ class TestEdgeCases:
         assert can_invite_member(sub, current_count=-1) is True
 
     def test_zero_limit_blocks_everything(self):
-        """A max of 0 blocks all creation."""
+        """A stored max of 0 blocks organisations; the stored member max is ignored."""
         sub = _make_sub(max_organisations=0, max_team_members=0)
         assert can_create_organisation(sub, current_count=0) is False
-        assert can_invite_member(sub, current_count=0) is False
+        assert can_invite_member(sub, current_count=0) is True
 
     def test_all_platform_tiers_have_limits(self):
         """Every SubscriptionTier enum value has corresponding limits."""

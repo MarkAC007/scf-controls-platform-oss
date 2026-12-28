@@ -5,7 +5,7 @@ Subscription Service - Business logic for subscription tier management.
 This service handles:
 - Subscription lookup and auto-provisioning
 - Organisation limit checking
-- Team member limit checking
+- Team member sanity ceiling (the same for every tier)
 - Feature flag evaluation per subscription tier
 
 Design Considerations:
@@ -21,7 +21,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from models import UserSubscription, SubscriptionTier
+from models import MAX_TEAM_MEMBERS, UserSubscription, SubscriptionTier
 
 logger = logging.getLogger(__name__)
 
@@ -30,29 +30,29 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIER_LIMITS = {
     SubscriptionTier.FREE.value: {
         "max_organisations": 1,
-        "max_team_members": 5,
+        "max_team_members": MAX_TEAM_MEMBERS,
     },
     SubscriptionTier.PROFESSIONAL.value: {
         "max_organisations": 10,
-        "max_team_members": 50,
+        "max_team_members": MAX_TEAM_MEMBERS,
     },
     SubscriptionTier.ENTERPRISE.value: {
         "max_organisations": 999,
-        "max_team_members": 999,
+        "max_team_members": MAX_TEAM_MEMBERS,
     },
     # Website tier aliases (synced from marketing site)
     # These map to the tier names used in Stripe products
     "pro": {
         "max_organisations": 1,
-        "max_team_members": 10,
+        "max_team_members": MAX_TEAM_MEMBERS,
     },
     "consultant": {
         "max_organisations": 5,
-        "max_team_members": 25,
+        "max_team_members": MAX_TEAM_MEMBERS,
     },
     "custom": {
         "max_organisations": 999,
-        "max_team_members": 999,
+        "max_team_members": MAX_TEAM_MEMBERS,
     },
 }
 
@@ -172,20 +172,23 @@ def can_create_organisation(subscription: UserSubscription, current_count: int) 
 
 def can_invite_member(subscription: UserSubscription, current_count: int) -> bool:
     """
-    Check if user can invite another team member based on subscription limits.
+    Check if user can invite another team member.
+
+    The only limit is MAX_TEAM_MEMBERS, whatever the tier. The value stored in
+    ``subscription.max_team_members`` is deliberately not consulted.
 
     Args:
         subscription: The user's subscription
-        current_count: Number of team members currently in the organisation
+        current_count: Members plus pending invitations in the organisation
 
     Returns:
         bool: True if user can invite another member, False otherwise
 
     Examples:
         >>> sub = UserSubscription(tier='free', max_team_members=5, is_active=True)
-        >>> can_invite_member(sub, 4)
-        True
         >>> can_invite_member(sub, 5)
+        True
+        >>> can_invite_member(sub, MAX_TEAM_MEMBERS)
         False
     """
     if subscription is None:
@@ -200,10 +203,10 @@ def can_invite_member(subscription: UserSubscription, current_count: int) -> boo
         logger.warning(f"Negative current_count ({current_count}) - treating as 0")
         current_count = 0
 
-    allowed = current_count < subscription.max_team_members
+    allowed = current_count < MAX_TEAM_MEMBERS
     logger.debug(
-        f"Team member limit check: current={current_count}, "
-        f"max={subscription.max_team_members}, allowed={allowed}"
+        f"Team member ceiling check: current={current_count}, "
+        f"max={MAX_TEAM_MEMBERS}, allowed={allowed}"
     )
     return allowed
 

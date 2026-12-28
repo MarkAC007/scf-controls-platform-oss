@@ -10,7 +10,7 @@ import type {
 import AxisCard from './AxisCard'
 import MaturityHistogram from './MaturityHistogram'
 import ThemeEvidenceCards from './ThemeEvidenceCards'
-import { bandToClass, formatAxisPercent } from './axisHelpers'
+import { acceptedFileCounts, bandToClass, formatAxisPercent } from './axisHelpers'
 import DeprecatedBadge, { getCatalogLifecycle } from '../DeprecatedBadge'
 import AppLink from '../AppLink'
 
@@ -60,6 +60,7 @@ const CONFIDENCE_LABELS: Record<string, { label: string; color: string }> = {
   moderate: { label: 'Moderate', color: 'var(--warning)' },
   weak: { label: 'Weak', color: 'var(--destructive)' },
   none: { label: 'None', color: 'var(--muted)' },
+  not_assessed: { label: 'Not assessed', color: 'var(--muted)' },
 }
 
 interface ThemeDetailProps {
@@ -111,7 +112,7 @@ export default function ThemeDetail({ theme, evidencePosture, organizationId, on
                 {theme.composite_band}
               </span>
             )}
-            <span className="cp-detail-composite-formula" title="Composite KPS = 0.35·IC + 0.20·(M/5) + 0.20·EC + 0.25·EQ (null axes redistributed)">
+            <span className="cp-detail-composite-formula" title="Composite KPS = 0.35·IC + 0.20·(M/5) + 0.20·EC + 0.25·EQ (given only when all four axes have data)">
               weighted 0.35 / 0.20 / 0.20 / 0.25
             </span>
           </div>
@@ -144,6 +145,7 @@ export default function ThemeDetail({ theme, evidencePosture, organizationId, on
           value={theme.evidence_quality}
           band={theme.evidence_quality_band}
           warning={theme.evidence_quality_warning}
+          facts={evidencePosture && acceptedFileCounts(evidencePosture)}
         />
       </div>
 

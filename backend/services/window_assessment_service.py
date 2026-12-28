@@ -42,6 +42,7 @@ from services.assessment_prompts import (
     WINDOW_PROMPT_VERSION,
     WINDOW_SCHEMA_VERSION,
 )
+from services.evidence_integrity_service import counts_toward_posture_expr
 from services.assessment_verdict import (
     AssessmentParseError,
     ParsedWindowAssessment,
@@ -577,12 +578,17 @@ def _select_files_for_window(
     window_start: datetime,
     window_end: datetime,
 ) -> list[tuple[EvidenceFile, str]]:
-    """Files in the window with the rule that selected each, newest first."""
+    """Files in the window with the rule that selected each, newest first.
+
+    A file that failed its integrity check is not a member: it covers no
+    artifact type and is not put to the assessor (#1483).
+    """
     candidates = session.execute(
         select(EvidenceFile).where(
             EvidenceFile.organization_id == organization_id,
             EvidenceFile.evidence_id == evidence_id,
             EvidenceFile.is_deleted.is_(False),
+            counts_toward_posture_expr(EvidenceFile),
             or_(
                 and_(
                     EvidenceFile.uploaded_at >= window_start,

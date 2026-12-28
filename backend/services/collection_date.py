@@ -19,8 +19,8 @@ collected — which is precisely the substitution of "when it arrived" for "what
 covers" that the preparer-assertion columns (#786) exist to end.
 
 So the rule here is: prefer what the preparer asserted the evidence covers
-through, fall back to the upload date only when nothing was asserted, and never
-move the date backwards.
+through, fall back to the upload date only when nothing was asserted, never move
+the date backwards, and never move it past today.
 """
 from __future__ import annotations
 
@@ -55,9 +55,15 @@ def advance_last_collection_date(tracker, candidate: date) -> bool:
     do during an audit, and it must not make a live programme report as though it
     had not collected anything since. The column answers "when did this control
     last run", and uploading old paperwork does not un-run it.
+
+    A candidate after today counts as today (#1503). Evidence can honestly cover
+    a period that has not ended, but a control cannot have last run in the
+    future, and a date that only moves forward would never come back from one.
+    Today is the UTC date, which is what the upload routes stamp with.
     """
     if tracker is None:
         return False
+    candidate = min(candidate, datetime.utcnow().date())
     current = tracker.last_collection_date
     if current is not None and candidate <= current:
         return False

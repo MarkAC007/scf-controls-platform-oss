@@ -10,9 +10,11 @@ interface AxisCardProps {
   /** For the Maturity axis, pass the 0–5 score so we can show L{n} instead of %. */
   maturityScore?: number | null
   warning?: string | null
+  /** Plain facts shown under the band, one per line. */
+  facts?: string[]
 }
 
-export default function AxisCard({ axis, value, band, maturityScore, warning }: AxisCardProps) {
+export default function AxisCard({ axis, value, band, maturityScore, warning, facts }: AxisCardProps) {
   const meta = AXIS_META[axis]
   const display = formatAxisDisplay(axis, value, maturityScore)
 
@@ -24,6 +26,9 @@ export default function AxisCard({ axis, value, band, maturityScore, warning }: 
       </div>
       <div className="cp-axis-card-value">{display}</div>
       <div className="cp-axis-card-band">{band ?? '—'}</div>
+      {facts?.map(fact => (
+        <div key={fact} className="cp-control-count">{fact}</div>
+      ))}
       <button
         type="button"
         className="cp-axis-card-formula"

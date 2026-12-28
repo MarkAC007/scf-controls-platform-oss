@@ -32,6 +32,16 @@ interface WindowReviewPanelProps {
    * ``EvidenceFileList``.
    */
   refreshTrigger?: number
+  /**
+   * Told the latest window each time it is fetched (``null`` when the item has
+   * none), so the file list beside this panel need not fetch it again.
+   */
+  onLatestWindow?: (latest: LatestWindow) => void
+}
+
+export interface LatestWindow {
+  evidenceId: string
+  window: EvidenceWindowAssessment | null
 }
 
 const REVIEW_STATUS_LABELS: Record<string, { label: string; className: string }> = {
@@ -66,6 +76,7 @@ export function WindowReviewPanel({
   orgId,
   evidenceId,
   refreshTrigger,
+  onLatestWindow,
 }: WindowReviewPanelProps) {
   const [ewa, setEwa] = useState<EvidenceWindowAssessment | null>(null)
   const [loading, setLoading] = useState(true)
@@ -86,13 +97,14 @@ export function WindowReviewPanel({
       const head = rows[0] ?? null
       setEwa(head)
       setNotes(head?.review_notes ?? '')
+      onLatestWindow?.({ evidenceId, window: head })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load window assessment')
       setEwa(null)
     } finally {
       setLoading(false)
     }
-  }, [orgId, evidenceId])
+  }, [orgId, evidenceId, onLatestWindow])
 
   useEffect(() => {
     fetchLatest()
@@ -180,6 +192,7 @@ export function WindowReviewPanel({
         <div className="container-content">
           <p className="window-review-empty">
             No window assessment exists for this evidence.
+            {canReview && ' Review each file in the Uploaded Files list.'}
           </p>
         </div>
       </div>

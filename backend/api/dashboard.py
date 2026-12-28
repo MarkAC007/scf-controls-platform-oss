@@ -17,6 +17,7 @@ from database import get_db
 from auth import require_org_viewer, OrgMembership
 from catalog_models import SCFCatalogControl
 from models import CLOSED_TASK_STATUSES, EvidenceCollectionTask, ScopedControl, EvidenceTracking
+from services.due_care import unsupported_claim_counts, unsupported_claims
 from services.materiality import material_expr
 from services.responsibility import my_item_filter, my_task_filter
 from services.team_assignments import (
@@ -70,6 +71,21 @@ class WorkQueueResponse(BaseModel):
     blocking_controls: List[BlockingControlItem]
     stale_collections: List[StaleCollectionItem]
     total_items: int
+
+
+class UnsupportedClaimItem(BaseModel):
+    scf_id: str
+    #: Why the control is on the list, in plain words: one entry or two.
+    reasons: List[str]
+
+
+class UnsupportedClaimsResponse(BaseModel):
+    #: Controls on the list. One with both reasons counts once here, and in
+    #: each of the two parts.
+    total: int
+    without_evidence: int
+    not_validated: int
+    items: List[UnsupportedClaimItem]
 
 
 # ---------------------------------------------------------------------------
@@ -343,3 +359,23 @@ async def get_work_queue(
         stale_collections=stale_collections,
         total_items=total_items,
     )
+
+
+@router.get(
+    "/organizations/{org_id}/dashboard/unsupported-claims",
+    response_model=UnsupportedClaimsResponse,
+)
+async def get_unsupported_claims(
+    org_id: UUID,
+    membership: OrgMembership = Depends(require_org_viewer),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Return the claims with nothing behind them, organisation-wide (#1497).
+
+    An in-scope control is listed when it is counted as implemented and has no
+    accepted evidence in date, or when it is material and not validated within
+    its cadence. The Governance Oversight Report gives the count of this list.
+    """
+    claims = await unsupported_claims(db, org_id)
+    return UnsupportedClaimsResponse(**unsupported_claim_counts(claims), items=claims)

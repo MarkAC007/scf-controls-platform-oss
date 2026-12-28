@@ -477,6 +477,11 @@ def render_markdown(report: Dict[str, Any], client_name: str, assessment_type: s
         f"## Vendor: {report.get('vendorLegalName', 'Unknown Vendor')}",
         "",
     ]
+    if is_sample_report(report):
+        lines += [
+            "**Sample report.** No AI call was made. The ratings below are placeholders and do not rate this vendor.",
+            "",
+        ]
     table(
         ["Field", "Value"],
         [
@@ -763,6 +768,16 @@ def is_mock_mode() -> bool:
     return not (get_secret("ANTHROPIC_API_KEY", "") or "").strip()
 
 
+# The assessor name on a canned report. It is stored in every sample's
+# report_json, so it is also what tells a sample from a real assessment.
+MOCK_ASSESSOR = f"{ASSESSOR_NAME} — MOCK MODE"
+
+
+def is_sample_report(report_json: Any) -> bool:
+    """True when a report is the canned mock-mode sample, not a real assessment."""
+    return isinstance(report_json, dict) and report_json.get("assessor") == MOCK_ASSESSOR
+
+
 def build_mock_report(
     vendor_name: str,
     vendor_website: str = "",
@@ -904,7 +919,7 @@ def build_mock_report(
         "incidentReports": [],
         "thirdPartyAnalysis": [],
         "assessmentDate": today.isoformat(),
-        "assessor": f"{ASSESSOR_NAME} — MOCK MODE",
+        "assessor": MOCK_ASSESSOR,
         "version": REPORT_VERSION,
     }
 
@@ -1095,13 +1110,15 @@ def run_assessment(
             research_context=research_context,
         )
         report = _call_anthropic_for_report(user_prompt, model, sources)
+        # Set outright, never taken from the model: the assessor name is what
+        # marks a sample, so only the mock builder may produce that mark.
+        report["assessor"] = ASSESSOR_NAME
 
     problems = validate_report(report)
     if problems:
         raise VendorAssessmentError(f"Assessment failed validation: {'; '.join(problems)}")
 
     report.setdefault("assessmentDate", date.today().isoformat())
-    report.setdefault("assessor", ASSESSOR_NAME)
     report.setdefault("version", REPORT_VERSION)
 
     risk_score = report.get("residualRiskScore")

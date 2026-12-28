@@ -72,11 +72,16 @@ from services.assurance_policy import (  # noqa: E402
 #      evidence id, which is never NULL. Since #590 that reported every
 #      control with a catalogue evidence item as covered, uploaded or not:
 #      evidence coverage 100% on every theme.
+#
+# Re-pinned a fourth time on 2026-12-27 (#1483), again NOT additive: the row
+# set moved on purpose. A file that failed its integrity check (infected, or
+# its hash does not match) no longer counts, in every variant. The composite
+# variants also need the control to have at least one file that counts.
 SHIPPED_HASHES = {
-    "per_file": "2817c9a9e0a465f41042dfdd67ee2454db4fb3740f8da2f8563792f39ab9f0f7",
-    "window": "c4d81a4f55a6aab5c16465d1f1888c327d0a0ea56d4c26661a68c80b27413d68",
-    "composite": "53c7ba69a2480acb0d4d0edd59948e1fa07690afa285f92128cc1904aa54c315",
-    "composite_window": "89972aecdf3b1aa23544d529e7ea75a72a00e33b8a10662da3cf0292a3758b4d",
+    "per_file": "4230b9dbac7f65a523ca49990fd8bcd8ea5e66fa10132a95a1e6902122868a47",
+    "window": "fb1dd36ee383835ee21ab409c316acfb1a12c8aa89b0e43716ed014014b8dd6a",
+    "composite": "0721566d912678f576d5cf48f52647d600765d3b0d0cb4ebfa1da0c9358da4a0",
+    "composite_window": "476078ac1f405e739be2cec004a07ecdf53c722688d18ecda32f2648050eae8e",
 }
 
 OPEN_VARIANTS = {

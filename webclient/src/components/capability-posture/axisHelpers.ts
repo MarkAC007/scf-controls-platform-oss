@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { AxisBand } from '../../types'
+import type { AxisBand, CapabilityThemeEvidencePosture } from '../../types'
 
 export type AxisKey = 'IC' | 'M' | 'EC' | 'EQ'
 
@@ -28,7 +28,8 @@ export const AXIS_META: Record<AxisKey, AxisMeta> = {
     key: 'EC',
     label: 'EC',
     fullLabel: 'Evidence Coverage',
-    formula: 'controls with ≥1 evidence file / (scoped − N/A)',
+    formula:
+      'controls with ≥1 evidence file / (scoped − N/A). A file that failed its integrity check does not count',
   },
   EQ: {
     key: 'EQ',
@@ -44,6 +45,17 @@ export function bandToClass(band: AxisBand | null): string {
   if (band === 'Moderate') return 'cp-axis-band-moderate'
   if (band === 'Developing') return 'cp-axis-band-developing'
   return 'cp-axis-band-unknown'
+}
+
+/**
+ * The two counts shown with the quality axis: plain counts, never a score (#1481).
+ * An older API does not send them; that reads as a dash, since it is not a zero.
+ */
+export function acceptedFileCounts(evidence: CapabilityThemeEvidencePosture): string[] {
+  return [
+    `Files accepted by a person: ${evidence.accepted_files ?? '—'}`,
+    `Of those, accepted by their own uploader: ${evidence.accepted_by_uploader ?? '—'}`,
+  ]
 }
 
 /** Format a 0.0–1.0 axis value as a rounded percentage. Returns '—' for null. */

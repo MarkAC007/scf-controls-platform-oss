@@ -25,6 +25,7 @@ import UnifiedLibraryList, { materialityParams } from './UnifiedLibraryList'
 import ControlDetailPage from './ControlDetailPage'
 import LibraryCanvas from './canvas/LibraryCanvas'
 import ScopingBulkBar from '../scoping/ScopingBulkBar'
+import RegisterFileControls from '../RegisterFileControls'
 import {
   batchAssignTeamToItems,
   batchUpdateScopedControls,
@@ -562,6 +563,14 @@ export default function UnifiedLibraryPage({
         selection={selection}
         onSelectionChange={setSelection}
         bulkBar={bulkBar}
+        toolbarActions={mode === 'in-scope' ? (
+          <RegisterFileControls
+            organizationId={orgId}
+            register="control-owners"
+            canImport={canManageTeams}
+            onImported={() => void reloadTeams()}
+          />
+        ) : undefined}
         initialScrollOffset={scrollByMode[mode]}
         onScrollOffsetChange={(next) => setScrollByMode((current) => ({ ...current, [mode]: next }))}
         frameworkNames={frameworkNames}

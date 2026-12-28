@@ -12,9 +12,10 @@ Endpoints:
   GET    /organizations/{org_id}/evidence/{evidence_id}/files/{file_id}/download — Stream file content
   DELETE /organizations/{org_id}/evidence/{evidence_id}/files/{file_id}   — Soft-delete a file
   PATCH  /organizations/{org_id}/evidence/{evidence_id}/files/{file_id}/review — Review a file
+  GET    /organizations/{org_id}/evidence-files/awaiting-review           — Files no person has reviewed
 """
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Query, Security
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from uuid import UUID
@@ -22,11 +23,18 @@ from typing import List, Optional
 import asyncio
 import logging
 
-from sqlalchemy import select, and_, desc
+from sqlalchemy import String, and_, cast, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from auth import require_auth, require_org_role, OrgMembership, _current_org_role
+from auth import (
+    OrgMembership,
+    _current_org_role,
+    require_auth,
+    require_org_role,
+    security,
+    verify_org_membership,
+)
 from database import get_db
 from models import (
     AuditEngagement,
@@ -39,6 +47,8 @@ from models import (
     EvidenceWindowAssessment,
 )
 from schemas import (
+    EvidenceFileAwaitingReviewItem,
+    EvidenceFileAwaitingReviewResponse,
     EvidenceFileUploadUrlRequest,
     EvidenceFileUploadUrlResponse,
     EvidenceFileConfirmRequest,
@@ -56,6 +66,7 @@ from services.audit_service import (
     log_entity_changes,
     get_request_id,
     detect_action_source,
+    EVIDENCE_FILE_REVIEW_TRACKED_FIELDS,
     EVIDENCE_FILE_TRACKED_FIELDS,
 )
 from services import evidence_file_types, evidence_preview_service
@@ -70,10 +81,13 @@ from services.evidence_integrity_service import (
 from services.audit_service import create_audit_entry, get_client_ip, get_user_agent
 from services.evidence_quarantine import enqueue_integrity_verification
 from services.window_assessment_trigger import schedule_window_assessment_on_ingest
+from api.evidence_window_assessment import windows_newest_first
 from api.features import flag_enabled
+from services.ai_switches import ai_evidence_assessment_enabled
 from services.preparer_assertions import PREPARER_ASSERTION_FIELDS
 from services.collection_date import advance_last_collection_date, collection_date_from
 from services.assurance_policy import get_assurance_policy
+from services.responsibility import is_callers_evidence_item
 from services.review_workflow import (
     SOD_REFUSAL_DETAIL,
     reviewer_is_sole_uploader,
@@ -89,6 +103,51 @@ from services.storage_config import StorageNotConfigured
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["evidence_files"])
+
+#: Callers that arrive on a key rather than as a signed-in person.
+_API_KEY_AUTH_METHODS = ("api_key", "user_api_key")
+
+
+# ---------------------------------------------------------------------------
+# Who may hand in a file
+# ---------------------------------------------------------------------------
+
+async def _viewer_may_upload(
+    db: AsyncSession, membership: OrgMembership, evidence_id: str
+) -> bool:
+    """A signed-in viewer, on an evidence item that is theirs (#1498).
+
+    An API key is not a person handing in their own evidence, so a key bound to
+    a viewer keeps exactly what it had: the read routes and nothing else.
+    """
+    if membership.user.auth_method in _API_KEY_AUTH_METHODS:
+        return False
+    return await is_callers_evidence_item(
+        db,
+        organization_id=membership.organization_id,
+        evidence_id=evidence_id,
+        user_id=UUID(membership.user.db_id),
+    )
+
+
+async def require_evidence_uploader(
+    request: Request,
+    org_id: UUID,
+    evidence_id: str,
+    credentials: HTTPAuthorizationCredentials = Security(security),
+    db: AsyncSession = Depends(get_db),
+) -> OrgMembership:
+    """Editor or above; or a viewer for whom this evidence item is theirs.
+
+    Used by the two upload routes and by nothing else. Review and delete stay
+    on ``require_org_role("editor")``: handing in a file gives no say over it.
+    """
+    user = await require_auth(request, credentials, db)
+    membership = await verify_org_membership(org_id, user, db, "viewer")
+    if membership.is_editor or await _viewer_may_upload(db, membership, evidence_id):
+        return membership
+    # Not theirs: the refusal every editor route gives, in the same words.
+    return await verify_org_membership(org_id, user, db, "editor")
 
 
 # ---------------------------------------------------------------------------
@@ -128,11 +187,11 @@ async def get_upload_url(
     org_id: UUID,
     evidence_id: str,
     request: EvidenceFileUploadUrlRequest,
-    membership: OrgMembership = Depends(require_org_role("editor")),
+    membership: OrgMembership = Depends(require_evidence_uploader),
 ):
     """
     Generate a pre-signed POST URL for uploading evidence to S3.
-    Requires: editor role or higher.
+    Requires: editor role or higher, or a viewer whose own evidence item this is.
 
     Validates content_type against allowlist and file_size_bytes <= 50MB.
     Returns URL, form fields, and the S3 key needed for the confirm step.
@@ -202,12 +261,12 @@ async def confirm_upload(
     evidence_id: str,
     request: EvidenceFileConfirmRequest,
     http_request: Request,
-    membership: OrgMembership = Depends(require_org_role("editor")),
+    membership: OrgMembership = Depends(require_evidence_uploader),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Confirm a successful S3 upload by creating an EvidenceFile metadata record.
-    Requires: editor role or higher.
+    Requires: editor role or higher, or a viewer whose own evidence item this is.
 
     1. Tags the S3 object with org/evidence/user metadata.
     2. Creates the EvidenceFile database record.
@@ -319,7 +378,7 @@ async def confirm_upload(
         logger.info(
             "Evidence tracker last_collection_date advanced to %s: evidence_id=%s org=%s "
             "basis=%s",
-            collected_on, evidence_id, org_id,
+            tracker.last_collection_date, evidence_id, org_id,
             "asserted_period_end" if request.effective_period_end else "upload_date",
         )
 
@@ -424,7 +483,95 @@ async def list_evidence_files(
             _to_response(f, download_url, versions.get(f.source_document_version_id))
         )
 
-    return EvidenceFileListResponse(files=file_responses, total=len(file_responses))
+    return EvidenceFileListResponse(
+        files=file_responses,
+        total=len(file_responses),
+        can_upload=membership.is_editor
+        or await _viewer_may_upload(db, membership, evidence_id),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Files waiting for a person to review them
+# ---------------------------------------------------------------------------
+
+def _awaiting_review_conditions(org_id: UUID):
+    """Live files in this organisation that no person has reviewed (#1498).
+
+    One rule for both review modes, so the list does not depend on the flag. A
+    file has been reviewed when either
+
+    * its own ``review_status`` is set (per-file review), or
+    * a window holding it has been given a review status since the file arrived
+      (per-window review). The date matters: a window that is assessed again
+      can take in a newer file while keeping the review it already had.
+
+    ``needs_revision`` counts as reviewed: a person has looked and answered.
+    An AI verdict, confirmed or not, does not count. That is the "Awaiting
+    confirmation" queue's question, and it is empty when AI is switched off.
+    """
+    reviewed_in_a_window = (
+        select(EvidenceWindowAssessment.id)
+        .where(
+            and_(
+                EvidenceWindowAssessment.organization_id == EvidenceFile.organization_id,
+                EvidenceWindowAssessment.evidence_id == EvidenceFile.evidence_id,
+                EvidenceWindowAssessment.review_status != "not_reviewed",
+                EvidenceWindowAssessment.reviewed_at >= EvidenceFile.uploaded_at,
+                EvidenceWindowAssessment.file_ids.has_key(cast(EvidenceFile.id, String)),
+            )
+        )
+        .exists()
+    )
+    return and_(
+        EvidenceFile.organization_id == org_id,
+        EvidenceFile.is_deleted.is_(False),
+        EvidenceFile.review_status == "not_reviewed",
+        ~reviewed_in_a_window,
+    )
+
+
+@router.get(
+    "/organizations/{org_id}/evidence-files/awaiting-review",
+    response_model=EvidenceFileAwaitingReviewResponse,
+    summary="List evidence files awaiting review",
+    description=(
+        "Evidence files in the organisation that no person has reviewed yet, "
+        "newest first. Read-only: the review itself is done on the evidence item."
+    ),
+)
+async def list_files_awaiting_review(
+    org_id: UUID,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    membership: OrgMembership = Depends(require_org_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    List the files waiting for a person, newest first.
+    Requires: editor role or higher, as the review routes do.
+    """
+    waiting = _awaiting_review_conditions(org_id)
+    total = (
+        await db.execute(select(func.count(EvidenceFile.id)).where(waiting))
+    ).scalar_one()
+    files = (
+        await db.execute(
+            select(EvidenceFile)
+            .options(
+                joinedload(EvidenceFile.uploaded_by),
+                joinedload(EvidenceFile.reviewed_by),
+            )
+            .where(waiting)
+            .order_by(EvidenceFile.uploaded_at.desc(), EvidenceFile.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+    ).scalars().all()
+    return EvidenceFileAwaitingReviewResponse(
+        files=[EvidenceFileAwaitingReviewItem.model_validate(f) for f in files],
+        total=total,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -858,22 +1005,26 @@ async def review_evidence_file(
     per-window endpoint. Tracking-only evidence with no window assessment
     falls through to the legacy 200 response, preserving backward
     compatibility for freshly added evidence IDs.
+
+    The 410 holds only while the file can be reviewed through a window
+    (#1500). Only an AI run makes a window, so with AI evidence assessment
+    off, a file the latest window does not list is reviewed here. "Latest" is
+    then the window the evidence page shows, which is the first one the list
+    route returns; with AI on it is the window that ends last, as before.
     """
     # ISC-23: lazy env read so monkeypatch works in tests.
     if flag_enabled("ENABLE_PER_WINDOW_REVIEW"):
-        ewa_lookup = await db.execute(
-            select(EvidenceWindowAssessment.id)
-            .where(
-                and_(
-                    EvidenceWindowAssessment.organization_id == org_id,
-                    EvidenceWindowAssessment.evidence_id == evidence_id,
-                )
+        ai_on = ai_evidence_assessment_enabled()
+        windows = windows_newest_first(org_id, evidence_id)
+        if ai_on:
+            windows = windows.order_by(None).order_by(
+                desc(EvidenceWindowAssessment.window_end)
             )
-            .order_by(desc(EvidenceWindowAssessment.window_end))
-            .limit(1)
-        )
-        latest_ewa_id = ewa_lookup.scalar_one_or_none()
-        if latest_ewa_id is not None:
+        ewa_lookup = await db.execute(windows.limit(1))
+        latest_ewa = ewa_lookup.scalar_one_or_none()
+        if latest_ewa is not None and (
+            ai_on or str(file_id) in (latest_ewa.file_ids or [])
+        ):
             # ISC-24: 410 Gone with pointer payload + Sunset header (RFC 8594).
             payload = {
                 "detail": (
@@ -886,9 +1037,9 @@ async def review_evidence_file(
                     "method": "PUT",
                     "path": (
                         f"/api/organizations/{org_id}/window-assessments/"
-                        f"{latest_ewa_id}/review"
+                        f"{latest_ewa.id}/review"
                     ),
-                    "latest_window_assessment_id": str(latest_ewa_id),
+                    "latest_window_assessment_id": str(latest_ewa.id),
                 },
             }
             return JSONResponse(
@@ -947,14 +1098,14 @@ async def review_evidence_file(
         ):
             raise HTTPException(status_code=403, detail=SOD_REFUSAL_DETAIL)
 
-    old_values = {f: getattr(evidence_file, f) for f in EVIDENCE_FILE_TRACKED_FIELDS}
+    old_values = {f: getattr(evidence_file, f) for f in EVIDENCE_FILE_REVIEW_TRACKED_FIELDS}
 
     evidence_file.review_status = body.review_status
     evidence_file.reviewed_by_user_id = reviewer_id
     evidence_file.reviewed_at = datetime.utcnow()
     evidence_file.review_notes = body.review_notes
 
-    new_values = {f: getattr(evidence_file, f) for f in EVIDENCE_FILE_TRACKED_FIELDS}
+    new_values = {f: getattr(evidence_file, f) for f in EVIDENCE_FILE_REVIEW_TRACKED_FIELDS}
 
     await log_entity_changes(
         db=db,
@@ -965,7 +1116,7 @@ async def review_evidence_file(
         changed_by_user_id=UUID(membership.user.db_id),
         old_values=old_values,
         new_values=new_values,
-        tracked_fields=EVIDENCE_FILE_TRACKED_FIELDS,
+        tracked_fields=EVIDENCE_FILE_REVIEW_TRACKED_FIELDS,
         ip_address=get_client_ip(request),
         user_agent=get_user_agent(request),
         action_source=detect_action_source(request),

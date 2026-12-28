@@ -1409,6 +1409,8 @@ export interface VendorAssessment {
   report_json?: Record<string, unknown> | null
   research_sources?: string[] | null
   processing_time_ms?: number | null
+  // True for the canned report returned when no AI key is set; it rates nothing
+  is_sample?: boolean
 }
 
 /**
@@ -1932,7 +1934,8 @@ export interface CapabilityThemePosture {
   deferred: number
 }
 
-export type AxisBand = 'Strong' | 'Moderate' | 'Developing'
+/** 'Not assessed' is not a band: the axis is empty, or for the composite one of the four is (#1481). */
+export type AxisBand = 'Strong' | 'Moderate' | 'Developing' | 'Not assessed'
 
 export interface CapabilityThemeResponse {
   theme_code: string
@@ -1991,7 +1994,11 @@ export interface CapabilityThemeEvidencePosture {
   pending_count: number
   unassessed_count: number
   average_relevance_score: number | null
-  evidence_confidence: 'strong' | 'moderate' | 'weak' | 'none'
+  evidence_confidence: 'strong' | 'moderate' | 'weak' | 'none' | 'not_assessed'
+  /** Files a person has accepted. Absent from an API older than the count. */
+  accepted_files?: number
+  /** Of those, the ones accepted by the person who uploaded them. */
+  accepted_by_uploader?: number
 }
 
 export interface CapabilityThemeEvidencePostureResponse {

@@ -161,7 +161,7 @@ describe('AuditLogPanel change values', () => {
         new_value: '"2026-10-22T00:00:00"',
       }),
     ])
-    expect(changeText('next_review_date')).toBe('Sep 22, 2026→Oct 22, 2026')
+    expect(changeText('Next Review Date')).toBe('Sep 22, 2026→Oct 22, 2026')
   })
 
   it('keeps an unencoded historical date readable', async () => {

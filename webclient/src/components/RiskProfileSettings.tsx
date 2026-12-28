@@ -3,7 +3,7 @@
  * RiskProfileSettings Component - Organisation Risk Profile Configuration
  *
  * Allows admins to configure per-organisation risk thresholds,
- * acceptable risk levels, auto-escalation, and vendor certification requirements.
+ * acceptable risk levels, the escalation level, and vendor certification requirements.
  * Viewers and consultants see a read-only view.
  */
 import { useState, useEffect, useMemo, useCallback } from 'react'
@@ -402,7 +402,7 @@ export default function RiskProfileSettings({ organizationId }: RiskProfileSetti
 
           <div className="appetite-inputs">
             <div className="appetite-group">
-              <label htmlFor="escalate-above">Auto-Escalate Above</label>
+              <label htmlFor="escalate-above">Escalation Required Above</label>
               <select
                 id="escalate-above"
                 value={autoEscalateAbove}
@@ -413,7 +413,8 @@ export default function RiskProfileSettings({ organizationId }: RiskProfileSetti
                 ))}
               </select>
               <span className="appetite-hint">
-                Risks above this level require escalation
+                The level above which your own procedure calls for escalation. It is recorded
+                here and printed in your documents; the platform does not escalate anything itself.
               </span>
             </div>
           </div>

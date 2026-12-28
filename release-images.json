@@ -1,17 +1,17 @@
 {
   "schema": 1,
-  "version": "1.18.3",
+  "version": "1.19.0",
   "source": {
-    "snapshot_sha256": "721504ed949d31d13a5d0ab4f7386f7a9294b80fc622a589274f6afdcaca5e74"
+    "snapshot_sha256": "22470f173791825d2eb2a61197d93024fbbd3a3c511adb33bb14510f99a153b0"
   },
   "images": [
     {
       "name": "ghcr.io/markac007/scf-backend",
-      "digest": "sha256:d9686092d1276e74dd9a0798940aa10576e8bce1f0b686edc835e1072495dcd2"
+      "digest": "sha256:622ccc27dff6e7b654f54b58c2ab611ede846af57be8beb47efefdd41418e52e"
     },
     {
       "name": "ghcr.io/markac007/scf-frontend",
-      "digest": "sha256:022d4bd5cef3dab8e42a376fde74f684b1296c9f9c62f88e359dc96a379fa66f"
+      "digest": "sha256:1e734a2d48e2bc0e8316bcda2c53730377b9d91c9afc8805d360f31e988cb995"
     }
   ]
 }

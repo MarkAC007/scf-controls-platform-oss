@@ -60,10 +60,11 @@ function ChipList({ items, kind, label }: { items: string[]; kind: 'control' | '
 
 interface MoveMenuProps {
   card: EvidenceCard
+  engagementClosed: boolean
   onMove: (to: ReviewStatus) => void
 }
 
-function MoveMenu({ card, onMove }: MoveMenuProps) {
+function MoveMenu({ card, engagementClosed, onMove }: MoveMenuProps) {
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -87,7 +88,8 @@ function MoveMenu({ card, onMove }: MoveMenuProps) {
   }, [open])
 
   if (targets.length === 0) {
-    return <span className="erb-next-move">{nextMoveText(card)}</span>
+    // Nobody has a next move once the engagement is closed; the card's panel says so.
+    return engagementClosed ? null : <span className="erb-next-move">{nextMoveText(card)}</span>
   }
 
   const close = (refocus: boolean) => {
@@ -169,6 +171,7 @@ interface ReviewBoardCardProps {
   frameworkLabel: string
   selected: boolean
   pending: boolean
+  engagementClosed: boolean
   onOpen: (card: EvidenceCard, opener: HTMLElement) => void
   onMove: (card: EvidenceCard, to: ReviewStatus) => void
   onDragStart: (card: EvidenceCard) => void
@@ -176,7 +179,7 @@ interface ReviewBoardCardProps {
 }
 
 export default function ReviewBoardCard({
-  card, frameworkLabel, selected, pending, onOpen, onMove, onDragStart, onDragEnd,
+  card, frameworkLabel, selected, pending, engagementClosed, onOpen, onMove, onDragStart, onDragEnd,
 }: ReviewBoardCardProps) {
   const canDrag = card.allowed_transitions.length > 0
   const noFiles = card.file_count === 0
@@ -241,7 +244,7 @@ export default function ReviewBoardCard({
           <span className="erb-unassigned">Unassigned</span>
         )}
         <span className="erb-owner" title={`Owner: ${card.owner.label}`}>Owner: {card.owner.label}</span>
-        <MoveMenu card={card} onMove={to => onMove(card, to)} />
+        <MoveMenu card={card} engagementClosed={engagementClosed} onMove={to => onMove(card, to)} />
       </div>
     </article>
   )

@@ -115,12 +115,34 @@ EVIDENCE_FILE_TRACKED_FIELDS: set = {
     'ipe_completeness_check',
 }
 
+# A person's review of one evidence file (#1485). Its own set: the set above is
+# also logged in full on upload and delete, where no review has happened.
+EVIDENCE_FILE_REVIEW_TRACKED_FIELDS: set = {
+    'review_status',
+    'reviewed_by_user_id',
+    'reviewed_at',
+    'review_notes',
+}
+
 # Per-window review fields (M4 PR 2, #574 — ISC-15).
 WINDOW_ASSESSMENT_TRACKED_FIELDS: set = {
     'review_status',
     'reviewed_by_user_id',
     'reviewed_at',
     'review_notes',
+}
+
+# The organisation's risk thresholds, appetite and vendor limits (#1488).
+RISK_PROFILE_TRACKED_FIELDS: set = {
+    'low_max',
+    'medium_max',
+    'high_max',
+    'acceptable_risk_level',
+    'auto_escalate_above',
+    'required_vendor_certifications',
+    'preferred_vendor_certifications',
+    'vendor_auto_approve_max',
+    'vendor_auto_reject_min',
 }
 
 WEBHOOK_ENDPOINT_TRACKED_FIELDS: set = {
@@ -144,6 +166,46 @@ VENDOR_TRACKED_FIELDS: set = {
     'is_subprocessor',
     'subprocessor_purpose',
     'subprocessor_location',
+}
+
+# #1484: what an assessment sets on the vendor. Deleting a sample that set them
+# clears them, and that is logged against the vendor.
+VENDOR_RATING_FIELDS: set = {
+    'risk_score',
+    'risk_level',
+    'risk_score_source',
+    'risk_scored_at',
+    'next_review_date',
+}
+
+# #1484: every field the assessment edit route accepts, plus the supplier and
+# the outcome, so a deletion records whose assessment it was and what it said.
+VENDOR_ASSESSMENT_TRACKED_FIELDS: set = {
+    'vendor_id',
+    'assessment_type',
+    'assessment_date',
+    'status',
+    'rag_status',
+    'recommendation',
+    'confidentiality_score',
+    'integrity_score',
+    'availability_score',
+    'breach_score',
+    'certification_score',
+    'cve_score',
+    'regulatory_score',
+    'data_handling_score',
+    'likelihood',
+    'impact',
+    'final_risk_score',
+    'risk_level',
+    'risk_rating',
+    'findings',
+    'next_assessment_date',
+    'assessor_user_id',
+    'inherent_risk_score',
+    'inherent_risk_level',
+    'control_effectiveness_pct',
 }
 
 RISK_ASSESSMENT_TRACKED_FIELDS: set = {
@@ -181,6 +243,12 @@ ORGANIZATION_TRACKED_FIELDS: set = {
     'slug',
     'settings',
 }
+
+# Written against the organisation itself: the policy row has no id of its own.
+ASSURANCE_POLICY_TRACKED_FIELDS: frozenset = frozenset({
+    'require_evidence_attestation',
+    'require_reviewer_independence',
+})
 
 ORG_MEMBER_TRACKED_FIELDS: set = {
     'role',

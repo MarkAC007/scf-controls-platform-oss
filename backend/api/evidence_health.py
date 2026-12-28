@@ -17,7 +17,7 @@ from typing import Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, Query
-from sqlalchemy import Date, Integer, select, func as sa_func, and_
+from sqlalchemy import Date, Integer, case, select, func as sa_func, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth import require_org_role, OrgMembership
@@ -34,6 +34,7 @@ from schemas import (
 from rate_limiting import rate_limit_read
 from schemas_catalog_upgrade import CatalogLifecycleBadge
 from services.validation_service import STALENESS_THRESHOLDS  # noqa: F401  (re-export kept for callers)
+from services.evidence_integrity_service import counts_toward_posture_expr
 from services.frequency_vocabulary import DEFAULT_STALENESS_DAYS, staleness_days
 from services import frequency_health_service
 
@@ -80,11 +81,19 @@ def latest_coverage_expr():
     anchored on different dates, so a record could be amber on one screen and
     not due for weeks on the other (#57). Two copies of a rule is how that
     happened; one copy is the fix.
+
+    A file that failed its integrity check covers nothing (#1483). It is left
+    out here rather than in the WHERE, so its upload is still reported.
     """
     return sa_func.max(
-        sa_func.coalesce(
-            EvidenceFile.effective_period_end,
-            sa_func.cast(EvidenceFile.uploaded_at, Date),
+        case(
+            (
+                counts_toward_posture_expr(EvidenceFile),
+                sa_func.coalesce(
+                    EvidenceFile.effective_period_end,
+                    sa_func.cast(EvidenceFile.uploaded_at, Date),
+                ),
+            )
         )
     )
 
@@ -96,8 +105,34 @@ def any_asserted_expr():
     coverage date is a claim someone made or the upload date wearing its hat.
     """
     return sa_func.max(
-        sa_func.cast(EvidenceFile.effective_period_end.isnot(None), Integer)
+        sa_func.cast(
+            and_(
+                EvidenceFile.effective_period_end.isnot(None),
+                counts_toward_posture_expr(EvidenceFile),
+            ),
+            Integer,
+        )
     )
+
+
+def staleness_threshold(
+    config: Optional[EvidenceHealthConfig], frequency: Optional[str]
+) -> Optional[int]:
+    """The days an item's evidence stays current; None for an unrecognised frequency.
+
+    TOMBSTONE — the per-item override outranks the frequency vocabulary,
+    and has no UI or API to set it (#789 audit lane). It is reachable only
+    by writing a row into `evidence_health_config` directly, which is how
+    support would apply a one-off exception, and is left in place for
+    exactly that. What it must NOT become is a self-serve setting that
+    quietly beats the cadence an organisation configured — if that is ever
+    wanted, it needs a UI that says out loud which number is winning.
+    """
+    if config:
+        return config.staleness_warning_days
+    if frequency:
+        return staleness_days(frequency)
+    return DEFAULT_WARNING_DAYS
 
 
 def _calculate_status(
@@ -271,22 +306,7 @@ async def get_evidence_health(
         eid = tracking.evidence_id
         file_info = file_data.get(eid)
 
-        # Determine threshold.
-        #
-        # TOMBSTONE — the per-item override outranks the frequency vocabulary,
-        # and has no UI or API to set it (#789 audit lane). It is reachable only
-        # by writing a row into `evidence_health_config` directly, which is how
-        # support would apply a one-off exception, and is left in place for
-        # exactly that. What it must NOT become is a self-serve setting that
-        # quietly beats the cadence an organisation configured — if that is ever
-        # wanted, it needs a UI that says out loud which number is winning.
-        config = config_map.get(eid)
-        if config:
-            threshold_days = config.staleness_warning_days
-        elif tracking.frequency:
-            threshold_days = staleness_days(tracking.frequency)
-        else:
-            threshold_days = DEFAULT_WARNING_DAYS
+        threshold_days = staleness_threshold(config_map.get(eid), tracking.frequency)
 
         # Calculate days since last upload, and — separately — days since the
         # evidence stops claiming to cover anything. The status follows the
@@ -449,7 +469,8 @@ async def get_upcoming_evidence(
             days_until_due = (due_date - now.date()).days
             in_window = days_until_due <= days
         else:
-            # Never collected. There is no due date, so there is no number of
+            # Never collected, or nothing collected that passed its integrity
+            # check. There is no due date, so there is no number of
             # days until it — `None`, not a sentinel (#788). This used to be
             # -999, which the dashboard rendered verbatim as "Overdue (999d)":
             # the API invented a number, and the UI faithfully displayed it.

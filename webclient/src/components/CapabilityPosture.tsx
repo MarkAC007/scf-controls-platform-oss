@@ -68,6 +68,11 @@ export default function CapabilityPosture({ organizationId }: CapabilityPostureP
               <span className="kpi-label">OVERALL KPS</span>
             </div>
             <div className="kpi-value">{formatAxisPercent(aggregateStats.overallKps)}</div>
+            {aggregateStats.overallKps === null && aggregateStats.inScopeThemes > 0 && (
+              <p className="ismsm-kpi-sub">
+                {aggregateStats.assessedThemes} of {aggregateStats.inScopeThemes} themes fully assessed
+              </p>
+            )}
             <div className="kpi-glow"></div>
           </div>
           <div className="kpi-card">

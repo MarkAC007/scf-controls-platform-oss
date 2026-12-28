@@ -107,7 +107,7 @@ async def create_invite(
     """
     Create an organisation member invitation.
 
-    Validates domain rules, checks for duplicates, enforces subscription limits.
+    Validates domain rules, checks for duplicates, enforces the member sanity ceiling.
 
     Returns ``(invite, temporary_password)``. The password is not None only when
     this call created a *new* identity in the bundled Keycloak: it is handed to
@@ -124,7 +124,7 @@ async def create_invite(
 
     Raises:
         ValueError: For validation failures (domain, duplicates, existing member)
-        PermissionError: For subscription limit exceeded
+        PermissionError: Member sanity ceiling reached, or the owner's subscription is inactive
         IdpProvisioningError: The bundled Keycloak rejected the provisioning
             round trip. The invite is NOT created -- a row promising a login
             that does not exist is the defect #984 was raised over.
@@ -199,7 +199,7 @@ async def create_invite(
         if result.scalar_one_or_none():
             raise ValueError("This user is already a member of the organisation.")
 
-    # Check subscription limits (members + pending invites count toward limit)
+    # Check the sanity ceiling (members + pending invites count toward it)
     owner_user_id = await get_org_owner_user_id(org_id, db)
     if owner_user_id:
         subscription = await get_user_subscription(owner_user_id, db)
@@ -223,9 +223,14 @@ async def create_invite(
 
         total_count = current_members + pending_invites
         if not can_invite_member(subscription, total_count):
+            if not subscription.is_active:
+                raise PermissionError(
+                    "The organisation owner's subscription is not active, "
+                    "so new members cannot be invited."
+                )
             raise PermissionError(
-                f"Team member limit reached ({total_count}/{subscription.max_team_members}). "
-                "Upgrade your subscription to invite more members."
+                "This organisation has too many members and pending invitations to add another. "
+                "Remove a member or cancel an invitation first."
             )
 
     # --- Identity provisioning (#984) -------------------------------------

@@ -46,6 +46,7 @@ import BackupRestore from './components/BackupRestore'
 import IntegrationsSettings from './components/IntegrationsSettings'
 import EvidenceStorageSettings from './components/EvidenceStorageSettings'
 import AssessmentEngineSettings from './components/AssessmentEngineSettings'
+import EvidenceReviewSettings from './components/EvidenceReviewSettings'
 import { useAiEvidenceAssessmentEnabled } from './hooks/useAiEvidenceAssessmentEnabled'
 import TaskAutomationSettings from './components/TaskAutomationSettings'
 import MeasurementReminderSettings from './components/MeasurementReminderSettings'
@@ -1193,6 +1194,7 @@ function AppContent() {
                   { id: 'settings-maturity-targets', label: 'MATURITY TARGETS' },
                   { id: 'settings-docgen', label: 'DOCUMENT GENERATION' },
                   ...(aiAssessmentOn ? [{ id: 'settings-assessment-engine', label: 'AI ASSESSMENT ENGINE' }] : []),
+                  { id: 'settings-evidence-review', label: 'EVIDENCE REVIEW' },
                   { id: 'settings-task-automation', label: 'TASK AUTOMATION' },
                   { id: 'settings-objective-reminders', label: 'OBJECTIVE REMINDERS' },
                   { id: 'settings-backups', label: 'BACKUPS' },
@@ -1241,6 +1243,13 @@ function AppContent() {
                     />
                   </div>
                 )}
+                {/* Who may approve evidence (#1486). Readable by any member;
+                    the Save behind it is admin-only. */}
+                <div id="settings-evidence-review">
+                  <EvidenceReviewSettings
+                    organizationId={scopingData.organizationId!}
+                  />
+                </div>
                 {/* Whether collection tasks are minted automatically. Same
                     shape as the engine card above: readable by any member,
                     the Save behind it admin-only. */}

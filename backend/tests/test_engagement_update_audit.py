@@ -96,9 +96,9 @@ async def _patch(engagement, update):
 @pytest.mark.asyncio
 async def test_patch_engagement_updates_and_audits_the_changed_fields():
     engagement = _engagement()
-    resp, db = await _patch(engagement, AuditEngagementUpdate(name="Renamed", status="in_progress"))
+    resp, db = await _patch(engagement, AuditEngagementUpdate(name="Renamed", status="active"))
 
-    assert resp.name == "Renamed" and resp.status == "in_progress"
+    assert resp.name == "Renamed" and resp.status == "active"
     assert resp.scope_count == 3
     assert db.commits == 1
 

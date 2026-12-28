@@ -17,6 +17,10 @@ vi.mock('../dashboard/WorkQueuePanel', () => ({
   default: () => <div data-testid="work-queue-panel" />,
 }))
 
+vi.mock('../dashboard/UnsupportedClaimsPanel', () => ({
+  default: () => <div data-testid="unsupported-claims-panel" />,
+}))
+
 vi.mock('../dashboard/IsmsSummaryPanel', () => ({
   default: ({ organizationId }: { organizationId: string }) => (
     <section aria-labelledby="isms-stub" data-testid="isms-summary-panel" data-org={organizationId}>

@@ -287,8 +287,13 @@ export default function VendorDetailPage({
     [aiAssessments]
   )
   const latestCompleted = useMemo(
-    () => aiAssessments.find(a => a.status === 'completed') || null,
+    () => aiAssessments.find(a => a.status === 'completed' && !a.is_sample) || null,
     [aiAssessments]
+  )
+  // A sample is shown only until a real assessment completes, and rates nothing
+  const shownAssessment = useMemo(
+    () => latestCompleted || aiAssessments.find(a => a.status === 'completed') || null,
+    [aiAssessments, latestCompleted]
   )
   // A failed run is only surfaced if it is more recent than the last success
   const latestFailed = useMemo(() => {
@@ -416,16 +421,22 @@ export default function VendorDetailPage({
     || vendorRiskLevelToRAG(vendor.risk_level)
   const recommendation = (latestCompleted?.recommendation ?? null) as VendorRecommendation | null
 
-  const assessedDate = vendor.risk_provenance?.scored_at || latestCompleted?.completed_at || null
+  // Samples run before they stopped rating vendors may still have set this score
+  const scoredBySample = assessments.some(a => a.is_sample && a.id === vendor.risk_provenance?.assessment_id)
+  const assessedDate = (scoredBySample ? null : vendor.risk_provenance?.scored_at) || latestCompleted?.completed_at || null
   const reviewDue = vendor.next_review_date || null
   const reviewColour =
     reviewStatus === 'overdue' ? '#ef4444'
     : reviewStatus === 'due_soon' ? '#f59e0b'
     : 'var(--muted)'
 
-  const conditions = Array.isArray((latestCompleted?.report_json as Record<string, unknown> | null | undefined)?.conditions)
-    ? ((latestCompleted!.report_json as Record<string, unknown>).conditions as string[])
+  const shownRecommendation = (shownAssessment?.is_sample
+    ? shownAssessment.report_json?.recommendation ?? null
+    : recommendation) as VendorRecommendation | null
+  const conditions = Array.isArray((shownAssessment?.report_json as Record<string, unknown> | null | undefined)?.conditions)
+    ? ((shownAssessment!.report_json as Record<string, unknown>).conditions as string[])
     : []
+  const sampleCount = assessments.filter(a => a.is_sample).length
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
@@ -585,6 +596,9 @@ export default function VendorDetailPage({
                 Risk {vendor.risk_score}
                 {ragStatus && <span style={{ fontWeight: 400 }}>· {ragStatus}</span>}
               </span>
+            )}
+            {vendor.risk_score != null && scoredBySample && (
+              <span className="vendor-chip">Sample score</span>
             )}
 
             {recommendation && (
@@ -813,10 +827,10 @@ export default function VendorDetailPage({
       )}
 
       {/* Completed report */}
-      {latestCompleted ? (
+      {shownAssessment ? (
         <VendorAssessmentReport
           key={refreshKey}
-          assessment={latestCompleted}
+          assessment={shownAssessment}
           vendorName={vendor.name}
         />
       ) : (
@@ -853,7 +867,7 @@ export default function VendorDetailPage({
           ================================================================ */}
       <section style={cardStyle}>
         <h3 style={sectionHeading}>Recommendation</h3>
-        {latestCompleted && recommendation ? (
+        {shownAssessment && shownRecommendation ? (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
               <span
@@ -864,20 +878,21 @@ export default function VendorDetailPage({
                   fontSize: '0.875rem',
                   fontWeight: 700,
                   color: '#fff',
-                  backgroundColor: VENDOR_RECOMMENDATION_COLORS[recommendation],
+                  backgroundColor: VENDOR_RECOMMENDATION_COLORS[shownRecommendation],
                 }}
               >
-                {VENDOR_RECOMMENDATION_LABELS[recommendation]}
+                {VENDOR_RECOMMENDATION_LABELS[shownRecommendation]}
               </span>
-              {latestCompleted.completed_at && (
+              {shownAssessment.is_sample && <span className="vendor-chip">Sample</span>}
+              {shownAssessment.completed_at && (
                 <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
-                  From assessment completed {formatDate(latestCompleted.completed_at)}
+                  From {shownAssessment.is_sample ? 'sample assessment run' : 'assessment completed'} {formatDate(shownAssessment.completed_at)}
                 </span>
               )}
             </div>
-            {latestCompleted.executive_summary && (
+            {shownAssessment.executive_summary && (
               <p style={{ margin: '0.75rem 0 0 0', fontSize: '0.8125rem', color: 'var(--text)', lineHeight: 1.6 }}>
-                {latestCompleted.executive_summary}
+                {shownAssessment.executive_summary}
               </p>
             )}
             {conditions.length > 0 && (
@@ -928,7 +943,9 @@ export default function VendorDetailPage({
           Assessment History (from Review tab)
           ================================================================ */}
       <section style={cardStyle}>
-        <h3 style={sectionHeading}>Assessment History ({assessments.length})</h3>
+        <h3 style={sectionHeading}>
+          Assessment History ({assessments.length - sampleCount}{sampleCount > 0 && `, plus ${sampleCount} sample${sampleCount === 1 ? '' : 's'}`})
+        </h3>
         {assessments.length === 0 ? (
           <p style={{ color: 'var(--muted)', fontSize: '0.875rem', margin: 0 }}>
             No assessments recorded yet.
@@ -948,8 +965,10 @@ export default function VendorDetailPage({
               </thead>
               <tbody>
                 {assessments.map((assessment) => {
-                  const rowRag = assessment.rag_status as VendorRAGStatus | null | undefined
-                  const rowRec = assessment.recommendation as VendorRecommendation | null | undefined
+                  // A sample has no rating to list, including one stored with canned figures
+                  const rowRag = (assessment.is_sample ? null : assessment.rag_status) as VendorRAGStatus | null | undefined
+                  const rowRec = (assessment.is_sample ? null : assessment.recommendation) as VendorRecommendation | null | undefined
+                  const rowScore = assessment.is_sample ? null : assessment.final_risk_score
                   return (
                     <tr key={assessment.id} style={{ borderBottom: '1px solid var(--border)' }}>
                       <td style={tdStyle}>{formatLabel(assessment.assessment_type)}</td>
@@ -976,15 +995,16 @@ export default function VendorDetailPage({
                         >
                           {formatLabel(assessment.status)}
                         </span>
+                        {assessment.is_sample && <span className="vendor-chip" style={{ marginLeft: '0.375rem' }}>Sample</span>}
                       </td>
                       <td
                         style={{
                           ...tdStyle,
                           fontVariantNumeric: 'tabular-nums',
-                          fontWeight: assessment.final_risk_score != null ? 600 : 400,
+                          fontWeight: rowScore != null ? 600 : 400,
                         }}
                       >
-                        {assessment.final_risk_score ?? '-'}
+                        {rowScore ?? '-'}
                       </td>
                       <td style={tdStyle}>
                         {rowRag ? (
@@ -1039,7 +1059,7 @@ export default function VendorDetailPage({
         ) : (
           <p style={{ color: 'var(--muted)', fontSize: '0.875rem', margin: 0 }}>
             No review scheduled — the review date is set automatically when an
-            AI assessment completes.
+            AI assessment completes. A sample assessment does not set one.
           </p>
         )}
       </section>

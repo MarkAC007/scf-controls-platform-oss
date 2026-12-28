@@ -985,7 +985,7 @@ function AuditorsDrawer({ organizationId, engagement, onClose }: AuditorsDrawerP
             </div>
             <p style={{ margin: 0, fontSize: 11, color: 'var(--muted)' }}>
               They are emailed a sign-in link, so they need no account with your sign-in provider. They do not
-              join your organisation and take no seat, and see only the engagements you assign them. Public mail
+              join your organisation, and see only the engagements you assign them. Public mail
               addresses (Gmail, Outlook…) are refused.
             </p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>

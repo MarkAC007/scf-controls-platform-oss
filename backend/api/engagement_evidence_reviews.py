@@ -33,6 +33,8 @@ from api.audit_engagements import (
     _access_user_id,
     _fetch_evidence_by_scf,
     _not_retired,
+    is_closed,
+    refuse_if_closed,
     require_engagement_read,
 )
 from api.evidence_files import _proxy_download_url
@@ -158,10 +160,12 @@ async def _load_board_data(db: AsyncSession, org_id: UUID, engagement_id: UUID) 
     queries whatever the card count."""
     engagement = await _load_engagement(db, org_id, engagement_id)
 
-    # A control added to scope later gets its cards here.
-    inserted = await review_service.materialise_reviews(db, engagement_id, org_id)
-    if inserted:
-        await db.commit()
+    # A control added to scope later gets its cards here. Not once the engagement
+    # is closed: nobody could move a card created then.
+    if not is_closed(engagement.status):
+        inserted = await review_service.materialise_reviews(db, engagement_id, org_id)
+        if inserted:
+            await db.commit()
 
     scope_result = await db.execute(
         select(
@@ -356,13 +360,13 @@ async def _self_accept_context(db: AsyncSession, access: EngagementAccess, user_
     return team_ids, responded
 
 
-def _viewer(actor: ReviewActor) -> Dict[str, Any]:
+def _viewer(actor: ReviewActor, closed: bool = False) -> Dict[str, Any]:
     return {
         "user_id": actor.user_id,
         "is_auditor": actor.is_auditor,
         "auditor_kind": actor.auditor_kind,
         "org_role": actor.org_role,
-        "can_assign_reviewer": actor.is_auditor or actor.org_role == "admin",
+        "can_assign_reviewer": not closed and (actor.is_auditor or actor.org_role == "admin"),
         # Not for anyone acting as an auditor, internal ones included
         # (_build_actor sets is_auditor from the grant, not membership).
         # Evidence is owned by a team (noUserAssignmentControls), and setting the
@@ -478,6 +482,8 @@ def _build_card(
         accountable_team_ids=owner.team_ids if owner else (),
     )
     allowed = review_service.allowed_targets(review.status, card_actor)
+    if is_closed(data.engagement.status):
+        allowed = []  # every move would be refused, so offer none
     return {
         "review_id": review.id,
         "evidence_id": eid,
@@ -746,7 +752,7 @@ async def list_evidence_reviews(
             "scf_ids": sorted(framework_controls),
             "reviewers": sorted(reviewers.values(), key=lambda p: (p["name"], str(p["user_id"]))),
         },
-        "viewer": _viewer(actor),
+        "viewer": _viewer(actor, is_closed(data.engagement.status)),
     }
 
 
@@ -999,6 +1005,7 @@ async def change_evidence_review_status(
     """Move a card. The transition table lives in
     ``services.engagement_evidence_review.validate_transition``."""
     engagement = await _load_engagement(db, org_id, engagement_id)
+    refuse_if_closed(engagement.status)
     fw = _framework_or_422(engagement, framework)
 
     await _require_on_board(db, org_id, engagement_id, evidence_id, "Evidence review not found")
@@ -1115,6 +1122,7 @@ async def assign_evidence_reviewer(
 ):
     """Assign (or clear) the auditor reviewing a card. Auditor or org admin."""
     engagement = await _load_engagement(db, org_id, engagement_id)
+    refuse_if_closed(engagement.status)
     fw = _framework_or_422(engagement, framework)
 
     actor = await _build_actor(db, access)

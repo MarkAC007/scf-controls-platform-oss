@@ -105,6 +105,7 @@ export default function VendorManagement({ organizationId, vendorItem = null, on
           onAddVendor={handleAddVendor}
           onDeleteVendor={handleDeleteVendor}
           onFilteredListChange={setFilteredVendors}
+          onImported={() => setRefreshKey(prev => prev + 1)}
         />
       </div>
 

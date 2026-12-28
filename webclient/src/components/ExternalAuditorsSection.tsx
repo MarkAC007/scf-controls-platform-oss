@@ -68,7 +68,7 @@ export default function ExternalAuditorsSection({ organizationId, isOrgAdmin, re
     <section className="users-table-container external-auditors" aria-label="External auditors" style={{ marginTop: 24 }}>
       <h3 style={{ margin: '0 0 4px', fontSize: 15 }}>External auditors</h3>
       <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--muted)' }}>
-        Not members of this organisation and take no seat. Each sees only the engagements assigned to them, and
+        Not members of this organisation. Each sees only the engagements assigned to them, and
         signs in from a link emailed to them rather than through your sign-in provider.
       </p>
       {error && <div role="alert" className="error-message">{error}</div>}

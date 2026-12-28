@@ -98,6 +98,6 @@ def reviewer_is_sole_uploader(
 SOD_REFUSAL_DETAIL = (
     "Segregation of duties: you are the only person who supplied evidence in "
     "this window, so you cannot also review it. Ask another member of the "
-    "organization to review it, or have an owner turn off "
-    "'require_reviewer_independence' in the organization's assurance policy."
+    "organisation to review it, or have an admin turn off reviewer independence "
+    "(require_reviewer_independence) under Settings, Evidence review."
 )

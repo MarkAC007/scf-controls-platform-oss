@@ -20,6 +20,7 @@ import RiskMatrix from './RiskMatrix'
 import RiskAssessmentList from './RiskAssessmentList'
 import RiskDetailPage from './RiskDetailPage'
 import CustomRiskModal, { type CustomRiskForm } from './CustomRiskModal'
+import RegisterFileControls from './RegisterFileControls'
 import type {
   RiskAssessment,
   RiskAssessmentUpdate,
@@ -449,6 +450,13 @@ export default function RiskDashboard({ organizationId, onNavigateToControl, ris
 
         {/* View mode + matrix type toggles + Add Custom Risk pushed to the right */}
         <div className="risk-level-strip-controls">
+          <RegisterFileControls
+            organizationId={organizationId}
+            register="risks"
+            canImport={canEdit}
+            onImported={() => void Promise.all([loadCustomDefs(), loadAssessments()])}
+          />
+
           {/* + Add Custom Risk button — editors and admins (the API refuses a viewer) */}
           {canEdit && (
             <button

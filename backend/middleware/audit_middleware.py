@@ -52,6 +52,8 @@ _READ_ONLY_POST_PATTERNS = (
     re.compile(r'^/api/organizations/[^/]+/framework-scoping/preview/?$'),
     # Generated wording for an ISMS metric: pure text, nothing stored.
     re.compile(r'^/api/organizations/[^/]+/isms-metrics/wording/?$'),
+    # What importing a spreadsheet would do: reads the file, writes nothing.
+    re.compile(r'^/api/organizations/[^/]+/registers/[^/]+/import/preview/?$'),
 )
 
 # HTTP method -> audit action mapping
@@ -78,6 +80,10 @@ _POST_AS_UPDATE_PATTERNS = (
     # Confirming an objective and recording its evaluation update the
     # objective (clauses 6.2, 9.1). Logging a metric result creates one.
     re.compile(r'^/api/organizations/[^/]+/security-objectives/[^/]+/(confirm|evaluation)/?$'),
+    re.compile(r'^/api/organizations/[^/]+/risk-profile/reset/?$'),
+    # Importing a spreadsheet changes a register. What it created and what it
+    # updated are in the field-level rows.
+    re.compile(r'^/api/organizations/[^/]+/registers/[^/]+/import/?$'),
 )
 
 
@@ -114,6 +120,8 @@ _SEGMENT_TO_ENTITY: dict[str, str] = {
     "security-objectives": "security_objective",
     # The only write under isms-metrics is logging a result (wording is a read).
     "isms-metrics": "isms_metric_result",
+    # The only write under registers is importing a spreadsheet.
+    "registers": "register_import",
     "risk-profiles": "risk_profile",
     "systems": "system",
     "capabilities": "capability",

@@ -37,14 +37,21 @@ from typing import Any, Optional
 from uuid import UUID
 
 from sqlalchemy import and_, literal, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import (
     EvidenceCollectionTask,
     EvidenceTeamAssignment,
+    EvidenceTracking,
     Team,
     TeamMember,
 )
 from services.owner_resolution import ACCOUNTABLE_MEMBERSHIP_ROLES
+from services.team_assignments import (
+    EVIDENCE_ASSIGNMENT_SPEC,
+    resolve_caller_team_ids,
+    team_assignment_filter,
+)
 
 #: A tuple, because ``IN`` wants a sequence and the frozenset the resolver uses
 #: has no defined order. Same two roles, one source.
@@ -198,3 +205,60 @@ def my_item_filter(
         assignee_column == user_id,
         and_(unowned, accountable_member),
     )
+
+
+async def is_callers_evidence_item(
+    db: AsyncSession,
+    *,
+    organization_id: UUID,
+    evidence_id: str,
+    user_id: UUID,
+) -> bool:
+    """Is this evidence item the user's own, or one of their teams' (#1498)?
+
+    The owner, the assignee, or anyone who sits in a team assigned to the
+    item, whatever their role in it. "My teams" is the product's own answer
+    (``resolve_caller_team_ids`` and ``team_assignment_filter``), less the
+    archived ones: this decides who may hand in a file, and archiving a team is
+    how an admin retires what it grants.
+
+    ``my_item_filter`` is not used here because its accountable-team branch
+    does not look at whether the team is active. Nobody is lost by that: a
+    primary or delegate is a member, so the team test below covers them.
+
+    An item with no tracking row has no owner, assignee or team, so it is
+    nobody's.
+    """
+    team_ids = await resolve_caller_team_ids(
+        db, organization_id=organization_id, user_id=user_id
+    )
+    active_team_ids = (await db.execute(
+        select(Team.id).where(
+            and_(
+                Team.id.in_(team_ids),
+                Team.organization_id == organization_id,
+                Team.is_active.is_(True),
+            )
+        )
+    )).scalars().all()
+    result = await db.execute(
+        select(EvidenceTracking.id)
+        .where(
+            and_(
+                EvidenceTracking.organization_id == organization_id,
+                EvidenceTracking.evidence_id == evidence_id,
+                or_(
+                    EvidenceTracking.owner_user_id == user_id,
+                    EvidenceTracking.assigned_user_id == user_id,
+                    team_assignment_filter(
+                        EVIDENCE_ASSIGNMENT_SPEC,
+                        EvidenceTracking.id,
+                        organization_id=organization_id,
+                        team_ids=active_team_ids,
+                    ),
+                ),
+            )
+        )
+        .limit(1)
+    )
+    return result.scalar_one_or_none() is not None

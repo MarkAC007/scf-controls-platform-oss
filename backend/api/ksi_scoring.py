@@ -246,10 +246,14 @@ _EQ_BANDS = (0.70, 0.40)
 _KPS_BANDS = (0.70, 0.40)
 
 
+#: What an axis with nothing behind it reads as. Not a band (#1481).
+NOT_ASSESSED = "Not assessed"
+
+
 def _band_three_tier(value: Optional[float], strong: float, moderate: float) -> str:
-    """Strong / Moderate / Developing tiering. Null treated as Developing."""
+    """Strong / Moderate / Developing tiering. Null is not a band: 'Not assessed'."""
     if value is None:
-        return "Developing"
+        return NOT_ASSESSED
     if value >= strong:
         return "Strong"
     if value >= moderate:
@@ -258,7 +262,10 @@ def _band_three_tier(value: Optional[float], strong: float, moderate: float) -> 
 
 
 def band_for_axis(axis: str, value: Optional[float]) -> str:
-    """Return the band label ('Strong'/'Moderate'/'Developing') for a given axis."""
+    """Return the band label ('Strong'/'Moderate'/'Developing') for a given axis.
+
+    An empty axis (``value`` is None) returns ``NOT_ASSESSED`` instead of a band.
+    """
     bands = {
         "IC": _IC_BANDS,
         "M": _M_BANDS,

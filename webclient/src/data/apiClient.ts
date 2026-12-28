@@ -355,6 +355,28 @@ export async function updateOrganizationSettings(
   return updated
 }
 
+// Assurance policy: what the organisation requires before it trusts a review
+export interface AssurancePolicy {
+  /** An AI assessment counts towards evidence quality only once a person has approved the evidence. */
+  require_evidence_attestation: boolean
+  /** The only person who uploaded evidence may not approve it, or decide on its AI assessment. */
+  require_reviewer_independence: boolean
+}
+
+export async function fetchAssurancePolicy(orgId: string): Promise<AssurancePolicy> {
+  return apiFetch<AssurancePolicy>(`/organizations/${orgId}/settings/assurance-policy`)
+}
+
+export async function updateAssurancePolicy(
+  orgId: string,
+  changes: Partial<AssurancePolicy>
+): Promise<AssurancePolicy> {
+  return apiFetch<AssurancePolicy>(`/organizations/${orgId}/settings/assurance-policy`, {
+    method: 'PATCH',
+    body: JSON.stringify(changes),
+  })
+}
+
 // Organization Logo
 export interface OrganizationLogoResponse {
   filename: string | null
@@ -3345,6 +3367,19 @@ export async function getWorkQueue(orgId?: string, assignedToMe?: boolean): Prom
   return apiFetch<WorkQueueResponse>(`/organizations/${orgId}/dashboard/work-queue${suffix}`)
 }
 
+/** Controls claimed with nothing behind them (#1497). */
+export interface UnsupportedClaimsResponse {
+  /** Controls on the list; one with both reasons counts once. */
+  total: number
+  without_evidence: number
+  not_validated: number
+  items: { scf_id: string; reasons: string[] }[]
+}
+
+export async function getUnsupportedClaims(orgId: string): Promise<UnsupportedClaimsResponse> {
+  return apiFetch<UnsupportedClaimsResponse>(`/organizations/${orgId}/dashboard/unsupported-claims`)
+}
+
 // ── Capability Themes (KSI Posture) ──
 
 import type { CapabilityThemeListResponse, CapabilityThemeControlsResponse, CapabilityThemeEvidencePostureResponse } from '../types'
@@ -3580,6 +3615,25 @@ export interface EvidenceFileResponse extends PreparerAssertions {
 export interface EvidenceFileListResponse {
   files: EvidenceFileResponse[]
   total: number
+  /**
+   * Whether the caller may add a file to this item: an editor, or a viewer
+   * whose own evidence item it is. Absent from a backend older than #1498.
+   */
+  can_upload?: boolean
+}
+
+/** One evidence file no person has reviewed yet (#1498). */
+export interface EvidenceFileAwaitingReview {
+  id: string
+  evidence_id: string
+  filename: string
+  uploaded_at: string
+  uploaded_by: import('../types').UserSimple | null
+}
+
+export interface EvidenceFilesAwaitingReviewResponse {
+  files: EvidenceFileAwaitingReview[]
+  total: number
 }
 
 // ---- Evidence file types (#1309) ----
@@ -3719,6 +3773,20 @@ export async function listEvidenceFiles(
   }
   return apiFetch<EvidenceFileListResponse>(
     `/organizations/${orgId}/evidence/${evidenceId}/files`
+  )
+}
+
+/** Files no person has reviewed yet, newest first. Editors and above only. */
+export async function listEvidenceFilesAwaitingReview(
+  orgId: string,
+  params: { limit: number; offset: number },
+): Promise<EvidenceFilesAwaitingReviewResponse> {
+  const query = new URLSearchParams({
+    limit: String(params.limit),
+    offset: String(params.offset),
+  })
+  return apiFetch<EvidenceFilesAwaitingReviewResponse>(
+    `/organizations/${orgId}/evidence-files/awaiting-review?${query}`,
   )
 }
 
@@ -5492,4 +5560,84 @@ export async function attestJourneyStage(
     method: 'POST',
     body: JSON.stringify(body),
   })
+}
+
+// ---------------------------------------------------------------------------
+// Register files: export a register to a spreadsheet, import one with a preview
+// ---------------------------------------------------------------------------
+
+export type RegisterKey = 'risks' | 'vendors' | 'control-owners'
+
+export interface RegisterImportTotals {
+  rows: number
+  new: number
+  changed: number
+  unchanged: number
+  refused: number
+}
+
+export interface RegisterImportRow {
+  /** Row number as the spreadsheet shows it. */
+  row: number
+  key: string
+  outcome: 'new' | 'changed' | 'unchanged' | 'refused'
+  reason?: string | null
+  changes: { field: string; old: string; new: string }[]
+}
+
+export interface RegisterImportPreview {
+  /** Send back with the same file to confirm exactly this preview. */
+  fingerprint: string
+  totals: RegisterImportTotals
+  rows: RegisterImportRow[]
+}
+
+/** Download a register as an .xlsx, or its headings only to fill in and import. */
+export async function downloadRegister(orgId: string, register: RegisterKey, template = false): Promise<void> {
+  const response = await apiFetchRaw(
+    `/organizations/${orgId}/registers/${register}/export${template ? '?template=true' : ''}`
+  )
+  const disposition = response.headers.get('Content-Disposition') || ''
+  const filename = disposition.match(/filename="?([^";]+)"?/)?.[1] ?? `${register}.xlsx`
+
+  const url = URL.createObjectURL(await response.blob())
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+/** What importing this file would do. Writes nothing. */
+export async function previewRegisterImport(
+  orgId: string,
+  register: RegisterKey,
+  file: File
+): Promise<RegisterImportPreview> {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await apiFetchRaw(`/organizations/${orgId}/registers/${register}/import/preview`, {
+    method: 'POST',
+    body,
+  })
+  return response.json()
+}
+
+/** Write what the preview showed. Refused if the file or the register has changed since. */
+export async function importRegister(
+  orgId: string,
+  register: RegisterKey,
+  file: File,
+  fingerprint: string
+): Promise<{ totals: RegisterImportTotals }> {
+  const body = new FormData()
+  body.append('file', file)
+  body.append('fingerprint', fingerprint)
+  const response = await apiFetchRaw(`/organizations/${orgId}/registers/${register}/import`, {
+    method: 'POST',
+    body,
+  })
+  return response.json()
 }

@@ -5,7 +5,7 @@ Handles CRUD operations for vendors, assessments, and certifications (TPRM).
 """
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, desc, func
+from sqlalchemy import select, and_, desc, func, update
 from sqlalchemy.orm import selectinload
 from typing import List, Optional
 from uuid import UUID
@@ -46,7 +46,7 @@ from schemas import (
 from auth import require_org_role, OrgMembership
 from services.audit_service import (
     log_entity_changes, detect_action_source, get_request_id, VENDOR_TRACKED_FIELDS,
-    INTERACTIVE_AUTH_METHODS,
+    VENDOR_ASSESSMENT_TRACKED_FIELDS, VENDOR_RATING_FIELDS, INTERACTIVE_AUTH_METHODS,
 )
 from api.trust_portal import SUBPROCESSOR_LIVE_STATUSES
 from services.vendor import check_vendor_limit
@@ -62,7 +62,9 @@ from services.dpsia_assessment import (
     get_results as get_ai_results,
     get_latest as get_ai_latest,
     get_active as get_ai_active,
+    not_sample_filter,
 )
+from services.vendor_assessment_engine import is_sample_report
 
 router = APIRouter(tags=["vendors"])
 
@@ -488,7 +490,8 @@ async def get_latest_vendor_assessment(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Get the most recent completed AI assessment for a vendor.
+    Get the most recent completed AI assessment for a vendor. A sample
+    (mock-mode) assessment is never returned here.
     Requires: viewer role or higher.
     """
     await _get_vendor_or_404(org_id, vendor_id, db)
@@ -499,6 +502,7 @@ async def get_latest_vendor_assessment(
             VendorAssessment.vendor_id == vendor_id,
             VendorAssessment.job_id.isnot(None),
             VendorAssessment.status == "completed",
+            not_sample_filter(),
         )
         .options(*_assessment_query_options())
         .order_by(desc(VendorAssessment.created_at))
@@ -591,6 +595,7 @@ async def update_vendor_assessment(
     vendor_id: UUID,
     assessment_id: UUID,
     assessment_update: VendorAssessmentUpdate,
+    request: Request,
     membership: OrgMembership = Depends(require_org_role("editor")),
     db: AsyncSession = Depends(get_db)
 ):
@@ -613,12 +618,25 @@ async def update_vendor_assessment(
     if not assessment:
         raise HTTPException(status_code=404, detail="Vendor assessment not found")
 
+    old_values = {f: getattr(assessment, f) for f in VENDOR_ASSESSMENT_TRACKED_FIELDS}
+
     update_data = assessment_update.model_dump(exclude_unset=True)
     for key, value in update_data.items():
         setattr(assessment, key, value)
 
+    user_id = UUID(current_user.db_id) if current_user and current_user.db_id else None
     if current_user:
-        assessment.updated_by_user_id = UUID(current_user.db_id) if current_user.db_id else None
+        assessment.updated_by_user_id = user_id
+
+    new_values = {f: getattr(assessment, f) for f in VENDOR_ASSESSMENT_TRACKED_FIELDS}
+    await log_entity_changes(
+        db=db, organization_id=org_id, entity_type='vendor_assessment',
+        entity_id=assessment.id, action='update', changed_by_user_id=user_id,
+        old_values=old_values, new_values=new_values,
+        tracked_fields=VENDOR_ASSESSMENT_TRACKED_FIELDS,
+        action_source=detect_action_source(request),
+        request_id=get_request_id(request),
+    )
 
     await db.commit()
     await db.refresh(assessment)
@@ -640,14 +658,19 @@ async def delete_vendor_assessment(
     org_id: UUID,
     vendor_id: UUID,
     assessment_id: UUID,
+    request: Request,
     membership: OrgMembership = Depends(require_org_role("editor")),
     db: AsyncSession = Depends(get_db)
 ):
     """
     Delete a vendor assessment.
     Requires: editor role or higher.
+
+    Deleting a sample also clears the rating and review date it set on the
+    vendor, and cancels the open action items it raised.
     """
-    await _get_vendor_or_404(org_id, vendor_id, db)
+    current_user = membership.user
+    vendor = await _get_vendor_or_404(org_id, vendor_id, db)
 
     result = await db.execute(
         select(VendorAssessment).where(
@@ -660,6 +683,58 @@ async def delete_vendor_assessment(
     assessment = result.scalar_one_or_none()
     if not assessment:
         raise HTTPException(status_code=404, detail="Vendor assessment not found")
+
+    user_id = UUID(current_user.db_id) if current_user and current_user.db_id else None
+    await log_entity_changes(
+        db=db, organization_id=org_id, entity_type='vendor_assessment',
+        entity_id=assessment.id, action='delete', changed_by_user_id=user_id,
+        old_values={f: getattr(assessment, f) for f in VENDOR_ASSESSMENT_TRACKED_FIELDS},
+        new_values={},
+        tracked_fields=VENDOR_ASSESSMENT_TRACKED_FIELDS,
+        action_source=detect_action_source(request),
+        request_id=get_request_id(request),
+    )
+
+    if is_sample_report(assessment.report_json):
+        # Locked, so a real assessment completing now cannot lose its rating.
+        await db.refresh(vendor, with_for_update=True)
+        # The same items a later assessment would supersede (see
+        # tasks_vendor_assessment): any a user has started or finished stay.
+        await db.execute(
+            update(VendorActionItem)
+            .where(
+                VendorActionItem.vendor_id == vendor_id,
+                VendorActionItem.assessment_id == assessment.id,
+                VendorActionItem.auto_generated.is_(True),
+                VendorActionItem.category == "dpsia_mandatory",
+                VendorActionItem.status == "open",
+            )
+            .values(status="cancelled")
+        )
+        if vendor.risk_score_source == assessment.id:
+            old_rating = {f: getattr(vendor, f) for f in VENDOR_RATING_FIELDS}
+            sample_rating = (
+                assessment.report_json.get("residualRiskScore"),
+                (assessment.report_json.get("residualRiskLevel") or "").lower(),
+            )
+            # A score or level someone has typed in since is theirs, and stays.
+            if (vendor.risk_score, vendor.risk_level) == sample_rating:
+                vendor.risk_score = None
+                vendor.risk_level = None
+            vendor.risk_score_source = None
+            vendor.risk_scored_at = None
+            vendor.next_review_date = None
+            if current_user:
+                vendor.updated_by_user_id = user_id
+            await log_entity_changes(
+                db=db, organization_id=org_id, entity_type='vendor',
+                entity_id=vendor.id, action='update', changed_by_user_id=user_id,
+                old_values=old_rating,
+                new_values={f: getattr(vendor, f) for f in VENDOR_RATING_FIELDS},
+                tracked_fields=VENDOR_RATING_FIELDS,
+                action_source=detect_action_source(request),
+                request_id=get_request_id(request),
+            )
 
     await db.delete(assessment)
     await db.commit()

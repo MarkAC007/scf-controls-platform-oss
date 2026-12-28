@@ -192,6 +192,25 @@ async def trigger_window_assessment(
 # GET list window assessments for an evidence ID
 # ---------------------------------------------------------------------------
 
+def windows_newest_first(org_id: UUID, evidence_id: str):
+    """An evidence item's windows, in the order the list below returns them.
+
+    The evidence page takes the first row as the item's latest window and
+    shows the per-file review buttons by it, so the per-file review route
+    (api/evidence_files.py) reads the same statement (#1500).
+    """
+    return (
+        select(EvidenceWindowAssessment)
+        .where(
+            and_(
+                EvidenceWindowAssessment.organization_id == org_id,
+                EvidenceWindowAssessment.evidence_id == evidence_id,
+            )
+        )
+        .order_by(desc(EvidenceWindowAssessment.assessed_at))
+    )
+
+
 @router.get(
     "/organizations/{org_id}/evidence/{evidence_id}/window-assessments",
     response_model=list[EvidenceWindowAssessmentResponse],
@@ -211,16 +230,7 @@ async def list_window_assessments(
     Requires: viewer role or higher.
     """
     result = await db.execute(
-        select(EvidenceWindowAssessment)
-        .where(
-            and_(
-                EvidenceWindowAssessment.organization_id == org_id,
-                EvidenceWindowAssessment.evidence_id == evidence_id,
-            )
-        )
-        .order_by(desc(EvidenceWindowAssessment.assessed_at))
-        .offset(offset)
-        .limit(limit)
+        windows_newest_first(org_id, evidence_id).offset(offset).limit(limit)
     )
     return result.scalars().all()
 

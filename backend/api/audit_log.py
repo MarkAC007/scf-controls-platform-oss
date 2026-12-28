@@ -26,6 +26,7 @@ from models import (
     User,
     Vendor,
     VendorActionItem,
+    VendorAssessment,
 )
 from schemas import AuditLogResponse, AuditLogListResponse, ChangeCursorResponse
 from auth import require_org_role, OrgMembership
@@ -70,6 +71,8 @@ _ENTITY_RESOLVERS = {
     "risk_assessment": (RiskAssessment, RiskAssessment.risk_code, RiskAssessment.risk_code),
     "evidence_tracking": (EvidenceTracking, EvidenceTracking.evidence_id, EvidenceTracking.evidence_id),
     "vendor": (Vendor, Vendor.name, Vendor.id),
+    # An assessment is shown on its vendor's page, so it reads and opens as the vendor.
+    "vendor_assessment": (VendorAssessment, Vendor.name, Vendor.id),
     "system": (System, System.name, System.id),
     "evidence_collection_task": (EvidenceCollectionTask, EvidenceCollectionTask.title, EvidenceCollectionTask.id),
     # A deficiency is a vendor_action_items row with no vendor; its slide-over opens by UUID.
@@ -95,11 +98,13 @@ async def _resolve_entity_refs(
     resolved: dict[tuple[str, UUID], tuple[Optional[str], str]] = {}
     for entity_type, ids in ids_by_type.items():
         model, label_col, ref_col = _ENTITY_RESOLVERS[entity_type]
-        rows = await db.execute(
-            select(model.id, label_col, ref_col).where(
-                model.id.in_(ids), model.organization_id == org_id
-            )
-        )
+        query = select(model.id, label_col, ref_col).where(model.id.in_(ids))
+        if model is VendorAssessment:
+            # It has no organisation column: the vendor it belongs to has.
+            query = query.where(model.vendor_id == Vendor.id, Vendor.organization_id == org_id)
+        else:
+            query = query.where(model.organization_id == org_id)
+        rows = await db.execute(query)
         for obj_id, label, ref in rows.fetchall():
             resolved[(entity_type, obj_id)] = (label, str(ref))
     return resolved

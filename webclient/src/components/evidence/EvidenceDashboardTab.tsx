@@ -20,6 +20,7 @@ import { getScopedControl, getEvidenceTracking } from '../../data/scopingService
 import { evidenceOwnerLabel, evidenceOwnerUserId } from '../../data/userDisplay'
 import { ContractorBadge } from '../ContractorBadge'
 import { AssessmentReviewQueueCard } from './AssessmentReviewQueueCard'
+import { FilesAwaitingReview } from './FilesAwaitingReview'
 import {
   AI_ASSESSMENT_SWITCHED_OFF_NOTE,
   useAiEvidenceAssessmentEnabled,
@@ -778,6 +779,8 @@ export default function EvidenceDashboardTab({
         <AssessmentReviewQueueCard orgId={organizationId} />
       </div>
 
+      <FilesAwaitingReview orgId={organizationId} onOpenEvidence={onNavigateToEvidence} />
+
       <OwnerWorkloadSection
         organizationId={organizationId}
         controls={controls}
@@ -818,7 +821,10 @@ export default function EvidenceDashboardTab({
                         // against, so there is no day count to show (#788).
                         // Matches "Never uploaded" in the stale list below —
                         // one component, one way of saying "no such number".
-                        <span className="edt-badge-overdue">Never collected</span>
+                        // An upload with no due date means no file passed its checks.
+                        <span className="edt-badge-overdue">
+                          {item.last_uploaded_at ? 'Failed file check' : 'Never collected'}
+                        </span>
                       ) : item.is_overdue ? (
                         <span className="edt-badge-overdue">Overdue ({Math.abs(item.days_until_due)}d)</span>
                       ) : (

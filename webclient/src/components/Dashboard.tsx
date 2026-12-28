@@ -8,6 +8,7 @@ import { CONTROL_MATURITY_LEVELS } from './maturity/ControlMaturityLevels'
 import ControlTargetStanding from './dashboard/ControlTargetStanding'
 import { FrequencyHealthTile } from './dashboard/FrequencyHealthTile'
 import IsmsSummaryPanel from './dashboard/IsmsSummaryPanel'
+import UnsupportedClaimsPanel from './dashboard/UnsupportedClaimsPanel'
 import WorkQueuePanel from './dashboard/WorkQueuePanel'
 import PostureHistoryPanel from './dashboard/PostureHistoryPanel'
 
@@ -158,6 +159,9 @@ export default function Dashboard({ controls, scopingData, onNavigateToScoping, 
             </div>
           )}
           <div className="dashboard-attention-side">
+            {scopingData.organizationId && (
+              <UnsupportedClaimsPanel orgId={scopingData.organizationId} onNavigateToControl={onNavigateToControl} />
+            )}
             <div className="dashboard-card evidence-gaps-card">
               <div className="dashboard-card-header">
                 <h3>Evidence not yet tracked</h3>

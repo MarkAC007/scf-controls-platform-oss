@@ -48,7 +48,7 @@ describe('inviting an external auditor', () => {
     expect(screen.getByLabelText(/employment type/i)).toBeInTheDocument()
     await userEvent.selectOptions(screen.getByLabelText(/role/i), 'auditor')
     expect(screen.queryByLabelText(/employment type/i)).not.toBeInTheDocument()
-    expect(screen.getByTestId('auditor-role-note')).toHaveTextContent(/takes no seat/i)
+    expect(screen.getByTestId('auditor-role-note')).toHaveTextContent(/not a member of your organisation/i)
   })
 
   it('shows a one-time password when the sign-in account was created', async () => {

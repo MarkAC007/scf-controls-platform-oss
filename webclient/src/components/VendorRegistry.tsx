@@ -14,6 +14,7 @@ import { useHasOrgRole, useOrgRoleState } from '../hooks/useHasOrgRole'
 import FilterSidebar, { FilterGroup, FilterSelect, defaultFiltersCollapsed } from './explorer/FilterSidebar'
 import ListToolbar from './explorer/ListToolbar'
 import ExplorerListRow, { RowMeta } from './explorer/ListRow'
+import RegisterFileControls from './RegisterFileControls'
 
 interface VendorRegistryProps {
   organizationId: string
@@ -21,6 +22,8 @@ interface VendorRegistryProps {
   onAddVendor: () => void
   onDeleteVendor: (vendor: Vendor) => void
   onFilteredListChange?: (list: Vendor[]) => void
+  /** Called after a spreadsheet import, so the owner can reload the list. */
+  onImported?: () => void
 }
 
 /**
@@ -61,6 +64,7 @@ export const VendorRegistry: React.FC<VendorRegistryProps> = ({
   onAddVendor,
   onDeleteVendor,
   onFilteredListChange,
+  onImported,
 }) => {
   const [vendors, setVendors] = useState<Vendor[]>([])
   const [loading, setLoading] = useState(true)
@@ -226,11 +230,19 @@ export const VendorRegistry: React.FC<VendorRegistryProps> = ({
             </span>
           }
           actions={
-            canEdit ? (
-              <button onClick={onAddVendor} className="vendor-explorer-add-btn">
-                + Add Vendor
-              </button>
-            ) : undefined
+            <>
+              <RegisterFileControls
+                organizationId={organizationId}
+                register="vendors"
+                canImport={canEdit}
+                onImported={() => onImported?.()}
+              />
+              {canEdit && (
+                <button onClick={onAddVendor} className="vendor-explorer-add-btn">
+                  + Add Vendor
+                </button>
+              )}
+            </>
           }
         />
 

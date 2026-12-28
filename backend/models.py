@@ -1875,9 +1875,11 @@ class SubscriptionTier(str, Enum):
     """User subscription tier levels.
 
     Tier limits:
-        - FREE: 1 organisation, 5 team members
-        - PROFESSIONAL: 10 organisations, 50 team members
-        - ENTERPRISE: Unlimited organisations and team members
+        - FREE: 1 organisation
+        - PROFESSIONAL: 10 organisations
+        - ENTERPRISE: Unlimited organisations
+
+    No tier caps team members (see MAX_TEAM_MEMBERS).
     """
     FREE = "free"
     PROFESSIONAL = "professional"
@@ -1958,6 +1960,13 @@ class VendorCertificationStatus(str, Enum):
 # User Subscription Model
 # =============================================================================
 
+# Self-hosted platform: no billing, so no tier should cap an organisation's members.
+# The ceiling is kept only as a sanity bound; every tier gets the same value.
+# Checks and API responses read this constant, never a subscription row: rows
+# written by earlier releases still store the old per-tier caps (5 on free).
+MAX_TEAM_MEMBERS = 999
+
+
 class UserSubscription(Base):
     """UserSubscription model - tracks user subscription tiers and limits.
 
@@ -1965,9 +1974,12 @@ class UserSubscription(Base):
     If no subscription exists, the user is treated as having a free tier subscription.
 
     Tier Limits:
-        - free: 1 organisation, 5 team members
-        - professional: 10 organisations, 50 team members
-        - enterprise: 999 organisations, 999 team members (effectively unlimited)
+        - free: 1 organisation
+        - professional: 10 organisations
+        - enterprise: 999 organisations (effectively unlimited)
+
+    max_team_members is stored but not enforced: older rows hold small per-tier
+    values, so member checks use MAX_TEAM_MEMBERS instead.
 
     Stripe Integration:
         The stripe_customer_id and stripe_subscription_id fields are for future
@@ -1979,7 +1991,7 @@ class UserSubscription(Base):
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True)
     tier: str = Column(String(20), nullable=False, default='free')
     max_organisations: int = Column(Integer, nullable=False, default=1)
-    max_team_members: int = Column(Integer, nullable=False, default=5)
+    max_team_members: int = Column(Integer, nullable=False, default=MAX_TEAM_MEMBERS)
     is_active: bool = Column(Boolean, nullable=False, default=True)
     stripe_customer_id: Optional[str] = Column(String(255), nullable=True)
     stripe_subscription_id: Optional[str] = Column(String(255), nullable=True)
@@ -1997,12 +2009,6 @@ class UserSubscription(Base):
         if not self.is_active:
             return False
         return current_count < self.max_organisations
-
-    def can_invite_member(self, current_count: int) -> bool:
-        """Check if user can invite another team member."""
-        if not self.is_active:
-            return False
-        return current_count < self.max_team_members
 
 
 # =============================================================================

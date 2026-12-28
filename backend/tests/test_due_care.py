@@ -230,6 +230,7 @@ def _governance(**overrides):
         "material_implemented": 1,
         "validation": {"current": 1, "due_soon": 0, "overdue": 0, "never": 1, "unknown_cadence": 0},
         "validated_recently": 1,
+        "unsupported_claims": {"total": 1, "without_evidence": 0, "not_validated": 1},
         "material_open_deficiencies": [],
         "deficiencies_without_owner": 0,
         "deficiencies_raised_recently": {},

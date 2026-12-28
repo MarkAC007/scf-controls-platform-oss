@@ -2,10 +2,10 @@
 """
 Users API endpoints - manage organization members.
 
-SUBSCRIPTION: Team member limits
-- Member invitations are governed by the organisation owner's subscription
+SUBSCRIPTION: No tier caps an organisation's members
+- Invitations need the organisation owner's subscription to be active
 - Owner is defined as the first admin member (by joined_at timestamp)
-- Limits include: owner (1) + active members + pending invitations
+- A sanity ceiling (MAX_TEAM_MEMBERS) covers members + pending invitations
 """
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,7 +39,7 @@ from schemas import (
 from services.audit_service import log_entity_changes, detect_action_source, get_request_id, ORG_MEMBER_TRACKED_FIELDS
 from services.email_service import send_invitation_email
 from services.task_assignee import release_open_tasks
-from services.subscription import get_user_subscription, can_invite_member
+from services.subscription import get_user_subscription, MAX_TEAM_MEMBERS
 from services import org_invite as org_invite_service
 from services.org_utils import MEMBER_TYPES, invalid_member_type_detail
 
@@ -376,7 +376,7 @@ async def get_current_user(
                 "subscription": UserSubscriptionInfo(
                     tier=sub.tier,
                     max_organisations=sub.max_organisations,
-                    max_team_members=sub.max_team_members,
+                    max_team_members=MAX_TEAM_MEMBERS,
                     is_active=sub.is_active,
                 ),
             }
@@ -401,7 +401,7 @@ async def invite_user_to_organization(
     Requires: admin role.
 
     Creates a tracked invitation with a secure token and sends an email.
-    Enforces domain validation and subscription limits.
+    Enforces domain validation and the member sanity ceiling.
     """
     current_user = membership.user
     logger.info(
@@ -439,10 +439,7 @@ async def invite_user_to_organization(
     except PermissionError as e:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail={
-                "message": str(e),
-                "upgrade_url": "/subscription/upgrade"
-            }
+            detail={"message": str(e)},
         )
 
     # Send invitation email
