@@ -736,7 +736,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00523,
+      "epss": 0.00516,
       "outcome": "reported"
     },
     {
@@ -749,7 +749,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00523,
+      "epss": 0.00516,
       "outcome": "reported"
     },
     {
@@ -762,7 +762,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00523,
+      "epss": 0.00516,
       "outcome": "reported"
     },
     {
@@ -775,7 +775,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00523,
+      "epss": 0.00516,
       "outcome": "reported"
     },
     {
@@ -788,7 +788,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00523,
+      "epss": 0.00516,
       "outcome": "reported"
     },
     {
@@ -801,7 +801,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00523,
+      "epss": 0.00516,
       "outcome": "reported"
     },
     {
@@ -814,7 +814,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00523,
+      "epss": 0.00516,
       "outcome": "reported"
     },
     {
@@ -827,7 +827,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00523,
+      "epss": 0.00516,
       "outcome": "reported"
     },
     {
@@ -840,7 +840,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00523,
+      "epss": 0.00516,
       "outcome": "reported"
     },
     {
@@ -2159,6 +2159,19 @@
     },
     {
       "image": "scf-backend",
+      "id": "CVE-2026-159451",
+      "severity": "Medium",
+      "package": "libsqlite3-0 3.46.1-7+deb13u2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00226,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
       "id": "CVE-2026-148716",
       "severity": "Low",
       "package": "libc-bin 2.41-12+deb13u6",
@@ -2237,6 +2250,45 @@
     },
     {
       "image": "scf-backend",
+      "id": "CVE-2026-159448",
+      "severity": "Medium",
+      "package": "libsqlite3-0 3.46.1-7+deb13u2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00216,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2026-159445",
+      "severity": "Medium",
+      "package": "libsqlite3-0 3.46.1-7+deb13u2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00216,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2026-159447",
+      "severity": "Medium",
+      "package": "libsqlite3-0 3.46.1-7+deb13u2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00216,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
       "id": "CVE-2026-125709",
       "severity": "Medium",
       "package": "gcc-14-base 14.2.0-19",
@@ -2285,6 +2337,19 @@
       "ignored": false,
       "known_exploited": false,
       "epss": 0.00277,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2026-159450",
+      "severity": "Medium",
+      "package": "libsqlite3-0 3.46.1-7+deb13u2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00214,
       "outcome": "reported"
     },
     {
@@ -2382,7 +2447,7 @@
     },
     {
       "image": "scf-backend",
-      "id": "CVE-2026-159450",
+      "id": "CVE-2026-159504",
       "severity": "Medium",
       "package": "libsqlite3-0 3.46.1-7+deb13u2",
       "fix_state": "wont-fix",
@@ -2390,20 +2455,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00214,
-      "outcome": "reported"
-    },
-    {
-      "image": "scf-backend",
-      "id": "CVE-2026-159451",
-      "severity": "Medium",
-      "package": "libsqlite3-0 3.46.1-7+deb13u2",
-      "fix_state": "wont-fix",
-      "fix_versions": [],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00226,
+      "epss": 0.00201,
       "outcome": "reported"
     },
     {
@@ -2447,7 +2499,7 @@
     },
     {
       "image": "scf-backend",
-      "id": "CVE-2026-159445",
+      "id": "CVE-2026-159457",
       "severity": "Medium",
       "package": "libsqlite3-0 3.46.1-7+deb13u2",
       "fix_state": "wont-fix",
@@ -2455,33 +2507,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00216,
-      "outcome": "reported"
-    },
-    {
-      "image": "scf-backend",
-      "id": "CVE-2026-159447",
-      "severity": "Medium",
-      "package": "libsqlite3-0 3.46.1-7+deb13u2",
-      "fix_state": "wont-fix",
-      "fix_versions": [],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00216,
-      "outcome": "reported"
-    },
-    {
-      "image": "scf-backend",
-      "id": "CVE-2026-159448",
-      "severity": "Medium",
-      "package": "libsqlite3-0 3.46.1-7+deb13u2",
-      "fix_state": "wont-fix",
-      "fix_versions": [],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00216,
+      "epss": 0.00188,
       "outcome": "reported"
     },
     {
@@ -2496,6 +2522,19 @@
       "known_exploited": false,
       "epss": 0.00153,
       "outcome": "accepted"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2026-159456",
+      "severity": "Medium",
+      "package": "libsqlite3-0 3.46.1-7+deb13u2",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": 0.00187,
+      "outcome": "reported"
     },
     {
       "image": "scf-backend",
@@ -2611,7 +2650,7 @@
     },
     {
       "image": "scf-backend",
-      "id": "CVE-2026-159504",
+      "id": "CVE-2026-159503",
       "severity": "Medium",
       "package": "libsqlite3-0 3.46.1-7+deb13u2",
       "fix_state": "wont-fix",
@@ -2619,12 +2658,12 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00201,
+      "epss": 0.00198,
       "outcome": "reported"
     },
     {
       "image": "scf-backend",
-      "id": "CVE-2026-159457",
+      "id": "CVE-2026-159460",
       "severity": "Medium",
       "package": "libsqlite3-0 3.46.1-7+deb13u2",
       "fix_state": "wont-fix",
@@ -2632,20 +2671,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.00188,
-      "outcome": "reported"
-    },
-    {
-      "image": "scf-backend",
-      "id": "CVE-2026-159456",
-      "severity": "Medium",
-      "package": "libsqlite3-0 3.46.1-7+deb13u2",
-      "fix_state": "wont-fix",
-      "fix_versions": [],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00187,
+      "epss": 0.0018,
       "outcome": "reported"
     },
     {
@@ -2715,19 +2741,6 @@
     },
     {
       "image": "scf-backend",
-      "id": "CVE-2026-159503",
-      "severity": "Medium",
-      "package": "libsqlite3-0 3.46.1-7+deb13u2",
-      "fix_state": "wont-fix",
-      "fix_versions": [],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00198,
-      "outcome": "reported"
-    },
-    {
-      "image": "scf-backend",
       "id": "CVE-2026-139843",
       "severity": "Medium",
       "package": "perl-base 5.40.1-6+deb13u1",
@@ -2741,7 +2754,7 @@
     },
     {
       "image": "scf-backend",
-      "id": "CVE-2026-159460",
+      "id": "CVE-2026-159453",
       "severity": "Medium",
       "package": "libsqlite3-0 3.46.1-7+deb13u2",
       "fix_state": "wont-fix",
@@ -2749,7 +2762,7 @@
       "vex": [],
       "ignored": false,
       "known_exploited": false,
-      "epss": 0.0018,
+      "epss": 0.00167,
       "outcome": "reported"
     },
     {
@@ -2856,19 +2869,6 @@
       "ignored": false,
       "known_exploited": false,
       "epss": 0.00156,
-      "outcome": "reported"
-    },
-    {
-      "image": "scf-backend",
-      "id": "CVE-2026-159453",
-      "severity": "Medium",
-      "package": "libsqlite3-0 3.46.1-7+deb13u2",
-      "fix_state": "wont-fix",
-      "fix_versions": [],
-      "vex": [],
-      "ignored": false,
-      "known_exploited": false,
-      "epss": 0.00167,
       "outcome": "reported"
     },
     {
@@ -3607,6 +3607,32 @@
       "ignored": false,
       "known_exploited": false,
       "epss": 0.00102,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2026-147836",
+      "severity": "Unknown",
+      "package": "perl-base 5.40.1-6+deb13u1",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": null,
+      "outcome": "reported"
+    },
+    {
+      "image": "scf-backend",
+      "id": "CVE-2026-147837",
+      "severity": "Unknown",
+      "package": "perl-base 5.40.1-6+deb13u1",
+      "fix_state": "wont-fix",
+      "fix_versions": [],
+      "vex": [],
+      "ignored": false,
+      "known_exploited": false,
+      "epss": null,
       "outcome": "reported"
     }
   ],

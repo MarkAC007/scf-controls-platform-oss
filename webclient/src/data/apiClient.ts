@@ -61,7 +61,7 @@ export async function apiFetch<T>(
   if (DEBUG_API) {
     console.debug(`🔐 API call to ${endpoint}`)
     console.debug(`   OIDC enabled: ${OIDC_ENABLED} | Google auth enabled: ${GOOGLE_AUTH_ENABLED}`)
-    console.debug(`   Token last 4 chars: ...${token?.slice(-4) || '[NONE]'}`)
+    console.debug(`   Token present: ${token ? 'yes' : 'no'}`)
   }
 
   if (!token) {
