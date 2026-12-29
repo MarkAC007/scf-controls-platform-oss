@@ -17,13 +17,9 @@ export default function GoogleSignIn() {
 
   const googleLogin = useGoogleLogin({
     onSuccess: async (tokenResponse) => {
-      console.log('Google OAuth successful')
-      console.log('Token response type:', tokenResponse)
-
       // The implicit flow gives us access_token but NOT id_token
       // We need to store the access_token - backend will validate it
       if (tokenResponse.access_token) {
-        console.log('Got access token, length:', tokenResponse.access_token.length)
         login(tokenResponse.access_token)
         setIsLoading(false)
       }

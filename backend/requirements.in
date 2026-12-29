@@ -18,10 +18,9 @@ psycopg2-binary>=2.9.9  # Sync PostgreSQL driver for Celery tasks
 alembic==1.20.1
 
 # Data validation and serialization
-# Ranges (not exact pins) so dependabot can move pydantic and pydantic-settings
-# with the rest of the ecosystem; the backend suite passes across the range.
+# A range (not an exact pin) so dependabot can move pydantic with the rest of
+# the ecosystem; the backend suite passes across the range.
 pydantic>=2.13.0,<3.0.0
-pydantic-settings>=2.14.0,<3.0.0
 email-validator==2.4.0  # Required for EmailStr in Pydantic
 
 # CORS and middleware
@@ -31,7 +30,6 @@ python-dotenv==1.2.4
 slowapi==0.1.10
 
 # Authentication
-google-auth==2.62.1
 # Issue #699: generic OIDC RP layer (discovery, JWKS, id_token validation, PKCE)
 # 1.6.9 patches CVE-2026-27962 (JWK header injection), CVE-2025-59420 (crit
 # header authz bypass) and GHSA-pq5p-34cr-23v9 (JOSE DoS). See PR #700.
